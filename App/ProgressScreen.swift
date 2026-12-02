@@ -1,0 +1,372 @@
+import SwiftUI
+import Charts
+
+private let russian = Locale(identifier: "ru_RU")
+private let coachCaution = "Оценка для взрослых. При беременности, кормлении грудью, дефиците веса или расстройствах пищевого поведения согласуйте питание с врачом."
+
+private func kg(_ value: Double) -> String {
+    value.formatted(.number.precision(.fractionLength(1...2)).locale(russian))
+}
+
+private func shortDate(_ day: String) -> String {
+    Day.date(day).formatted(.dateTime.day().month(.abbreviated).locale(russian))
+}
+
+private func parseWeight(_ text: String) -> Double? {
+    guard let value = Double(text.replacingOccurrences(of: ",", with: ".")),
+          Coach.weightRange.contains(value) else { return nil }
+    return (value * 100).rounded() / 100
+}
+
+struct ProgressScreen: View {
+    @EnvironmentObject private var store: Diary
+    @State private var editor: Editor?
+
+    private enum Editor: Identifiable {
+        case weight(String), goal
+        var id: String {
+            switch self {
+            case .weight(let day): return day
+            case .goal: return "goal"
+            }
+        }
+    }
+
+    var body: some View {
+        let today = Day.key(Date())
+        let result = Coach.result(weights: store.weights, calories: store.dailyCalories,
+                                  settings: store.settings, today: today)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                weightCard(result, today: today)
+                goalCard(result)
+                if !store.weights.isEmpty { history }
+            }
+            .padding()
+        }
+        .background(Theme.bg)
+        .foregroundStyle(Theme.ink)
+        .navigationTitle("Вес и цель")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editor) { item in
+            NavigationStack {
+                switch item {
+                case .weight(let day): WeightEditor(day: day, weight: store.weights[day])
+                case .goal: GoalEditor(settings: store.settings)
+                }
+            }
+            .tint(Theme.accent)
+            .environment(\.locale, russian)
+        }
+    }
+
+    private func weightCard(_ result: CoachResult, today: String) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            if let last = result.points.last {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Вес · \(shortDate(last.day))").font(.subheadline).foregroundStyle(Theme.muted)
+                        Text("\(kg(last.kg)) кг").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    }
+                    Spacer()
+                    if let rate = result.weeklyChange {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text("Тренд за неделю").font(.caption).foregroundStyle(Theme.muted)
+                            Text("\(rate > 0 ? "+" : "")\(kg(rate)) кг")
+                                .font(.headline).foregroundStyle(Theme.accent)
+                        }
+                    }
+                }
+                if result.points.count >= 2 {
+                    WeightGraph(result: result)
+                } else {
+                    Text("После следующего взвешивания появится график.")
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                }
+            } else {
+                Label("Динамика веса", systemImage: "chart.xyaxis.line")
+                    .font(.title2.bold()).foregroundStyle(Theme.accent)
+                Text("Добавьте вес за сегодня или прошлые дни. Здесь будут видны изменения за четыре недели.")
+                    .font(.subheadline).foregroundStyle(Theme.muted)
+            }
+            Button { editor = .weight(today) } label: {
+                Label("Записать вес", systemImage: "plus")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .foregroundStyle(.white)
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .accessibilityIdentifier("weight.add")
+        }.panel()
+    }
+
+    private func goalCard(_ result: CoachResult) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Цель на день", systemImage: "scope").font(.headline)
+                Spacer()
+                Button("Настроить") { editor = .goal }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(minHeight: 40)
+                    .accessibilityIdentifier("goal.edit")
+            }
+            if let value = result.target {
+                Text("\(String(value)) ккал")
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .accessibilityIdentifier("goal.target")
+            }
+            Text(goalDescription(result)).font(.subheadline.weight(.medium))
+            if let mean = result.averageIntake, let expenditure = result.expenditure {
+                Divider()
+                metric("Среднее потребление", "\(Int(mean.rounded())) ккал")
+                metric("Оценка расхода", "\(Int(expenditure.rounded())) ккал")
+                metric("Полных дней", "\(result.intakeDays) из \(result.totalDays)")
+            }
+            if !result.explanation.isEmpty {
+                Text(result.explanation).font(.subheadline).foregroundStyle(Theme.muted)
+            }
+            if result.capped {
+                Text("Поправка ограничена 15% от расхода. Темп может быть ниже выбранного.")
+                    .font(.subheadline).foregroundStyle(Theme.muted)
+            }
+            Divider()
+            DisclosureGroup("Как считается цель") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Запишите вес минимум 6 раз за 2–4 недели. Между первым и последним замером нужно хотя бы 14 дней. Перерыв между замерами — до недели, а последний нужен за последние 7 дней.")
+                    Text("Отметьте полными хотя бы 80% дней от первого взвешивания до утра последнего. При пропусках используем среднее по полным дням.")
+                    Text("Расход равен среднему потреблению минус изменение веса в кг за сутки × 7700. Линия тренда сглаживает разовые скачки. При снижении веса вычитаем из расхода калории под выбранный темп, при наборе — прибавляем.")
+                    Text("Вода, состав тела и погрешности дневника влияют на результат. Коэффициент 7700 приблизительный. Цель пересчитывается при изменении данных.")
+                }
+                .font(.footnote).foregroundStyle(Theme.muted).padding(.top, 10)
+            }
+            .font(.subheadline.weight(.semibold)).tint(Theme.accent)
+            Text(coachCaution).font(.caption).foregroundStyle(Theme.muted)
+        }
+        .panel()
+    }
+
+    private func goalDescription(_ result: CoachResult) -> String {
+        let settings = store.settings
+        if result.goalReached { return "Целевой вес достигнут · поддержание" }
+        if settings.goal == .maintain { return "Поддержание веса" }
+        let end = settings.goalWeight.map { " до \(kg($0)) кг" } ?? ""
+        return "\(settings.goal == .lose ? "Снижение" : "Набор")\(end) · \(kg(settings.rate)) кг/нед."
+    }
+
+    private func metric(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(Theme.muted)
+            Spacer()
+            Text(value).bold()
+        }
+        .font(.subheadline)
+    }
+
+    private var history: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            Text("Все измерения").font(.headline).padding(.bottom, 8)
+            ForEach(store.weights.keys.sorted(by: >), id: \.self) { day in
+                if let weight = store.weights[day] {
+                    Button { editor = .weight(day) } label: {
+                        HStack {
+                            Text(Day.date(day).formatted(.dateTime.day().month().year().locale(russian)))
+                            Spacer()
+                            Text("\(kg(weight)) кг").bold().monospacedDigit()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
+                        }
+                        .font(.subheadline).foregroundStyle(Theme.ink).frame(minHeight: 46)
+                        .contentShape(Rectangle())
+                    }
+                    Divider()
+                }
+            }
+        }
+        .panel()
+    }
+}
+
+private struct WeightGraph: View {
+    let result: CoachResult
+
+    var body: some View {
+        let weights = (result.points + result.trend).map(\.kg)
+        let lower = (weights.min() ?? 0) - 0.3
+        let upper = (weights.max() ?? 0) + 0.3
+        let dates = result.points.map { Day.date($0.day) }
+        Chart {
+            ForEach(result.points) { point in
+                PointMark(x: .value("Дата", Day.date(point.day)), y: .value("Вес", point.kg))
+                    .symbolSize(27)
+                    .foregroundStyle(Theme.accent.opacity(0.48))
+            }
+            ForEach(result.trend) { point in
+                LineMark(x: .value("Дата", Day.date(point.day)), y: .value("Тренд", point.kg))
+                    .foregroundStyle(Theme.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+            }
+        }
+        .chartYScale(domain: lower...upper)
+        .chartXScale(domain: dates[0]...dates[dates.count - 1], range: .plotDimension(padding: 4))
+        .chartXAxis(.hidden)
+        .chartYAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+        .frame(height: 130)
+        HStack {
+            Text(shortDate(result.points[0].day))
+            Spacer()
+            Text(result.trend.isEmpty ? "Измерения" : "Линия тренда")
+            Spacer()
+            Text(shortDate(result.points[result.points.count - 1].day))
+        }
+        .font(.caption).foregroundStyle(Theme.muted)
+    }
+}
+
+private struct WeightEditor: View {
+    @EnvironmentObject private var store: Diary
+    @Environment(\.dismiss) private var dismiss
+    @State private var date: Date
+    @State private var text: String
+    @State private var confirmDeletion = false
+    @FocusState private var editing: Bool
+    private var key: String { Day.key(date) }
+
+    init(day: String, weight: Double?) {
+        _date = State(initialValue: min(Date(), Day.date(day)))
+        _text = State(initialValue: weight.map(kg) ?? "")
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                DatePicker("Дата", selection: $date, in: ...Date(), displayedComponents: .date)
+                    .onChange(of: key) { old, new in
+                        if let existing = store.weights[new] { text = kg(existing) }
+                        else if store.weights[old] != nil { text = "" }
+                    }
+                LabeledContent("Вес, кг") {
+                    TextField("0,0", text: $text)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing).focused($editing)
+                        .accessibilityIdentifier("weight.value")
+                }
+            } footer: {
+                if !text.isEmpty && parseWeight(text) == nil {
+                    Text("Введите вес от 35 до 350 кг.")
+                } else if store.weights[key] != nil {
+                    Text("За этот день уже есть измерение. При сохранении оно обновится.")
+                } else {
+                    Text("Старайтесь взвешиваться примерно в одно время, например утром до завтрака.")
+                }
+            }
+            if store.weights[key] != nil {
+                Button("Удалить измерение", role: .destructive) { confirmDeletion = true }
+                    .confirmationDialog("Удалить вес за \(shortDate(key))?", isPresented: $confirmDeletion,
+                                        titleVisibility: .visible) {
+                        Button("Удалить", role: .destructive) {
+                            store.setWeight(nil, day: key)
+                            dismiss()
+                        }
+                    }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.bg)
+        .navigationTitle("Вес")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Сохранить") {
+                    guard let weight = parseWeight(text) else { return }
+                    store.setWeight(weight, day: key)
+                    dismiss()
+                }
+                .disabled(parseWeight(text) == nil)
+                .accessibilityIdentifier("weight.save")
+            }
+        }
+        .onAppear { editing = true }
+    }
+}
+
+private struct GoalEditor: View {
+    @EnvironmentObject private var store: Diary
+    @Environment(\.dismiss) private var dismiss
+    @State private var goal: CoachGoal
+    @State private var rate: Double
+    @State private var baseline: String
+    @State private var weight: String
+
+    init(settings: CoachSettings) {
+        _goal = State(initialValue: settings.goal)
+        _rate = State(initialValue: settings.rate)
+        _baseline = State(initialValue: settings.baseline.map(String.init) ?? "")
+        _weight = State(initialValue: settings.goalWeight.map(kg) ?? "")
+    }
+
+    private var validBaseline: Bool { baseline.isEmpty || Coach.energyRange.contains(Int(baseline) ?? 0) }
+    private var validWeight: Bool { goal == .maintain || weight.isEmpty || parseWeight(weight) != nil }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Цель", selection: $goal) {
+                    ForEach(CoachGoal.allCases, id: \.self) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                if goal != .maintain {
+                    Picker("Темп", selection: $rate) {
+                        ForEach([0.1, 0.2, 0.3, 0.4], id: \.self) { Text("\(kg($0)) кг/нед.").tag($0) }
+                    }
+                    LabeledContent("Целевой вес, кг") {
+                        TextField("По желанию", text: $weight)
+                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                            .accessibilityIdentifier("goal.weight")
+                    }
+                }
+            } header: {
+                Text("Вес")
+            } footer: {
+                if !validWeight {
+                    Text("Введите вес от 35 до 350 кг или оставьте поле пустым.")
+                } else if goal != .maintain {
+                    Text("Когда тренд достигнет выбранного веса, цель будет рассчитана для поддержания. Пока тренда нет, используем медиану взвешиваний за неделю.")
+                }
+            }
+
+            Section {
+                LabeledContent("Ккал в день") {
+                    TextField("По желанию", text: $baseline)
+                        .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                        .accessibilityIdentifier("goal.baseline")
+                }
+            } header: {
+                Text("Стартовая калорийность")
+            } footer: {
+                Text(validBaseline
+                     ? "Если знаете, сколько калорий вам нужно для поддержания веса, укажите это число. Учтём выбранный темп. Когда данных хватит, перейдём к оценке по дневнику."
+                     : "Введите целое число от 1500 до 5000 или оставьте поле пустым.")
+            }
+            Section {
+                Text(coachCaution).font(.footnote).foregroundStyle(Theme.muted)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.bg)
+        .navigationTitle("Моя цель")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Сохранить") {
+                    store.setSettings(CoachSettings(goal: goal, rate: rate, baseline: Int(baseline),
+                                                    goalWeight: goal == .maintain ? nil : parseWeight(weight)))
+                    dismiss()
+                }
+                .disabled(!validWeight || !validBaseline)
+                .accessibilityIdentifier("goal.save")
+            }
+        }
+    }
+}
