@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import Darwin
 
 struct Food: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -39,65 +40,214 @@ enum Day {
 }
 
 @MainActor final class Diary: ObservableObject {
-    struct State: Codable {
+    struct State: Codable, Equatable {
         var meals = [String: [Food]]()
         var completed = Set<String>()
         var weights = [String: Double]()
         var settings = CoachSettings()
+        var health: HealthState?
+
+        var nutritionImports: [String: HealthNutrition] {
+            health?.nutritionByDay ?? [:]
+        }
+
+        mutating func invalidateChangedImports(from previous: [String: HealthNutrition]) {
+            let current = nutritionImports
+            completed = completed.filter { day in
+                meals[day]?.isEmpty == false || previous[day] == current[day]
+            }
+        }
     }
 
     private let url: URL
     private var readFailed = false
     @Published private var state = State()
     @Published var error: String?
-    var weights: [String:Double] { state.weights }
-    var settings: CoachSettings { state.settings }
-    var dailyCalories: [String:Double] {
-        Dictionary(uniqueKeysWithValues: state.completed.map { ($0, foods($0).total(\.kcal).value) })
+    @Published private(set) var localRevision = 0
+    var localWeights: [String: Double] { state.weights }
+    var weights: [String: Double] {
+        localWeights.merging(state.health?.weightsByDay.mapValues(\.value) ?? [:]) { local, _ in local }
     }
+    var settings: CoachSettings { state.settings }
+    var healthSettings: HealthSettings { state.health?.settings ?? HealthSettings() }
+    var healthSources: [HealthSource] { state.health?.sources ?? [] }
+    var healthSamples: [HealthSample] { state.health?.samples ?? [] }
+    var healthPendingWrites: [HealthWrite] {
+        state.health?.pending.values.sorted { $0.version < $1.version } ?? []
+    }
+    var healthLastSync: Date? { state.health?.lastSync }
+
+    var dailyCalories: [String: Double] {
+        let imports = state.nutritionImports
+        return Dictionary(uniqueKeysWithValues: state.completed.map { day in
+            let local = foods(day)
+            let total = local.isEmpty ? imports[day]?.totals[.energy] ?? 0 : local.total(\.kcal).value
+            return (day, total)
+        })
+    }
+
     func foods(_ day: String) -> [Food] { state.meals[day] ?? [] }
+    func effectiveFoods(_ day: String) -> [Food] {
+        let local = foods(day)
+        if !local.isEmpty { return local }
+        return healthFood(day).map { [$0] } ?? []
+    }
+    func healthFood(_ day: String) -> Food? {
+        guard foods(day).isEmpty else { return nil }
+        return state.nutritionImports[day]?.food
+    }
+    func healthWeightSource(_ day: String) -> String? {
+        guard localWeights[day] == nil else { return nil }
+        return state.health?.weightsByDay[day]?.sourceName
+    }
+    func isHealthWeight(_ day: String) -> Bool { healthWeightSource(day) != nil }
     func complete(_ day: String) -> Bool { state.completed.contains(day) }
 
     init(url: URL = URL.documentsDirectory.appendingPathComponent("diary.json")) {
         self.url = url
         do {
-            state = try JSONDecoder().decode(State.self, from: Data(contentsOf:url))
+            let saved = try JSONDecoder().decode(State.self, from: Data(contentsOf: url))
+            if saved.health != nil { try Self.excludeFromBackup(url) }
+            state = saved
         } catch let e as CocoaError where e.code == .fileReadNoSuchFile {
         } catch {
             readFailed = true
             self.error = "Дневник не открылся. Данные сохранены, изменения заблокированы."
         }
     }
-    private func update(_ change: (inout State) -> Void) {
-        guard !readFailed else { error = "Дневник недоступен. Перезапустите приложение."; return }
+    @discardableResult
+    private func update(_ change: (inout State) -> Void) -> Bool {
+        guard !readFailed else {
+            error = "Дневник недоступен. Перезапустите приложение."
+            return false
+        }
         var next = state
         change(&next)
+        guard next != state else { return true }
         do {
-            try JSONEncoder().encode(next).write(to: url, options:[.atomic, .completeFileProtection])
+            try persist(next)
+            let changedLocalRecords = next.meals != state.meals || next.weights != state.weights
             state = next
-        } catch { self.error = "Изменения не сохранены. Проверьте свободное место." }
+            if changedLocalRecords { localRevision += 1 }
+            return true
+        } catch {
+            self.error = "Изменения не сохранены. Проверьте свободное место."
+            return false
+        }
     }
+
+    private func persist(_ next: State) throws {
+        let data = try JSONEncoder().encode(next)
+        let options: Data.WritingOptions = [.atomic, .completeFileProtection]
+        guard next.health != nil else {
+            try data.write(to: url, options: options)
+            return
+        }
+
+        // Protect the replacement before publishing it at the diary path.
+        let staging = url.deletingLastPathComponent().appendingPathComponent(".diary-\(UUID())", isDirectory: true)
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fileManager.removeItem(at: staging) }
+        try Self.excludeFromBackup(staging)
+        let replacement = staging.appendingPathComponent(url.lastPathComponent)
+        try data.write(to: replacement, options: options)
+        try Self.excludeFromBackup(replacement)
+        try replacement.withUnsafeFileSystemRepresentation { source in
+            try url.withUnsafeFileSystemRepresentation { destination in
+                guard let source, let destination else { throw POSIXError(.EINVAL) }
+                if rename(source, destination) != 0 {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+        }
+    }
+
+    private static func excludeFromBackup(_ path: URL) throws {
+        var path = path
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try path.setResourceValues(values)
+    }
+
     func save(_ items: [Food], day: String) {
+        guard !items.isEmpty else { return }
         update { next in
-            var entries = foods(day)
+            var entries = next.meals[day] ?? []
             for item in items {
                 if let i = entries.firstIndex(where: { $0.id == item.id }) { entries[i] = item }
                 else { entries.append(item) }
             }
             next.meals[day] = entries
             next.completed.remove(day)
+            for item in items { next.health?.recordFood(item, day: day) }
         }
     }
     func delete(_ item: Food, day: String) {
-        update {
-            $0.meals[day]?.removeAll { $0.id == item.id }
-            $0.completed.remove(day)
+        update { next in
+            if let saved = next.meals[day]?.first(where: { $0.id == item.id }) {
+                next.meals[day]?.removeAll { $0.id == item.id }
+                next.health?.recordFood(saved, day: day, deleted: true)
+            }
+            next.completed.remove(day)
         }
     }
     func toggleComplete(_ day: String) {
-        guard !foods(day).isEmpty, foods(day).total(\.kcal).complete else { return }
+        let items = effectiveFoods(day)
+        guard !items.isEmpty, items.total(\.kcal).complete else { return }
         update { if !$0.completed.insert(day).inserted { $0.completed.remove(day) } }
     }
-    func setWeight(_ value: Double?, day: String) { update { $0.weights[day] = value } }
+    func setWeight(_ value: Double?, day: String) {
+        update {
+            $0.weights[day] = value
+            $0.health?.recordWeight(value, day: day)
+        }
+    }
     func setSettings(_ value: CoachSettings) { update { $0.settings = value } }
+
+    func setHealthSettings(_ value: HealthSettings) {
+        guard value != healthSettings else { return }
+        update { next in
+            let previous = next.nutritionImports
+            var health = next.health ?? HealthState()
+            let oldSettings = health.settings
+            health.settings = value
+            if value.enabled, value.writeNutrition, !oldSettings.enabled || !oldSettings.writeNutrition {
+                for (day, meals) in next.meals {
+                    for food in meals { health.recordFood(food, day: day) }
+                }
+            }
+            if value.enabled, value.writeWeight, !oldSettings.enabled || !oldSettings.writeWeight {
+                for (day, weight) in next.weights { health.recordWeight(weight, day: day) }
+            }
+            next.health = health
+            next.invalidateChangedImports(from: previous)
+        }
+    }
+
+    @discardableResult
+    func applyHealthSnapshot(_ samples: [HealthSample], at date: Date) -> Bool {
+        update { next in
+            guard next.health?.settings.enabled == true,
+                  next.health?.snapshotDate.map({ $0 <= date }) ?? true else { return }
+            let previous = next.nutritionImports
+            next.health?.samples = HealthSample.normalized(samples)
+            next.health?.snapshotDate = date
+            next.invalidateChangedImports(from: previous)
+        }
+    }
+
+    @discardableResult
+    func acknowledgeHealthWrite(_ write: HealthWrite) -> Bool {
+        update { $0.health?.acknowledge(write) }
+    }
+
+    @discardableResult
+    func markHealthSync(at date: Date) -> Bool {
+        update {
+            if $0.health?.lastSync.map({ $0 < date }) ?? true {
+                $0.health?.lastSync = date
+            }
+        }
+    }
 }

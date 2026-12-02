@@ -16,6 +16,8 @@ extension View {
 }
 
 @main struct Ritm: App {
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var health = HealthService()
     @StateObject private var store: Diary = {
         #if DEBUG
         if let id = UserDefaults.standard.string(forKey:"testDiary"), UUID(uuidString:id) != nil {
@@ -26,13 +28,23 @@ extension View {
     }()
     var body: some Scene {
         WindowGroup {
-            Home().environmentObject(store)
+            Home().environmentObject(store).environmentObject(health)
                 .preferredColorScheme(.light)
                 .environment(\.locale, Locale(identifier: "ru_RU"))
                 .tint(Theme.accent)
                 .alert("Дневник", isPresented: Binding(get:{store.error != nil}, set:{if !$0 {store.error = nil}})) {
                     Button("Понятно") { store.error = nil }
                 } message: { Text(store.error ?? "") }
+                .task { await health.synchronize(store) }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await health.synchronize(store) } }
+                }
+                .onChange(of: store.localRevision) { _, _ in
+                    Task { await health.synchronize(store) }
+                }
+                .onChange(of: store.healthSettings) { _, _ in
+                    Task { await health.synchronize(store) }
+                }
         }
     }
 }
@@ -44,19 +56,20 @@ struct Home: View {
     @State private var date = Date()
     @State private var screen: Sheet?
     enum Sheet: Identifiable {
-        case scan, manual, login, calendar, edit(Food)
+        case scan, manual, login, calendar, health, edit(Food)
         var id: String {
             switch self {
             case .scan: return "scan"
             case .manual: return "manual"
             case .calendar: return "calendar"
             case .login: return "login"
+            case .health: return "health"
             case .edit(let item): return item.id.uuidString
             }
         }
     }
     var day: String { Day.key(date) }
-    var items: [Food] { store.foods(day) }
+    var items: [Food] { store.effectiveFoods(day) }
     var today: Bool { Day.calendar.isDateInToday(date) }
     var body: some View {
         NavigationStack {
@@ -77,6 +90,7 @@ struct Home: View {
             case .manual: Capture(day:day, manual:true)
             case .edit(let food): Capture(day:day, manual:true, editing:food)
             case .login: LoginScreen()
+            case .health: HealthScreen()
             case .calendar:
                 DatePicker("Дата", selection:$date, in: ...Date(), displayedComponents:.date)
                     .datePickerStyle(.graphical).padding().presentationDetents([.medium,.large])
@@ -101,6 +115,10 @@ struct Home: View {
                 HStack {
                     Label("Ритм", systemImage:"waveform.path").font(.system(.title, design:.rounded, weight:.bold))
                     Spacer()
+                    Button { screen = .health } label: {
+                        Image(systemName: "heart.fill").font(.headline)
+                            .frame(width:44, height:44).background(.white, in: Circle())
+                    }.accessibilityLabel("Apple Health").accessibilityIdentifier("diary.health")
                     Button { screen = .login } label: {
                         Label("ChatGPT", systemImage:auth.connected ? "checkmark.circle.fill" : "person.crop.circle")
                             .font(.subheadline.bold()).padding(.horizontal,14).padding(.vertical,10)
@@ -140,33 +158,44 @@ struct Home: View {
         }.accessibilityLabel(n < 0 ? "Предыдущий день" : "Следующий день")
     }
     var overview: some View {
-        let used = Int(items.total(\.kcal).value.rounded())
+        let energy = items.total(\.kcal)
+        let usedValue = energy.value.rounded()
+        let amount = usedValue.formatted(.number.precision(.fractionLength(0)))
+        let amountText = energy.complete ? amount : (energy.value > 0 ? "≥" + amount : "—")
+        let used = Int(exactly: usedValue)
         let target = today ? Coach.result(weights:store.weights, calories:store.dailyCalories, settings:store.settings, today:day).target : nil
         return VStack(spacing:18) {
             HStack {
                 VStack(alignment:.leading,spacing:6) {
                     Text("СЪЕДЕНО").font(.caption.bold()).tracking(1.6).foregroundStyle(Theme.lime)
                     HStack(alignment:.firstTextBaseline,spacing:6) {
-                        Text(String(used)).font(.system(size:46,weight:.bold,design:.rounded))
+                        Text(amountText)
+                            .font(.system(size:46,weight:.bold,design:.rounded)).minimumScaleFactor(0.6)
                         Text("ккал").font(.headline)
                     }
                     if let target {
-                        Text("Цель \(target) · " + (target >= used ? "осталось \(target-used)" : "сверх \(used-target)"))
-                            .font(.subheadline)
+                        if energy.complete, let used, used < Int.max - target {
+                            Text("Цель \(target) · " + (target >= used ? "осталось \(target-used)" : "сверх \(used-target)"))
+                                .font(.subheadline)
+                        } else {
+                            Text("Цель \(target)").font(.subheadline)
+                        }
                     } else if today {
                         Button("Настроить цель  ›") { progress = true }.foregroundStyle(Theme.lime).font(.subheadline.bold())
                     }
                 }
                 Spacer()
-                ZStack {
-                    Circle().stroke(.white.opacity(0.19),lineWidth:8)
-                    if let target, target > 0 {
-                        Circle().trim(from:0,to:min(1,Double(used)/Double(target)))
-                            .stroke(Theme.lime,style:StrokeStyle(lineWidth:8,lineCap:.round))
-                            .rotationEffect(.degrees(-90))
-                    }
-                    Image(systemName:"flame.fill").font(.title).foregroundStyle(Theme.lime)
-                }.frame(width:70,height:70).padding(.trailing,5)
+                if energy.complete {
+                    ZStack {
+                        Circle().stroke(.white.opacity(0.19),lineWidth:8)
+                        if let target, target > 0 {
+                            Circle().trim(from:0,to:min(1,usedValue/Double(target)))
+                                .stroke(Theme.lime,style:StrokeStyle(lineWidth:8,lineCap:.round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        Image(systemName:"flame.fill").font(.title).foregroundStyle(Theme.lime)
+                    }.frame(width:70,height:70).padding(.trailing,5)
+                }
             }
             Rectangle().fill(.white.opacity(0.19)).frame(height:1)
             HStack(spacing:0) {
@@ -204,7 +233,17 @@ struct Home: View {
             } else {
                 VStack(spacing:15) {
                     ForEach(items) { item in
-                        Button { screen = .edit(item) } label: {
+                        if item.sourceType == "apple_health" {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label("Питание из Apple Health", systemImage: "heart.fill").font(.headline)
+                                Text(item.note).font(.subheadline).foregroundStyle(Theme.muted)
+                                Text(item.kcal.map { "\($0.formatted(.number.precision(.fractionLength(0)))) ккал" } ?? "Калории не переданы")
+                                    .font(.headline)
+                                Text("Суточный итог. Изменения в приложении-источнике появятся после синхронизации.")
+                                    .font(.caption).foregroundStyle(Theme.muted)
+                            }.accessibilityIdentifier("diary.healthFood")
+                        } else {
+                          Button { screen = .edit(item) } label: {
                             HStack {
                                 VStack(alignment:.leading,spacing:4) {
                                     Text(item.name).font(.headline)
@@ -216,6 +255,7 @@ struct Home: View {
                                 Image(systemName:"chevron.right").font(.caption)
                             }.multilineTextAlignment(.leading)
                         }.accessibilityIdentifier("diary.food")
+                        }
                         if item.id != items.last?.id { Divider() }
                     }
                 }.panel()

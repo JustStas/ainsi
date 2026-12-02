@@ -42,6 +42,23 @@ final class RitmUITests: XCTestCase {
         XCTAssertFalse(complete.label.contains("полностью"))
     }
 
+    func testHealthSettingsAreOptIn() {
+        let app = launch()
+        tap(app.buttons["diary.health"])
+        let backupNotice = app.staticTexts["health.backupNotice"]
+        XCTAssertTrue(backupNotice.waitForExistence(timeout: 8))
+        XCTAssertTrue(backupNotice.label.contains("весь дневник"))
+        XCTAssertTrue(backupNotice.label.contains("после отключения"))
+        XCTAssertTrue(app.switches["health.readWeight"].exists)
+        let connect = app.buttons["health.connect"]
+        for _ in 0..<4 where !connect.isHittable { app.swipeUp() }
+        XCTAssertTrue(connect.isHittable)
+        XCTAssertTrue(app.switches["health.writeNutrition"].exists)
+        XCTAssertFalse(app.buttons["health.sync"].exists)
+        tap(app.buttons["health.close"])
+        XCTAssertTrue(app.buttons["diary.manual"].waitForExistence(timeout: 8))
+    }
+
     func testWeightAndGoal() {
         let app = launch()
         tap(app.buttons["tab.progress"])

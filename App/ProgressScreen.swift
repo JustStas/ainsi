@@ -23,11 +23,12 @@ struct ProgressScreen: View {
     @State private var editor: Editor?
 
     private enum Editor: Identifiable {
-        case weight(String), goal
+        case weight(String), goal, health
         var id: String {
             switch self {
             case .weight(let day): return day
             case .goal: return "goal"
+            case .health: return "health"
             }
         }
     }
@@ -40,6 +41,10 @@ struct ProgressScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 weightCard(result, today: today)
                 goalCard(result)
+                Button { editor = .health } label: {
+                    Label("Apple Health", systemImage: "heart.text.clipboard")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                }.panel().accessibilityIdentifier("progress.health")
                 if !store.weights.isEmpty { history }
             }
             .padding()
@@ -51,8 +56,9 @@ struct ProgressScreen: View {
         .sheet(item: $editor) { item in
             NavigationStack {
                 switch item {
-                case .weight(let day): WeightEditor(day: day, weight: store.weights[day])
+                case .weight(let day): WeightEditor(day: day, weight: store.localWeights[day])
                 case .goal: GoalEditor(settings: store.settings)
+                case .health: HealthScreen()
                 }
             }
             .tint(Theme.accent)
@@ -67,6 +73,10 @@ struct ProgressScreen: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Вес · \(shortDate(last.day))").font(.subheadline).foregroundStyle(Theme.muted)
                         Text("\(kg(last.kg)) кг").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        if let source = store.healthWeightSource(last.day) {
+                            Label(source, systemImage: "heart.fill")
+                                .font(.caption).foregroundStyle(Theme.muted)
+                        }
                     }
                     Spacer()
                     if let rate = result.weeklyChange {
@@ -168,7 +178,17 @@ struct ProgressScreen: View {
             Text("Все измерения").font(.headline).padding(.bottom, 8)
             ForEach(store.weights.keys.sorted(by: >), id: \.self) { day in
                 if let weight = store.weights[day] {
-                    Button { editor = .weight(day) } label: {
+                    if let source = store.healthWeightSource(day) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(Day.date(day).formatted(.dateTime.day().month().year().locale(russian)))
+                                Label(source, systemImage: "heart.fill").font(.caption).foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            Text("\(kg(weight)) кг").bold().monospacedDigit()
+                        }.font(.subheadline).frame(minHeight: 50)
+                    } else {
+                      Button { editor = .weight(day) } label: {
                         HStack {
                             Text(Day.date(day).formatted(.dateTime.day().month().year().locale(russian)))
                             Spacer()
@@ -177,6 +197,7 @@ struct ProgressScreen: View {
                         }
                         .font(.subheadline).foregroundStyle(Theme.ink).frame(minHeight: 46)
                         .contentShape(Rectangle())
+                    }
                     }
                     Divider()
                 }
@@ -241,8 +262,8 @@ private struct WeightEditor: View {
             Section {
                 DatePicker("Дата", selection: $date, in: ...Date(), displayedComponents: .date)
                     .onChange(of: key) { old, new in
-                        if let existing = store.weights[new] { text = kg(existing) }
-                        else if store.weights[old] != nil { text = "" }
+                        if let existing = store.localWeights[new] { text = kg(existing) }
+                        else if store.localWeights[old] != nil { text = "" }
                     }
                 LabeledContent("Вес, кг") {
                     TextField("0,0", text: $text)
@@ -253,13 +274,15 @@ private struct WeightEditor: View {
             } footer: {
                 if !text.isEmpty && parseWeight(text) == nil {
                     Text("Введите вес от 35 до 350 кг.")
-                } else if store.weights[key] != nil {
+                } else if store.localWeights[key] != nil {
                     Text("За этот день уже есть измерение. При сохранении оно обновится.")
+                } else if let source = store.healthWeightSource(key) {
+                    Text("Вес получен из \(source). Введите вес, чтобы добавить своё измерение за этот день.")
                 } else {
                     Text("Старайтесь взвешиваться примерно в одно время, например утром до завтрака.")
                 }
             }
-            if store.weights[key] != nil {
+            if store.localWeights[key] != nil {
                 Button("Удалить измерение", role: .destructive) { confirmDeletion = true }
                     .confirmationDialog("Удалить вес за \(shortDate(key))?", isPresented: $confirmDeletion,
                                         titleVisibility: .visible) {
