@@ -292,7 +292,7 @@ private struct WeightGraph: View {
     }
 }
 
-private struct WeightEditor: View {
+struct WeightEditor: View {
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
     @State private var date: Date

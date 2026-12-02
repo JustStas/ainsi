@@ -213,10 +213,22 @@ final class RitmUITests: XCTestCase {
 
     func testWeightAndGoal() {
         let app = launch()
-        reveal(app.buttons["weight.add"], in: app)
-        tap(app.buttons["weight.add"])
+        let reminder = app.otherElements["overview.weight.reminder"]
+        XCTAssertTrue(reminder.waitForExistence(timeout: 8))
+        tap(app.buttons["overview.date.previous"])
+        XCTAssertFalse(reminder.exists, "Past days must not prompt for weight")
+        tap(app.buttons["overview.date.today"])
+        XCTAssertTrue(reminder.waitForExistence(timeout: 8))
+        tap(app.buttons["overview.weight.log"])
+        XCTAssertEqual(app.buttons["weight.date"].value as? String, dayKey(Date()))
         enter("81", into: app.textFields["weight.value"])
         tap(app.buttons["weight.save"])
+        XCTAssertFalse(reminder.exists, "Saving today's weight should dismiss the reminder")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["overview.date.calendar"].waitForExistence(timeout: 8))
+        XCTAssertFalse(reminder.exists, "A saved weigh-in must suppress the reminder after relaunch")
+        reveal(app.buttons["weight.add"], in: app)
         XCTAssertTrue(app.staticTexts["81.0 kg"].firstMatch.waitForExistence(timeout: 8))
         let average = app.staticTexts["weight.average"]
         XCTAssertTrue(average.waitForExistence(timeout: 8))

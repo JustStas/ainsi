@@ -123,9 +123,14 @@ struct NutritionWeek {
 
 struct OverviewScreen: View {
     @EnvironmentObject private var store: Diary
+    @State private var weightEntry: WeightEntry?
     let today: Date
     @Binding var selectedDate: Date
     let onCalendar: () -> Void
+
+    private struct WeightEntry: Identifiable {
+        let id: String
+    }
 
     var body: some View {
         let todayKey = Day.key(today)
@@ -141,6 +146,9 @@ struct OverviewScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 JournalDateField(date: $selectedDate, today: today, prefix: "overview.date",
                                  calendarIdentifier: "overview.date.calendar", onCalendar: onCalendar)
+                if isToday && store.weights[todayKey] == nil {
+                    weightReminder(day: todayKey)
+                }
                 DayNutritionCard(nutrition: nutrition, isToday: isToday, target: isToday ? coach.target : nil)
                 WeekNutritionCard(week: week, title: DiaryWeek(containing: selectedDate).title)
                 if !week.unresolvedDays.isEmpty {
@@ -153,6 +161,29 @@ struct OverviewScreen: View {
         }
         .background(Theme.bg)
         .foregroundStyle(Theme.ink)
+        .sheet(item: $weightEntry) { entry in
+            NavigationStack {
+                WeightEditor(day: entry.id, weight: store.localWeights[entry.id])
+            }
+            .tint(Theme.accent)
+            .environment(\.locale, journalLocale)
+        }
+    }
+
+    private func weightReminder(day: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Weight not logged", systemImage: "scalemass")
+                .font(.headline)
+            Text("Add today’s weigh-in.")
+                .font(.subheadline).foregroundStyle(Theme.muted)
+            Button("Log weight") { weightEntry = WeightEntry(id: day) }
+                .ritmActionStyle(prominent: true)
+                .controlSize(.large)
+                .accessibilityIdentifier("overview.weight.log")
+        }
+        .panel()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("overview.weight.reminder")
     }
 
     private func emptyDays(_ week: NutritionWeek, through todayKey: String) -> some View {
