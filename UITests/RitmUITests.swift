@@ -150,6 +150,10 @@ final class RitmUITests: XCTestCase {
         enter("81", into: app.textFields["weight.value"])
         tap(app.buttons["weight.save"])
         XCTAssertTrue(app.staticTexts["81,0 кг"].firstMatch.waitForExistence(timeout: 8))
+        let average = app.staticTexts["weight.average"]
+        XCTAssertTrue(average.waitForExistence(timeout: 8))
+        XCTAssertTrue(average.label.contains("81"))
+        XCTAssertTrue(app.staticTexts["weight.chart.legend"].exists)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         tap(app.buttons["Снизить"])

@@ -54,6 +54,7 @@ struct ProgressScreen: View {
 
     private var weightCard: some View {
         let goalWeight = store.settings.goalWeight.flatMap { Coach.weightRange.contains($0) ? $0 : nil }
+        let history = WeightHistory(weights: store.weights, through: today)
         return VStack(alignment: .leading, spacing: 13) {
             Text("Динамика веса").font(.title3.bold())
             if let last = result.points.last {
@@ -67,20 +68,19 @@ struct ProgressScreen: View {
                         }
                     }
                     Spacer()
-                    if let rate = result.weeklyChange {
-                        VStack(alignment: .trailing, spacing: 4) {
-                            Text("Тренд за неделю").font(.caption).foregroundStyle(Theme.muted)
-                            Text("\(rate > 0 ? "+" : "")\(kg(rate)) кг")
-                                .font(.headline).foregroundStyle(Theme.accent)
-                        }
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text("Среднее за 7 дней").font(.caption).foregroundStyle(Theme.muted)
+                        Text(history.days.last?.average.map { "\(kg($0)) кг" } ?? "—")
+                            .font(.headline).foregroundStyle(Theme.accent)
+                            .accessibilityIdentifier("weight.average")
                     }
                 }
             } else {
                 Text("За последние четыре недели нет измерений.")
                     .font(.subheadline).foregroundStyle(Theme.muted)
             }
-            if !result.points.isEmpty || goalWeight != nil {
-                WeightGraph(result: result, goalWeight: goalWeight, today: Day.date(today))
+            if history.days.contains(where: { $0.average != nil }) || goalWeight != nil {
+                WeightGraph(history: history, goalWeight: goalWeight, today: Day.date(today))
             }
             Button { editor = .weight(today) } label: {
                 Label("Записать вес", systemImage: "plus")
@@ -126,7 +126,7 @@ struct ProgressScreen: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Запишите вес минимум 6 раз за 2–4 недели. Между первым и последним замером нужно хотя бы 14 дней. Перерыв между замерами — до недели, а последний нужен за последние 7 дней.")
                     Text("Отметьте полными хотя бы 80% дней от первого взвешивания до утра последнего. При пропусках используем среднее по полным дням.")
-                    Text("Расход равен среднему потреблению минус изменение веса в кг за сутки × 7700. Линия тренда сглаживает разовые скачки. При снижении веса вычитаем из расхода калории под выбранный темп, при наборе — прибавляем.")
+                    Text("Расход равен среднему потреблению минус изменение веса в кг за сутки × 7700. Для расчёта цели используем устойчивый тренд за 2–4 недели; на графике показано скользящее среднее за 7 дней. При снижении веса вычитаем из расхода калории под выбранный темп, при наборе — прибавляем.")
                     Text("Вода, состав тела и погрешности дневника влияют на результат. Коэффициент 7700 приблизительный. Цель пересчитывается при изменении данных.")
                 }
                 .font(.footnote).foregroundStyle(Theme.muted).padding(.top, 10)
@@ -190,36 +190,60 @@ struct ProgressScreen: View {
 }
 
 private struct WeightGraph: View {
-    let result: CoachResult
+    let history: WeightHistory
     let goalWeight: Double?
     let today: Date
 
+    private var isolatedAverages: [WeightHistory.DayValue] {
+        let linked = Set(history.segments.flatMap { [$0.start.day, $0.end.day] })
+        return history.days.filter { $0.average != nil && !linked.contains($0.day) }
+    }
+
     var body: some View {
-        let trend = result.trend.isEmpty ? result.points : result.trend
-        let weights = (result.points + trend).map(\.kg) + [goalWeight].compactMap { $0 }
+        let weights = history.days.flatMap { [$0.weight, $0.average].compactMap { $0 } } + [goalWeight].compactMap { $0 }
         let lower = (weights.min() ?? 0) - 0.3
         let upper = (weights.max() ?? 0) + 0.3
-        let dates = result.points.map { Day.date($0.day) }
-        let end = dates.last ?? today
-        let start = dates.count > 1 ? dates[0] : (Day.calendar.date(byAdding: .day, value: -6, to: end) ?? end)
+        let end = today
+        let start = history.days.first.map { Day.date($0.day) } ?? Day.calendar.date(byAdding: .day, value: -28, to: end)!
         Chart {
             if let goalWeight {
                 RuleMark(y: .value("Целевой вес", goalWeight))
                     .foregroundStyle(Theme.muted)
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [8, 5]))
                     .accessibilityLabel("Целевой вес")
                     .accessibilityValue("\(kg(goalWeight)) кг")
             }
-            ForEach(result.points) { point in
-                PointMark(x: .value("Дата", Day.date(point.day)), y: .value("Вес", point.kg))
-                    .symbolSize(32)
-                    .foregroundStyle(Theme.accent.opacity(0.65))
+            ForEach(history.segments) { segment in
+                ForEach([segment.start, segment.end]) { point in
+                    if let average = point.average {
+                        LineMark(x: .value("Дата", Day.date(point.day)),
+                                 y: .value("Среднее за 7 дней", average),
+                                 series: .value("Отрезок", segment.id))
+                            .interpolationMethod(.linear)
+                            .foregroundStyle(Theme.accent)
+                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .butt,
+                                                   dash: segment.isDashed ? [3, 3] : []))
+                            .accessibilityLabel(shortDate(point.day) + (point.weight == nil ? ", без взвешивания" : ""))
+                            .accessibilityValue("Среднее за 7 дней: \(kg(average)) кг")
+                    }
+                }
             }
-            if trend.count > 1 {
-                ForEach(trend) { point in
-                    LineMark(x: .value("Дата", Day.date(point.day)), y: .value("Тренд", point.kg))
+            ForEach(isolatedAverages) { point in
+                if let average = point.average {
+                    PointMark(x: .value("Дата", Day.date(point.day)), y: .value("Среднее за 7 дней", average))
+                        .symbol(.diamond).symbolSize(35)
                         .foregroundStyle(Theme.accent)
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .accessibilityLabel("Среднее за 7 дней, " + shortDate(point.day))
+                        .accessibilityValue("\(kg(average)) кг")
+                }
+            }
+            ForEach(history.days) { point in
+                if let weight = point.weight {
+                    PointMark(x: .value("Дата", Day.date(point.day)), y: .value("Вес", weight))
+                        .symbolSize(25)
+                        .foregroundStyle(Theme.muted.opacity(0.65))
+                        .accessibilityLabel("Взвешивание, " + shortDate(point.day))
+                        .accessibilityValue("\(kg(weight)) кг")
                 }
             }
         }
@@ -233,9 +257,23 @@ private struct WeightGraph: View {
             }
         }
         .chartYAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
-        .frame(height: 144)
-        .accessibilityLabel("Динамика веса")
+        .chartLegend(.hidden)
+        .frame(height: 160)
+        .accessibilityLabel("Динамика веса: скользящее среднее за 7 дней и взвешивания")
         .accessibilityIdentifier("weight.chart")
+        HStack(spacing: 14) {
+            HStack(spacing: 5) {
+                Circle().fill(Theme.muted.opacity(0.65)).frame(width: 6, height: 6)
+                Text("Взвешивания")
+            }
+            HStack(spacing: 5) {
+                Rectangle().fill(Theme.accent).frame(width: 18, height: 2)
+                Text("Среднее за 7 дней")
+            }
+        }.font(.caption).foregroundStyle(Theme.muted)
+        Text("Пунктир на линии среднего — дни без взвешивания. Учитываются только замеры за последние 7 дней.")
+            .font(.caption).foregroundStyle(Theme.muted)
+            .accessibilityIdentifier("weight.chart.legend")
         if let goalWeight {
             Text("Целевой вес \(kg(goalWeight)) кг")
                 .font(.caption).foregroundStyle(Theme.muted)
