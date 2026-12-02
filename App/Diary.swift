@@ -9,9 +9,36 @@ struct Food: Codable, Identifiable, Equatable {
     var kcal, protein, fat, carbs, fiber: Double?
     var sourceURL: String?
     var sourceType = "manual"
+    var estimatedFields: [String]?
     var note = ""
     var multiplier = 1.0
     var restaurant = ""
+
+    private static let nutrients: [(field: String, value: KeyPath<Food, Double?>)] = [
+        ("kcal", \.kcal), ("protein", \.protein), ("fat", \.fat), ("carbs", \.carbs), ("fiber", \.fiber)
+    ]
+
+    func isEstimated(_ field: String) -> Bool {
+        guard sourceType != "unknown", let nutrient = Self.nutrients.first(where: { $0.field == field }),
+              self[keyPath: nutrient.value] != nil else { return false }
+        return estimatedFields?.contains(field) ?? (sourceType == "menu" || sourceType == "estimate")
+    }
+
+    var hasEstimatedNutrition: Bool {
+        Self.nutrients.contains { isEstimated($0.field) }
+    }
+
+    var hasMixedMenuNutrition: Bool {
+        sourceType == "menu" && hasEstimatedNutrition &&
+            Self.nutrients.contains { field, nutrient in self[keyPath: nutrient] != nil && !isEstimated(field) }
+    }
+
+    func unchangedEstimatedFields(in updated: Food) -> [String]? {
+        let unchanged = Self.nutrients.compactMap { field, nutrient in
+            isEstimated(field) && self[keyPath: nutrient] == updated[keyPath: nutrient] ? field : nil
+        }
+        return unchanged.isEmpty ? nil : unchanged
+    }
 }
 
 struct Analysis {

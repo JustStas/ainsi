@@ -37,10 +37,12 @@ struct FoodDraft: Identifiable {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func number(_ text: String, limit: Double) -> Double? {
-        let input = trimmed(text).replacingOccurrences(of: ",", with: ".")
+    private func number(_ text: String, limit: Double, preserving original: Double? = nil) -> Double? {
+        let displayed = trimmed(text)
+        let input = displayed.replacingOccurrences(of: ",", with: ".")
         guard input.allSatisfy({ $0.isNumber || $0 == "." }),
               let number = Double(input), number.isFinite, (0...limit).contains(number) else { return nil }
+        if let original, (0...limit).contains(original), displayed == Self.format(original) { return original }
         return number
     }
 
@@ -61,13 +63,14 @@ struct FoodDraft: Identifiable {
         var item = original
         item.name = trimmed(name)
         item.portion = trimmed(portion)
-        item.kcal = number(kcal, limit: 50_000)
-        item.protein = number(protein, limit: 10_000)
-        item.fat = number(fat, limit: 10_000)
-        item.carbs = number(carbs, limit: 10_000)
-        item.fiber = number(fiber, limit: 10_000)
+        item.kcal = number(kcal, limit: 50_000, preserving: original.kcal)
+        item.protein = number(protein, limit: 10_000, preserving: original.protein)
+        item.fat = number(fat, limit: 10_000, preserving: original.fat)
+        item.carbs = number(carbs, limit: 10_000, preserving: original.carbs)
+        item.fiber = number(fiber, limit: 10_000, preserving: original.fiber)
         if item != original {
             item.sourceType = "manual"
+            item.estimatedFields = original.unchangedEstimatedFields(in: item)
             if original.sourceType != "manual" && !original.note.isEmpty {
                 item.note = "До правки. " + original.note
             }
@@ -297,7 +300,8 @@ struct Capture: View {
                     Text(problem).foregroundStyle(Theme.muted).font(.footnote)
                 }
                 let action = editing == nil ? "В дневник" : "Сохранить"
-                primaryButton(foods.count == drafts.count ? "\(action) · \(Int(total.rounded())) ккал" : action,
+                let approximation = foods.contains { $0.isEstimated("kcal") } ? "≈" : ""
+                primaryButton(foods.count == drafts.count ? "\(action) · \(approximation)\(Int(total.rounded())) ккал" : action,
                               enabled: foods.count == drafts.count) {
                     store.save(foods, day: day)
                     finishWrite()
@@ -408,11 +412,15 @@ private struct FoodEditor: View {
 
     private var source: (title: String, icon: String) {
         switch item.sourceType {
-        case "verified": return ("Сверено с сайтом", "checkmark.seal.fill")
+        case "verified":
+            return (item.hasEstimatedNutrition ? "Сайт + оценка" : "Сверено с сайтом", "checkmark.seal.fill")
         case "official": return ("Данные с сайта по версии ИИ", "link.circle.fill")
-        case "menu": return ("Оценка по меню", "doc.text")
+        case "label": return (item.hasEstimatedNutrition ? "Снимок + оценка" : "Данные со снимка по версии ИИ", "text.viewfinder")
+        case "menu":
+            return (item.hasMixedMenuNutrition ? "Данные меню + оценка" : "Оценка по меню", "doc.text")
         case "estimate": return ("Приблизительная оценка", "sparkles")
-        case "manual": return ("Ручной ввод", "pencil")
+        case "manual":
+            return (item.hasEstimatedNutrition ? "Ручная правка + оценка" : "Ручной ввод", "pencil")
         default: return ("Нужны данные", "questionmark.circle")
         }
     }
@@ -447,6 +455,10 @@ private struct FoodEditor: View {
                     grams("Клетчатка", "fiber", $draft.fiber)
                 }
             }
+            if item.hasEstimatedNutrition {
+                Text("Знак ≈ отмечает оценочные значения.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            }
             Text("Неизвестные значения оставьте пустыми.")
                 .font(.footnote).foregroundStyle(Theme.muted)
             Divider()
@@ -460,7 +472,8 @@ private struct FoodEditor: View {
                 Text("%").foregroundStyle(Theme.muted)
             }
             if let food = draft.food, food.multiplier != 1, let kcal = food.kcal {
-                Text("В дневник попадёт \(Int((kcal * food.multiplier).rounded())) ккал. БЖУ и клетчатка также пересчитаются.")
+                let approximation = food.isEstimated("kcal") ? "≈" : ""
+                Text("В дневник попадёт \(approximation)\(Int((kcal * food.multiplier).rounded())) ккал. БЖУ и клетчатка также пересчитаются.")
                     .font(.footnote).foregroundStyle(Theme.accent)
             }
             if !item.note.isEmpty {
@@ -489,9 +502,16 @@ private struct FoodEditor: View {
     }
 
     private func numberField(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
-        TextField("—", text: value)
-            .keyboardType(.decimalPad).monospacedDigit()
-            .accessibilityLabel(name).accessibilityIdentifier("food." + id)
+        let estimated = item.isEstimated(id)
+        return HStack(spacing: 4) {
+            if estimated {
+                Text("≈").foregroundStyle(Theme.muted).accessibilityHidden(true)
+            }
+            TextField("—", text: value)
+                .keyboardType(.decimalPad).monospacedDigit()
+                .accessibilityLabel(estimated ? "\(name), приблизительно" : name)
+                .accessibilityIdentifier("food." + id)
+        }
     }
 
     private func grams(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
