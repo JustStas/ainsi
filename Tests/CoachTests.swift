@@ -2,6 +2,52 @@ import XCTest
 @testable import Ritm
 
 final class CoachTests: XCTestCase {
+    func testMacroTargetsSurviveSettingsDecodeAndEncode() throws {
+        let data = Data(#"{"goal":"lose","rate":0.2,"baseline":2200,"goalWeight":75,"macroTargets":{"protein":160.5,"fat":70,"carbs":0,"fiber":30}}"#.utf8)
+        let settings = try JSONDecoder().decode(CoachSettings.self, from: data)
+        let encoded = try JSONEncoder().encode(settings)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let macros = try XCTUnwrap(object["macroTargets"] as? [String: Double])
+        XCTAssertEqual(macros, ["protein": 160.5, "fat": 70, "carbs": 0, "fiber": 30])
+        XCTAssertEqual(settings.goal, .lose)
+        XCTAssertEqual(settings.baseline, 2200)
+        XCTAssertEqual(settings.goalWeight, 75)
+    }
+
+    func testLegacySettingsDecodeWithoutMacroTargets() throws {
+        let data = Data(#"{"goal":"maintain","rate":0.2,"baseline":2300}"#.utf8)
+        let settings = try JSONDecoder().decode(CoachSettings.self, from: data)
+        XCTAssertNil(settings.macroTargets)
+        XCTAssertEqual(settings.baseline, 2300)
+        XCTAssertEqual(settings.goal, .maintain)
+    }
+
+    func testMacroInputDistinguishesBlankFromZeroAndAcceptsDecimalSeparators() {
+        XCTAssertNil(MacroTargets.parse(" \n "))
+        XCTAssertTrue(MacroTargets.isValid(" \n "))
+        XCTAssertEqual(MacroTargets.parse("0"), 0)
+        XCTAssertEqual(MacroTargets.parse(" 160,5 \n"), 160.5)
+        XCTAssertEqual(MacroTargets.parse("160.5"), 160.5)
+        XCTAssertEqual(MacroTargets.parse("1000"), 1000)
+        XCTAssertTrue(MacroTargets.isValid("0"))
+        XCTAssertTrue(MacroTargets().isEmpty)
+        XCTAssertFalse(MacroTargets(carbs: 0).isEmpty)
+    }
+
+    func testMacroInputRejectsNonfiniteNegativeAndOutOfRangeValues() {
+        for text in ["-1", "1000.01", "NaN", "inf", "Infinity", "1e999", "1,2,3", "abc"] {
+            XCTAssertNil(MacroTargets.parse(text), text)
+            XCTAssertFalse(MacroTargets.isValid(text), text)
+        }
+    }
+
+    func testManualMacroTargetsDoNotChangeAdaptiveCalorieGoal() {
+        let result = run(CoachSettings(goal: .lose, macroTargets: MacroTargets(protein: 160, fat: 70, carbs: 0, fiber: 30)))
+        XCTAssertEqual(result.target, 2180)
+        XCTAssertTrue(result.isAdaptive)
+        XCTAssertEqual(result.averageIntake, 2400)
+    }
+
     private let today = "2026-03-31"
     private func key(_ day: Int) -> String {
         Day.key(Calendar.current.date(byAdding: .day, value: day, to: Day.date(today))!)

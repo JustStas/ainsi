@@ -149,7 +149,8 @@ struct OverviewScreen: View {
                 if isToday && store.weights[todayKey] == nil {
                     weightReminder(day: todayKey)
                 }
-                DayNutritionCard(nutrition: nutrition, isToday: isToday, target: isToday ? coach.target : nil)
+                DayNutritionCard(nutrition: nutrition, isToday: isToday, target: isToday ? coach.target : nil,
+                                 macroTargets: isToday ? store.settings.macroTargets : nil)
                 WeekNutritionCard(week: week, title: DiaryWeek(containing: selectedDate).title)
                 if !week.unresolvedDays.isEmpty {
                     emptyDays(week, through: todayKey)
@@ -206,19 +207,20 @@ struct OverviewScreen: View {
 }
 
 private struct NutritionMetric: Identifiable {
+    let id: String
     let name: String
     let field: KeyPath<Food, Double?>
+    let targetField: KeyPath<MacroTargets, Double?>?
     let unit: String
     let color: Color
-    var id: String { name }
     var fractionDigits: Int { unit == "g" ? 1 : 0 }
 
-    static let energy = Self(name: "Calories", field: \.kcal, unit: "kcal", color: Theme.accent)
+    static let energy = Self(id: "kcal", name: "Calories", field: \.kcal, targetField: nil, unit: "kcal", color: Theme.accent)
     static let macros = [
-        Self(name: "Protein", field: \.protein, unit: "g", color: Theme.lime),
-        Self(name: "Fat", field: \.fat, unit: "g", color: .orange),
-        Self(name: "Carbs", field: \.carbs, unit: "g", color: .cyan),
-        Self(name: "Fibre", field: \.fiber, unit: "g", color: Color(red: 1, green: 0.68, blue: 0.64))
+        Self(id: "protein", name: "Protein", field: \.protein, targetField: \.protein, unit: "g", color: Theme.lime),
+        Self(id: "fat", name: "Fat", field: \.fat, targetField: \.fat, unit: "g", color: .orange),
+        Self(id: "carbs", name: "Carbs", field: \.carbs, targetField: \.carbs, unit: "g", color: .cyan),
+        Self(id: "fiber", name: "Fibre", field: \.fiber, targetField: \.fiber, unit: "g", color: Color(red: 1, green: 0.68, blue: 0.64))
     ]
 }
 
@@ -226,6 +228,7 @@ private struct DayNutritionCard: View {
     let nutrition: DayNutrition
     let isToday: Bool
     let target: Int?
+    let macroTargets: MacroTargets?
 
     var body: some View {
         let energy = nutrition.amount(\.kcal)
@@ -257,9 +260,14 @@ private struct DayNutritionCard: View {
                         Text(metric.name).font(.caption2).foregroundStyle(.white.opacity(0.85))
                         Text(nutrition.amount(metric.field).formatted(unit: metric.unit, fractionDigits: metric.fractionDigits))
                             .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        if let targetField = metric.targetField, let grams = macroTargets?[keyPath: targetField] {
+                            Text("of \(PortionUnit.format(grams)) g")
+                                .font(.caption2).foregroundStyle(.white.opacity(0.85))
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("overview.today.\(metric.id)")
                 }
             }
             statusCaption

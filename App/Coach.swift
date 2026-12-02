@@ -12,11 +12,32 @@ enum CoachGoal: String, Codable, CaseIterable {
     }
 }
 
+struct MacroTargets: Codable, Equatable {
+    var protein: Double?
+    var fat: Double?
+    var carbs: Double?
+    var fiber: Double?
+
+    var isEmpty: Bool { protein == nil && fat == nil && carbs == nil && fiber == nil }
+
+    static func parse(_ text: String) -> Double? {
+        let number = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(number), value.isFinite, (0...1000).contains(value) else { return nil }
+        return value
+    }
+
+    static func isValid(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parse(text) != nil
+    }
+}
+
 struct CoachSettings: Codable, Equatable {
     var goal: CoachGoal = .maintain
     var rate = 0.2
     var baseline: Int?
     var goalWeight: Double?
+    var macroTargets: MacroTargets?
 }
 
 struct WeightPoint: Identifiable {

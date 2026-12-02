@@ -2,6 +2,40 @@ import XCTest
 @testable import Ritm
 
 @MainActor final class DiaryTests: XCTestCase {
+    func testMacroTargetsPersistThroughRelaunchUnrelatedGoalEditsAndClearing() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-02"
+        let food = Food(name: "Lunch", kcal: 600, protein: 30)
+        diary.save([food], day: day)
+        diary.setWeight(81, day: day)
+        diary.setSettings(CoachSettings(macroTargets: MacroTargets(protein: 160.5, fat: 70, carbs: 0)))
+
+        let restored = Diary(url: url)
+        XCTAssertEqual(restored.settings.macroTargets?.protein, 160.5)
+        XCTAssertEqual(restored.settings.macroTargets?.fat, 70)
+        XCTAssertEqual(restored.settings.macroTargets?.carbs, 0)
+        XCTAssertNil(restored.settings.macroTargets?.fiber)
+
+        var settings = restored.settings
+        settings.goal = .lose
+        settings.baseline = 2200
+        settings.goalWeight = 75
+        restored.setSettings(settings)
+        let edited = Diary(url: url)
+        XCTAssertEqual(edited.settings.macroTargets, MacroTargets(protein: 160.5, fat: 70, carbs: 0))
+        XCTAssertEqual(edited.settings.goal, .lose)
+        XCTAssertEqual(edited.settings.baseline, 2200)
+
+        settings.macroTargets = nil
+        edited.setSettings(settings)
+        let cleared = Diary(url: url)
+        XCTAssertNil(cleared.settings.macroTargets)
+        XCTAssertEqual(cleared.foods(day), [food])
+        XCTAssertEqual(cleared.weights[day], 81)
+    }
+
     func testIncompleteDaySurvivesRelaunchAndFoodEdits() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

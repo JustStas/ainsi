@@ -38,7 +38,6 @@ struct ProgressScreen: View {
         VStack(alignment: .leading, spacing: 16) {
             weightCard
             goalCard(result)
-            if !store.weights.isEmpty { history }
         }
         .sheet(item: $editor) { item in
             NavigationStack {
@@ -108,6 +107,14 @@ struct ProgressScreen: View {
                     .accessibilityIdentifier("goal.target")
             }
             Text(goalDescription(result)).font(.subheadline.weight(.medium))
+            if let targets = store.settings.macroTargets, !targets.isEmpty {
+                Divider()
+                Text("Daily macro targets").font(.subheadline.weight(.semibold))
+                macroTarget("Protein", value: targets.protein, identifier: "protein")
+                macroTarget("Fat", value: targets.fat, identifier: "fat")
+                macroTarget("Carbs", value: targets.carbs, identifier: "carbs")
+                macroTarget("Fibre", value: targets.fiber, identifier: "fiber")
+            }
             if let mean = result.averageIntake, let expenditure = result.expenditure {
                 Divider()
                 metric("Average intake", "\(Int(mean.rounded())) kcal")
@@ -136,6 +143,15 @@ struct ProgressScreen: View {
         .panel()
     }
 
+    @ViewBuilder
+    private func macroTarget(_ label: String, value: Double?, identifier: String) -> some View {
+        if let value {
+            metric(label, PortionUnit.format(value) + " g")
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("goal.target.\(identifier)")
+        }
+    }
+
     private func goalDescription(_ result: CoachResult) -> String {
         let settings = store.settings
         if result.goalReached { return "Goal weight reached · maintenance" }
@@ -151,40 +167,6 @@ struct ProgressScreen: View {
             Text(value).bold()
         }
         .font(.subheadline)
-    }
-
-    private var history: some View {
-        let weights = store.weights
-        return LazyVStack(alignment: .leading, spacing: 0) {
-            Text("All weigh-ins").font(.headline).padding(.bottom, 8)
-            ForEach(weights.keys.sorted(by: >), id: \.self) { day in
-                if let weight = weights[day] {
-                    if let source = store.healthWeightSource(day) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(Day.date(day).formatted(.dateTime.day().month().year().locale(progressLocale)))
-                                Label(source, systemImage: "heart.fill").font(.caption).foregroundStyle(Theme.muted)
-                            }
-                            Spacer()
-                            Text("\(kg(weight)) kg").bold().monospacedDigit()
-                        }.font(.subheadline).frame(minHeight: 50)
-                    } else {
-                      Button { editor = .weight(day) } label: {
-                        HStack {
-                            Text(Day.date(day).formatted(.dateTime.day().month().year().locale(progressLocale)))
-                            Spacer()
-                            Text("\(kg(weight)) kg").bold().monospacedDigit()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
-                        }
-                        .font(.subheadline).foregroundStyle(Theme.ink).frame(minHeight: 46)
-                        .contentShape(Rectangle())
-                    }
-                    }
-                    Divider()
-                }
-            }
-        }
-        .panel()
     }
 }
 
@@ -391,12 +373,32 @@ private struct GoalEditor: View {
     @State private var rate: Double
     @State private var baseline: String
     @State private var weight: String
+    @State private var protein: String
+    @State private var fat: String
+    @State private var carbs: String
+    @State private var fiber: String
+    @FocusState private var editingField: Field?
+
+    private enum Field: String {
+        case weight, baseline, protein, fat, carbs, fiber
+    }
 
     init(settings: CoachSettings) {
         _goal = State(initialValue: settings.goal)
         _rate = State(initialValue: settings.rate)
         _baseline = State(initialValue: settings.baseline.map(String.init) ?? "")
         _weight = State(initialValue: settings.goalWeight.map(kg) ?? "")
+        _protein = State(initialValue: PortionUnit.format(settings.macroTargets?.protein))
+        _fat = State(initialValue: PortionUnit.format(settings.macroTargets?.fat))
+        _carbs = State(initialValue: PortionUnit.format(settings.macroTargets?.carbs))
+        _fiber = State(initialValue: PortionUnit.format(settings.macroTargets?.fiber))
+    }
+
+    private var validMacros: Bool { [protein, fat, carbs, fiber].allSatisfy(MacroTargets.isValid) }
+    private var macroTargets: MacroTargets? {
+        let targets = MacroTargets(protein: MacroTargets.parse(protein), fat: MacroTargets.parse(fat),
+                                   carbs: MacroTargets.parse(carbs), fiber: MacroTargets.parse(fiber))
+        return targets.isEmpty ? nil : targets
     }
 
     private var validBaseline: Bool { baseline.isEmpty || Coach.energyRange.contains(Int(baseline) ?? 0) }
@@ -416,6 +418,7 @@ private struct GoalEditor: View {
                     LabeledContent("Goal weight, kg") {
                         TextField("Optional", text: $weight)
                             .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                            .focused($editingField, equals: .weight)
                             .accessibilityIdentifier("goal.weight")
                     }
                 }
@@ -433,6 +436,7 @@ private struct GoalEditor: View {
                 LabeledContent("kcal per day") {
                     TextField("Optional", text: $baseline)
                         .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                        .focused($editingField, equals: .baseline)
                         .accessibilityIdentifier("goal.baseline")
                 }
             } header: {
@@ -443,9 +447,25 @@ private struct GoalEditor: View {
                      : "Enter a whole number between 1,500 and 5,000 or leave it blank.")
             }
             Section {
+                macroField("Protein, g", text: $protein, field: .protein)
+                macroField("Fat, g", text: $fat, field: .fat)
+                macroField("Carbs, g", text: $carbs, field: .carbs)
+                macroField("Fibre, g", text: $fiber, field: .fiber)
+            } header: {
+                Text("Daily macro targets")
+            } footer: {
+                if validMacros {
+                    Text("Set your daily gram targets independently of your calorie target. Leave a field blank if you do not want a target for that nutrient.")
+                } else {
+                    Text("Enter a number from 0 to 1,000 g for each target, or leave the field blank.")
+                        .foregroundStyle(.red)
+                }
+            }
+            Section {
                 Text(coachCaution).font(.footnote).foregroundStyle(Theme.muted)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .scrollContentBackground(.hidden)
         .background(Theme.bg)
         .navigationTitle("My goal")
@@ -454,13 +474,33 @@ private struct GoalEditor: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    store.setSettings(CoachSettings(goal: goal, rate: rate, baseline: Int(baseline),
-                                                    goalWeight: goal == .maintain ? nil : parseWeight(weight)))
+                    var settings = store.settings
+                    settings.goal = goal
+                    settings.rate = rate
+                    settings.baseline = Int(baseline)
+                    settings.goalWeight = goal == .maintain ? nil : parseWeight(weight)
+                    settings.macroTargets = macroTargets
+                    store.setSettings(settings)
                     dismiss()
                 }
-                .disabled(!validWeight || !validBaseline)
+                .disabled(!validWeight || !validBaseline || !validMacros)
                 .accessibilityIdentifier("goal.save")
             }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { editingField = nil }
+                    .accessibilityIdentifier("goal.keyboard.done")
+            }
+        }
+    }
+
+    private func macroField(_ label: String, text: Binding<String>, field: Field) -> some View {
+        LabeledContent(label) {
+            TextField("Optional", text: text)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .focused($editingField, equals: field)
+                .accessibilityIdentifier("goal.\(field.rawValue)")
         }
     }
 }

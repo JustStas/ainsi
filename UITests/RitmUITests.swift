@@ -250,6 +250,46 @@ final class RitmUITests: XCTestCase {
         XCTAssertEqual(target.label, "1980 kcal")
     }
 
+    func testDailyMacroTargetsPersistAndOnlyAppearForToday() {
+        let app = launch()
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
+        for (field, value) in [("protein", "160"), ("fat", "60,5"), ("carbs", "220"), ("fiber", "30")] {
+            let input = app.textFields["goal." + field]
+            reveal(input, in: app)
+            enter(value, into: input)
+        }
+        if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        tap(app.buttons["goal.save"])
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["overview.date.calendar"].waitForExistence(timeout: 8))
+        for (field, value) in [("protein", "160"), ("fat", "60.5"), ("carbs", "220"), ("fiber", "30")] {
+            let nutrient = app.descendants(matching: .any)["overview.today." + field]
+            XCTAssertTrue(nutrient.label.contains("of " + value + " g"))
+            XCTAssertTrue(nutrient.label.contains("—"), "A target must not turn unknown intake into zero")
+        }
+        tap(app.buttons["overview.date.previous"])
+        XCTAssertFalse(app.descendants(matching: .any)["overview.today.protein"].label.contains("of 160 g"))
+        tap(app.buttons["overview.date.today"])
+        XCTAssertTrue(app.descendants(matching: .any)["overview.today.protein"].label.contains("of 160 g"))
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
+        let protein = app.textFields["goal.protein"]
+        reveal(protein, in: app)
+        XCTAssertEqual(protein.value as? String, "160")
+        XCTAssertEqual(app.textFields["goal.fat"].value as? String, "60.5")
+        let baseline = app.textFields["goal.baseline"]
+        for _ in 0..<4 where !baseline.isHittable { app.swipeDown() }
+        enter("2200", into: baseline)
+        if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        tap(app.buttons["goal.save"])
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["overview.date.calendar"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["overview.today.protein"].label.contains("of 160 g"))
+    }
+
     func testNearby() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVE"] == "1",
                           "Requires location permission and a simulated location in London.")
