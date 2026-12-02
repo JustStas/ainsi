@@ -72,7 +72,7 @@ struct HealthNutrition: Equatable {
     let totals: [HealthMetric: Double]
 
     var food: Food {
-        Food(id: id, name: "Питание из Apple Health", kcal: totals[.energy],
+        Food(id: id, name: "Nutrition from Apple Health", kcal: totals[.energy],
              protein: totals[.protein], fat: totals[.fat], carbs: totals[.carbs],
              fiber: totals[.fiber], sourceType: "apple_health", note: source.name,
              restaurant: source.name)

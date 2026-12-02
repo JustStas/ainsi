@@ -1,15 +1,15 @@
 import SwiftUI
 import Charts
 
-private let russian = Locale(identifier: "ru_RU")
-private let coachCaution = "Оценка для взрослых. При беременности, кормлении грудью, дефиците веса или расстройствах пищевого поведения согласуйте питание с врачом."
+private let progressLocale = Locale(identifier: "en_GB")
+private let coachCaution = "Estimates are for adults. If you are pregnant, breastfeeding, underweight or have an eating disorder, discuss your nutrition with a clinician."
 
 private func kg(_ value: Double) -> String {
-    value.formatted(.number.precision(.fractionLength(1...2)).locale(russian))
+    value.formatted(.number.precision(.fractionLength(1...2)).locale(progressLocale))
 }
 
 private func shortDate(_ day: String) -> String {
-    Day.date(day).formatted(.dateTime.day().month(.abbreviated).locale(russian))
+    Day.date(day).formatted(.dateTime.day().month(.abbreviated).locale(progressLocale))
 }
 
 private func parseWeight(_ text: String) -> Double? {
@@ -48,7 +48,7 @@ struct ProgressScreen: View {
                 }
             }
             .tint(Theme.accent)
-            .environment(\.locale, russian)
+            .environment(\.locale, progressLocale)
         }
     }
 
@@ -56,12 +56,12 @@ struct ProgressScreen: View {
         let goalWeight = store.settings.goalWeight.flatMap { Coach.weightRange.contains($0) ? $0 : nil }
         let history = WeightHistory(weights: store.weights, through: today)
         return VStack(alignment: .leading, spacing: 13) {
-            Text("Динамика веса").font(.title3.bold())
+            Text("Weight history").font(.title3.bold())
             if let last = result.points.last {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Замер за \(shortDate(last.day))").font(.subheadline).foregroundStyle(Theme.muted)
-                        Text("\(kg(last.kg)) кг").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        Text("Weighed on \(shortDate(last.day))").font(.subheadline).foregroundStyle(Theme.muted)
+                        Text("\(kg(last.kg)) kg").font(.system(.largeTitle, design: .rounded, weight: .bold))
                         if let source = store.healthWeightSource(last.day) {
                             Label(source, systemImage: "heart.fill")
                                 .font(.caption).foregroundStyle(Theme.muted)
@@ -69,21 +69,21 @@ struct ProgressScreen: View {
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text("Среднее за 7 дней").font(.caption).foregroundStyle(Theme.muted)
-                        Text(history.days.last?.average.map { "\(kg($0)) кг" } ?? "—")
+                        Text("7-day average").font(.caption).foregroundStyle(Theme.muted)
+                        Text(history.days.last?.average.map { "\(kg($0)) kg" } ?? "—")
                             .font(.headline).foregroundStyle(Theme.accent)
                             .accessibilityIdentifier("weight.average")
                     }
                 }
             } else {
-                Text("За последние четыре недели нет измерений.")
+                Text("No weigh-ins in the past four weeks.")
                     .font(.subheadline).foregroundStyle(Theme.muted)
             }
             if history.days.contains(where: { $0.average != nil }) || goalWeight != nil {
                 WeightGraph(history: history, goalWeight: goalWeight, today: Day.date(today))
             }
             Button { editor = .weight(today) } label: {
-                Label("Записать вес", systemImage: "plus")
+                Label("Log weight", systemImage: "plus")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 28)
             }
@@ -95,39 +95,38 @@ struct ProgressScreen: View {
     private func goalCard(_ result: CoachResult) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("Цель на день", systemImage: "scope").font(.headline)
+                Label("Daily target", systemImage: "scope").font(.headline)
                 Spacer()
-                Button("Настроить") { editor = .goal }
+                Button("Edit") { editor = .goal }
                     .font(.subheadline.weight(.semibold))
                     .ritmActionStyle()
                     .accessibilityIdentifier("goal.edit")
             }
             if let value = result.target {
-                Text("\(String(value)) ккал")
+                Text("\(String(value)) kcal")
                     .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     .accessibilityIdentifier("goal.target")
             }
             Text(goalDescription(result)).font(.subheadline.weight(.medium))
             if let mean = result.averageIntake, let expenditure = result.expenditure {
                 Divider()
-                metric("Среднее потребление", "\(Int(mean.rounded())) ккал")
-                metric("Оценка расхода", "\(Int(expenditure.rounded())) ккал")
-                metric("Полных дней", "\(result.intakeDays) из \(result.totalDays)")
+                metric("Average intake", "\(Int(mean.rounded())) kcal")
+                metric("Estimated expenditure", "\(Int(expenditure.rounded())) kcal")
             }
             if !result.explanation.isEmpty {
                 Text(result.explanation).font(.subheadline).foregroundStyle(Theme.muted)
             }
             if result.capped {
-                Text("Поправка ограничена 15% от расхода. Темп может быть ниже выбранного.")
+                Text("The adjustment is limited to 15% of expenditure. Your pace may be slower than selected.")
                     .font(.subheadline).foregroundStyle(Theme.muted)
             }
             Divider()
-            DisclosureGroup("Как считается цель") {
+            DisclosureGroup("How your target is calculated") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Запишите вес минимум 6 раз за 2–4 недели. Между первым и последним замером нужно хотя бы 14 дней. Перерыв между замерами — до недели, а последний нужен за последние 7 дней.")
-                    Text("Отметьте полными хотя бы 80% дней от первого взвешивания до утра последнего. При пропусках используем среднее по полным дням.")
-                    Text("Расход равен среднему потреблению минус изменение веса в кг за сутки × 7700. Для расчёта цели используем устойчивый тренд за 2–4 недели; на графике показано скользящее среднее за 7 дней. При снижении веса вычитаем из расхода калории под выбранный темп, при наборе — прибавляем.")
-                    Text("Вода, состав тела и погрешности дневника влияют на результат. Коэффициент 7700 приблизительный. Цель пересчитывается при изменении данных.")
+                    Text("Log at least 6 weigh-ins across 2–4 weeks, spanning at least 14 days. Keep gaps within a week and include a weigh-in from the past 7 days.")
+                    Text("Log food on at least 80% of days from the first weigh-in to the morning of the last. Days marked Incomplete or Not logged are excluded. Fasting counts as zero intake.")
+                    Text("Expenditure is average daily intake minus daily weight change in kg × 7,700. The target uses a robust trend over 2–4 weeks; the chart shows a 7-day moving average. Your selected pace adjusts the target down for weight loss or up for weight gain.")
+                    Text("Water, body composition and logging accuracy affect the estimate. The 7,700 factor is approximate. The target updates when your data changes.")
                 }
                 .font(.footnote).foregroundStyle(Theme.muted).padding(.top, 10)
             }
@@ -139,10 +138,10 @@ struct ProgressScreen: View {
 
     private func goalDescription(_ result: CoachResult) -> String {
         let settings = store.settings
-        if result.goalReached { return "Целевой вес достигнут · поддержание" }
-        if settings.goal == .maintain { return "Поддержание веса" }
-        let end = settings.goalWeight.map { " до \(kg($0)) кг" } ?? ""
-        return "\(settings.goal == .lose ? "Снижение" : "Набор")\(end) · \(kg(settings.rate)) кг/нед."
+        if result.goalReached { return "Goal weight reached · maintenance" }
+        if settings.goal == .maintain { return "Weight maintenance" }
+        let end = settings.goalWeight.map { " to \(kg($0)) kg" } ?? ""
+        return "\(settings.goal == .lose ? "Weight loss" : "Weight gain")\(end) · \(kg(settings.rate)) kg/week"
     }
 
     private func metric(_ label: String, _ value: String) -> some View {
@@ -157,24 +156,24 @@ struct ProgressScreen: View {
     private var history: some View {
         let weights = store.weights
         return LazyVStack(alignment: .leading, spacing: 0) {
-            Text("Все измерения").font(.headline).padding(.bottom, 8)
+            Text("All weigh-ins").font(.headline).padding(.bottom, 8)
             ForEach(weights.keys.sorted(by: >), id: \.self) { day in
                 if let weight = weights[day] {
                     if let source = store.healthWeightSource(day) {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(Day.date(day).formatted(.dateTime.day().month().year().locale(russian)))
+                                Text(Day.date(day).formatted(.dateTime.day().month().year().locale(progressLocale)))
                                 Label(source, systemImage: "heart.fill").font(.caption).foregroundStyle(Theme.muted)
                             }
                             Spacer()
-                            Text("\(kg(weight)) кг").bold().monospacedDigit()
+                            Text("\(kg(weight)) kg").bold().monospacedDigit()
                         }.font(.subheadline).frame(minHeight: 50)
                     } else {
                       Button { editor = .weight(day) } label: {
                         HStack {
-                            Text(Day.date(day).formatted(.dateTime.day().month().year().locale(russian)))
+                            Text(Day.date(day).formatted(.dateTime.day().month().year().locale(progressLocale)))
                             Spacer()
-                            Text("\(kg(weight)) кг").bold().monospacedDigit()
+                            Text("\(kg(weight)) kg").bold().monospacedDigit()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
                         }
                         .font(.subheadline).foregroundStyle(Theme.ink).frame(minHeight: 46)
@@ -206,49 +205,59 @@ private struct WeightGraph: View {
         let end = today
         let start = history.days.first.map { Day.date($0.day) } ?? Day.calendar.date(byAdding: .day, value: -28, to: end)!
         Chart {
+            RuleMark(x: .value("Today", today))
+                .foregroundStyle(Theme.accent.opacity(0.3))
+                .lineStyle(StrokeStyle(lineWidth: 1.5))
+                .annotation(position: .top, alignment: .trailing) {
+                    Text("Today")
+                        .font(.caption2.bold()).foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Theme.lime, in: Capsule())
+                }
+                .accessibilityLabel("Today, " + shortDate(Day.key(today)))
             if let goalWeight {
-                RuleMark(y: .value("Целевой вес", goalWeight))
+                RuleMark(y: .value("Goal weight", goalWeight))
                     .foregroundStyle(Theme.muted)
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [8, 5]))
-                    .accessibilityLabel("Целевой вес")
-                    .accessibilityValue("\(kg(goalWeight)) кг")
+                    .accessibilityLabel("Goal weight")
+                    .accessibilityValue("\(kg(goalWeight)) kg")
             }
             ForEach(history.segments) { segment in
                 ForEach([segment.start, segment.end]) { point in
                     if let average = point.average {
-                        LineMark(x: .value("Дата", Day.date(point.day)),
-                                 y: .value("Среднее за 7 дней", average),
-                                 series: .value("Отрезок", segment.id))
+                        LineMark(x: .value("Date", Day.date(point.day)),
+                                 y: .value("7-day average", average),
+                                 series: .value("Segment", segment.id))
                             .interpolationMethod(.linear)
                             .foregroundStyle(Theme.accent)
                             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .butt,
                                                    dash: segment.isDashed ? [3, 3] : []))
-                            .accessibilityLabel(shortDate(point.day) + (point.weight == nil ? ", без взвешивания" : ""))
-                            .accessibilityValue("Среднее за 7 дней: \(kg(average)) кг")
+                            .accessibilityLabel(shortDate(point.day) + (point.weight == nil ? ", no weigh-in" : ""))
+                            .accessibilityValue("7-day average: \(kg(average)) kg")
                     }
                 }
             }
             ForEach(isolatedAverages) { point in
                 if let average = point.average {
-                    PointMark(x: .value("Дата", Day.date(point.day)), y: .value("Среднее за 7 дней", average))
+                    PointMark(x: .value("Date", Day.date(point.day)), y: .value("7-day average", average))
                         .symbol(.diamond).symbolSize(35)
                         .foregroundStyle(Theme.accent)
-                        .accessibilityLabel("Среднее за 7 дней, " + shortDate(point.day))
-                        .accessibilityValue("\(kg(average)) кг")
+                        .accessibilityLabel("7-day average, " + shortDate(point.day))
+                        .accessibilityValue("\(kg(average)) kg")
                 }
             }
             ForEach(history.days) { point in
                 if let weight = point.weight {
-                    PointMark(x: .value("Дата", Day.date(point.day)), y: .value("Вес", weight))
-                        .symbolSize(25)
-                        .foregroundStyle(Theme.muted.opacity(0.65))
-                        .accessibilityLabel("Взвешивание, " + shortDate(point.day))
-                        .accessibilityValue("\(kg(weight)) кг")
+                    PointMark(x: .value("Date", Day.date(point.day)), y: .value("Weight", weight))
+                        .symbolSize(point.day == Day.key(today) ? 45 : 25)
+                        .foregroundStyle(point.day == Day.key(today) ? Theme.accent : Theme.muted.opacity(0.65))
+                        .accessibilityLabel("Weigh-in, " + shortDate(point.day))
+                        .accessibilityValue("\(kg(weight)) kg")
                 }
             }
         }
         .chartYScale(domain: lower...upper)
-        .chartXScale(domain: start...end, range: .plotDimension(padding: 5))
+        .chartXScale(domain: start...end, range: .plotDimension(padding: 14))
         .chartXAxis {
             AxisMarks(values: [start, end]) { value in
                 if let date = value.as(Date.self) {
@@ -259,23 +268,24 @@ private struct WeightGraph: View {
         .chartYAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
         .chartLegend(.hidden)
         .frame(height: 160)
-        .accessibilityLabel("Динамика веса: скользящее среднее за 7 дней и взвешивания")
+        .padding(.top, 16)
+        .accessibilityLabel("Weight history: 7-day moving average and weigh-ins. The vertical line marks today, " + shortDate(Day.key(today)))
         .accessibilityIdentifier("weight.chart")
         HStack(spacing: 14) {
             HStack(spacing: 5) {
                 Circle().fill(Theme.muted.opacity(0.65)).frame(width: 6, height: 6)
-                Text("Взвешивания")
+                Text("Weigh-ins")
             }
             HStack(spacing: 5) {
                 Rectangle().fill(Theme.accent).frame(width: 18, height: 2)
-                Text("Среднее за 7 дней")
+                Text("7-day average")
             }
         }.font(.caption).foregroundStyle(Theme.muted)
-        Text("Пунктир на линии среднего — дни без взвешивания. Учитываются только замеры за последние 7 дней.")
+        Text("Dashes on the average line mark days without a weigh-in. Each average uses weigh-ins from that day and the previous 6 days.")
             .font(.caption).foregroundStyle(Theme.muted)
             .accessibilityIdentifier("weight.chart.legend")
         if let goalWeight {
-            Text("Целевой вес \(kg(goalWeight)) кг")
+            Text("Goal weight \(kg(goalWeight)) kg")
                 .font(.caption).foregroundStyle(Theme.muted)
                 .accessibilityIdentifier("weight.chart.target")
         }
@@ -288,6 +298,7 @@ private struct WeightEditor: View {
     @State private var date: Date
     @State private var text: String
     @State private var confirmDeletion = false
+    @State private var showingDate = false
     @FocusState private var editing: Bool
     private var key: String { Day.key(date) }
 
@@ -299,33 +310,50 @@ private struct WeightEditor: View {
     var body: some View {
         Form {
             Section {
-                DatePicker("Дата", selection: $date, in: ...Date(), displayedComponents: .date)
+                HStack {
+                    Button {
+                        editing = false
+                        showingDate = true
+                    } label: {
+                        LabeledContent("Date", value: date.formatted(.dateTime.day().month(.abbreviated).year().locale(progressLocale)))
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityValue(key)
+                    .accessibilityIdentifier("weight.date")
+                    Button("Today") {
+                        editing = false
+                        date = Day.calendar.startOfDay(for: Date())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(Day.calendar.isDateInToday(date))
+                    .accessibilityIdentifier("weight.date.returnToday")
+                }
                     .onChange(of: key) { old, new in
                         if let existing = store.localWeights[new] { text = kg(existing) }
                         else if store.localWeights[old] != nil { text = "" }
                     }
-                LabeledContent("Вес, кг") {
-                    TextField("0,0", text: $text)
+                LabeledContent("Weight, kg") {
+                    TextField("0.0", text: $text)
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing).focused($editing)
                         .accessibilityIdentifier("weight.value")
                 }
             } footer: {
                 if !text.isEmpty && parseWeight(text) == nil {
-                    Text("Введите вес от 35 до 350 кг.")
+                    Text("Enter a weight between 35 and 350 kg.")
                 } else if store.localWeights[key] != nil {
-                    Text("За этот день уже есть измерение. При сохранении оно обновится.")
+                    Text("This date already has a weigh-in. Saving will update it.")
                 } else if let source = store.healthWeightSource(key) {
-                    Text("Вес получен из \(source). Введите вес, чтобы добавить своё измерение за этот день.")
+                    Text("Weight from \(source). Enter a weight to add your own measurement for this date.")
                 } else {
-                    Text("Старайтесь взвешиваться примерно в одно время, например утром до завтрака.")
+                    Text("Try weighing yourself at a consistent time, such as before breakfast.")
                 }
             }
             if store.localWeights[key] != nil {
-                Button("Удалить измерение", role: .destructive) { confirmDeletion = true }
-                    .confirmationDialog("Удалить вес за \(shortDate(key))?", isPresented: $confirmDeletion,
+                Button("Delete weigh-in", role: .destructive) { confirmDeletion = true }
+                    .confirmationDialog("Delete weigh-in for \(shortDate(key))?", isPresented: $confirmDeletion,
                                         titleVisibility: .visible) {
-                        Button("Удалить", role: .destructive) {
+                        Button("Delete", role: .destructive) {
                             store.setWeight(nil, day: key)
                             dismiss()
                         }
@@ -334,12 +362,12 @@ private struct WeightEditor: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.bg)
-        .navigationTitle("Вес")
+        .navigationTitle("Weight")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Сохранить") {
+                Button("Save") {
                     guard let weight = parseWeight(text) else { return }
                     store.setWeight(weight, day: key)
                     dismiss()
@@ -349,6 +377,10 @@ private struct WeightEditor: View {
             }
         }
         .onAppear { editing = true }
+        .sheet(isPresented: $showingDate) {
+            JournalCalendarPicker(date: $date, today: Day.calendar.startOfDay(for: Date()),
+                                  identifier: "weight.date", onClose: { showingDate = false })
+        }
     }
 }
 
@@ -373,42 +405,42 @@ private struct GoalEditor: View {
     var body: some View {
         Form {
             Section {
-                Picker("Цель", selection: $goal) {
+                Picker("Goal", selection: $goal) {
                     ForEach(CoachGoal.allCases, id: \.self) { Text($0.name).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 if goal != .maintain {
-                    Picker("Темп", selection: $rate) {
-                        ForEach([0.1, 0.2, 0.3, 0.4], id: \.self) { Text("\(kg($0)) кг/нед.").tag($0) }
+                    Picker("Pace", selection: $rate) {
+                        ForEach([0.1, 0.2, 0.3, 0.4], id: \.self) { Text("\(kg($0)) kg/week").tag($0) }
                     }
-                    LabeledContent("Целевой вес, кг") {
-                        TextField("По желанию", text: $weight)
+                    LabeledContent("Goal weight, kg") {
+                        TextField("Optional", text: $weight)
                             .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                             .accessibilityIdentifier("goal.weight")
                     }
                 }
             } header: {
-                Text("Вес")
+                Text("Weight")
             } footer: {
                 if !validWeight {
-                    Text("Введите вес от 35 до 350 кг или оставьте поле пустым.")
+                    Text("Enter a weight between 35 and 350 kg or leave it blank.")
                 } else if goal != .maintain {
-                    Text("Когда тренд достигнет выбранного веса, цель будет рассчитана для поддержания. Пока тренда нет, используем медиану взвешиваний за неделю.")
+                    Text("When your weight trend reaches your goal, the calorie target switches to maintenance. Until a trend is available, we use the median of the past week’s weigh-ins.")
                 }
             }
 
             Section {
-                LabeledContent("Ккал в день") {
-                    TextField("По желанию", text: $baseline)
+                LabeledContent("kcal per day") {
+                    TextField("Optional", text: $baseline)
                         .keyboardType(.numberPad).multilineTextAlignment(.trailing)
                         .accessibilityIdentifier("goal.baseline")
                 }
             } header: {
-                Text("Стартовая калорийность")
+                Text("Starting maintenance calories")
             } footer: {
                 Text(validBaseline
-                     ? "Если знаете, сколько калорий вам нужно для поддержания веса, укажите это число. Учтём выбранный темп. Когда данных хватит, перейдём к оценке по дневнику."
-                     : "Введите целое число от 1500 до 5000 или оставьте поле пустым.")
+                     ? "If you know your maintenance calories, enter them here. We adjust for your selected pace and use diary-based estimates once enough data is available."
+                     : "Enter a whole number between 1,500 and 5,000 or leave it blank.")
             }
             Section {
                 Text(coachCaution).font(.footnote).foregroundStyle(Theme.muted)
@@ -416,12 +448,12 @@ private struct GoalEditor: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.bg)
-        .navigationTitle("Моя цель")
+        .navigationTitle("My goal")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Сохранить") {
+                Button("Save") {
                     store.setSettings(CoachSettings(goal: goal, rate: rate, baseline: Int(baseline),
                                                     goalWeight: goal == .maintain ? nil : parseWeight(weight)))
                     dismiss()

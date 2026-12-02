@@ -42,7 +42,7 @@ import WebKit
     }
 
     static func fetch(slug: String) async throws -> Food {
-        guard let page = url(slug) else { throw MissingData(reason: "Неверная ссылка на блюдо") }
+        guard let page = url(slug) else { throw MissingData(reason: "Invalid product link.") }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -61,7 +61,7 @@ import WebKit
             if let item = loader.food { return item }
             if view.url == page { loader.inspect(view) }
         } while ContinuousClock.now < deadline
-        throw MissingData(reason: "Таблица за порцию недоступна. " + loader.details)
+        throw MissingData(reason: "The per-serving nutrition table is unavailable. " + loader.details)
     }
 }
 
@@ -77,7 +77,7 @@ import WebKit
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard navigationAction.targetFrame?.isMainFrame == true else { return .cancel }
         guard navigationAction.request.url == page else {
-            failure = UKMenu.MissingData(reason: "Адрес блюда изменился")
+            failure = UKMenu.MissingData(reason: "The product address has changed.")
             return .cancel
         }
         return .allow
@@ -86,7 +86,7 @@ import WebKit
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         let response = navigationResponse.response as? HTTPURLResponse
         guard response?.url == page, response?.statusCode == 200 else {
-            failure = UKMenu.MissingData(reason: "Сайт McDonald’s вернул код \(response?.statusCode ?? 0).")
+            failure = UKMenu.MissingData(reason: "The McDonald’s website returned code \(response?.statusCode ?? 0).")
             return .cancel
         }
         return .allow

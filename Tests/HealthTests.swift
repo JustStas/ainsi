@@ -12,11 +12,17 @@ import XCTest
         defer { try? FileManager.default.removeItem(at: url) }
         let fixture = """
         {
-          "meals": {"2026-12-01": [{
-            "id": "B5974483-63E2-4139-8AF2-199A439E9CE2", "name": "Rice", "portion": "One bowl",
-            "kcal": 240, "sourceType": "manual", "note": "", "multiplier": 0.5, "restaurant": ""
-          }]},
-          "completed": ["2026-12-01"],
+          "meals": {
+            "2026-12-01": [{
+              "id": "B5974483-63E2-4139-8AF2-199A439E9CE2", "name": "Rice", "portion": "One bowl",
+              "kcal": 240, "sourceType": "manual", "note": "", "multiplier": 0.5, "restaurant": ""
+            }],
+            "2026-12-02": [{
+              "id": "5303CF25-5973-471E-81BE-D448106D4738", "name": "Soup", "portion": "One bowl",
+              "kcal": 300, "sourceType": "manual", "note": "", "multiplier": 1, "restaurant": ""
+            }]
+          },
+          "completed": ["2026-11-30", "2026-12-01"],
           "weights": {"2026-12-01": 72.4},
           "settings": {"goal": "maintain", "rate": 0.2}
         }
@@ -27,6 +33,8 @@ import XCTest
         XCTAssertNil(diary.error)
         XCTAssertEqual(diary.foods(day).first?.name, "Rice")
         XCTAssertEqual(diary.dailyCalories[day], 120)
+        XCTAssertEqual(diary.dailyCalories[otherDay], 300)
+        XCTAssertNil(diary.dailyCalories["2026-11-30"])
         XCTAssertEqual(diary.localWeights[day], 72.4)
         XCTAssertFalse(diary.healthSettings.enabled)
         XCTAssertTrue(diary.healthPendingWrites.isEmpty)
@@ -53,13 +61,11 @@ import XCTest
             XCTAssertEqual(food?.restaurant, "Tracker A")
             XCTAssertTrue(diary.foods(day).isEmpty)
             XCTAssertTrue(diary.healthPendingWrites.isEmpty)
-            XCTAssertFalse(diary.complete(day))
-
-            diary.toggleComplete(day)
+            XCTAssertEqual(diary.logStatus(day), .recorded)
             XCTAssertEqual(diary.dailyCalories[day], 340)
             diary.applyHealthSnapshot(Array(snapshot.reversed()), at: syncDate)
             XCTAssertEqual(diary.effectiveFoods(day), [food].compactMap { $0 })
-            XCTAssertTrue(diary.complete(day))
+            XCTAssertEqual(diary.logStatus(day), .recorded)
         }
     }
 
@@ -77,26 +83,26 @@ import XCTest
             diary.setHealthSettings(settings)
             XCTAssertEqual(diary.healthFood(day)?.kcal, 100)
             XCTAssertNil(diary.healthFood(day)?.protein)
-            diary.toggleComplete(day)
+            XCTAssertEqual(diary.dailyCalories[day], 100)
 
             settings.nutritionSourceID = "tracker.a"
             diary.setHealthSettings(settings)
             XCTAssertEqual(diary.healthFood(day)?.kcal, 240)
             XCTAssertEqual(diary.healthFood(day)?.protein, 12)
-            XCTAssertFalse(diary.complete(day))
+            XCTAssertEqual(diary.dailyCalories[day], 240)
 
             diary.applyHealthSnapshot([trackerB], at: syncDate)
             XCTAssertNil(diary.healthFood(day))
+            XCTAssertEqual(diary.logStatus(day), .unresolved)
         }
     }
 
-    func testLocalMealOverridesImportedNutritionAndRemainsCompleteWhenImportChanges() async {
+    func testLocalMealOverridesImportedNutritionWhenImportChanges() async {
         withDiary { diary, _ in
             enable(diary)
             let food = Food(name: "Rice", kcal: 200)
             diary.applyHealthSnapshot([sample(.energy, 400), sample(.protein, 12)], at: syncDate)
             diary.save([food], day: day)
-            diary.toggleComplete(day)
             diary.applyHealthSnapshot([sample(.energy, 900), sample(.protein, 40)], at: syncDate)
 
             XCTAssertEqual(diary.foods(day), [food])
@@ -106,7 +112,7 @@ import XCTest
 
             diary.delete(food, day: day)
             XCTAssertEqual(diary.effectiveFoods(day).first?.kcal, 900)
-            XCTAssertFalse(diary.complete(day))
+            XCTAssertEqual(diary.dailyCalories[day], 900)
         }
     }
 
@@ -137,49 +143,45 @@ import XCTest
         }
     }
 
-    func testNutritionChangesInvalidateOnlyAffectedCompletedDays() async {
+    func testIncompleteStatusSurvivesImportChangesAndRemoval() async {
         withDiary { diary, _ in
             enable(diary)
             let macro = sample(.protein, 12)
             let otherEnergy = sample(.energy, 140, day: otherDay, hour: 0)
             diary.applyHealthSnapshot([sample(.energy, 300), macro, otherEnergy], at: syncDate)
-            diary.toggleComplete(day)
-            diary.toggleComplete(otherDay)
-
-            diary.applyHealthSnapshot([sample(.energy, 300), macro, otherEnergy], at: syncDate)
-            XCTAssertTrue(diary.complete(day))
+            diary.toggleIncomplete(day)
 
             diary.applyHealthSnapshot([sample(.energy, 300), otherEnergy], at: syncDate)
-            XCTAssertFalse(diary.complete(day))
+            XCTAssertEqual(diary.logStatus(day), .incomplete)
             XCTAssertNil(diary.healthFood(day)?.protein)
-            XCTAssertTrue(diary.complete(otherDay))
+            XCTAssertNil(diary.dailyCalories[day])
 
-            diary.toggleComplete(day)
             diary.applyHealthSnapshot([otherEnergy], at: syncDate)
             XCTAssertTrue(diary.effectiveFoods(day).isEmpty)
+            XCTAssertEqual(diary.logStatus(day), .unresolved)
+            diary.applyHealthSnapshot([sample(.energy, 450), otherEnergy], at: syncDate)
+            XCTAssertEqual(diary.logStatus(day), .incomplete)
             XCTAssertNil(diary.dailyCalories[day])
             XCTAssertEqual(diary.dailyCalories[otherDay], 140)
         }
     }
 
-    func testUnknownImportedEnergyCannotContributeACompletedDay() async {
+    func testUnknownImportedEnergyCannotContributeToCoaching() async {
         withDiary { diary, _ in
             enable(diary)
             diary.applyHealthSnapshot([sample(.protein, 12)], at: syncDate)
-            diary.toggleComplete(day)
 
             XCTAssertEqual(diary.effectiveFoods(day).first?.protein, 12)
             XCTAssertNil(diary.effectiveFoods(day).first?.kcal)
-            XCTAssertFalse(diary.complete(day))
+            XCTAssertEqual(diary.logStatus(day), .recorded)
             XCTAssertNil(diary.dailyCalories[day])
         }
     }
 
-    func testReadSettingsHideImportsAndClearAffectedCompletion() async {
+    func testRevealingExistingImportsClearsAnEmptyDayDecision() async {
         withDiary { diary, _ in
             enable(diary)
             diary.applyHealthSnapshot([sample(.energy, 300), sample(.weight, 75)], at: syncDate)
-            diary.toggleComplete(day)
             var settings = diary.healthSettings
             settings.readNutrition = false
             settings.readWeight = false
@@ -187,14 +189,45 @@ import XCTest
 
             XCTAssertTrue(diary.effectiveFoods(day).isEmpty)
             XCTAssertTrue(diary.weights.isEmpty)
-            XCTAssertFalse(diary.complete(day))
+            XCTAssertEqual(diary.logStatus(day), .unresolved)
+            diary.setLogStatus(.notLogged, day: day)
 
             settings.readNutrition = true
             settings.readWeight = true
             diary.setHealthSettings(settings)
             XCTAssertEqual(diary.effectiveFoods(day).first?.kcal, 300)
             XCTAssertEqual(diary.weights[day], 75)
-            XCTAssertFalse(diary.complete(day))
+            XCTAssertEqual(diary.logStatus(day), .recorded)
+            XCTAssertEqual(diary.dailyCalories[day], 300)
+
+            settings.readNutrition = false
+            diary.setHealthSettings(settings)
+            XCTAssertEqual(diary.logStatus(day), .unresolved)
+        }
+    }
+
+    func testFastingCreatesNoHealthWritesAndNewImportsClearIt() async {
+        withDiary { diary, url in
+            enable(diary)
+            diary.setWeight(75, day: day)
+            let pending = diary.healthPendingWrites
+            let revision = diary.localRevision
+            diary.setLogStatus(.fasting, day: day)
+
+            let restored = Diary(url: url)
+            XCTAssertEqual(restored.healthPendingWrites, pending)
+            XCTAssertEqual(diary.localRevision, revision)
+            XCTAssertTrue(restored.healthSamples.isEmpty)
+            XCTAssertTrue(restored.effectiveFoods(day).isEmpty)
+            XCTAssertEqual(restored.dailyCalories[day], 0)
+
+            restored.applyHealthSnapshot([sample(.protein, 12)], at: syncDate)
+            XCTAssertEqual(restored.logStatus(day), .recorded)
+            XCTAssertNil(restored.dailyCalories[day])
+            restored.applyHealthSnapshot([], at: syncDate)
+            XCTAssertEqual(restored.logStatus(day), .unresolved)
+            XCTAssertNil(restored.dailyCalories[day])
+            XCTAssertEqual(restored.healthPendingWrites, pending)
         }
     }
 

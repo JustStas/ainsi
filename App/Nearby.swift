@@ -27,7 +27,7 @@ struct Venue: Identifiable {
 private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
     @Published var venues: [Venue] = []
     @Published var message: String?
-    @Published var status = "Определяем местоположение…"
+    @Published var status = "Finding your location…"
 
     private let location = CLLocationManager()
     private var search: MKLocalSearch?
@@ -39,7 +39,7 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
         stop()
         message = nil
         venues = []
-        status = "Определяем местоположение…"
+        status = "Finding your location…"
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         switch location.authorizationStatus {
@@ -53,10 +53,10 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
                 try? await Task.sleep(for: .seconds(35))
                 guard !Task.isCancelled else { return }
                 self.stop()
-                self.message = "Поиск затянулся. Попробуйте ещё раз или укажите название и город вручную."
+                self.message = "The search timed out. Try again or enter the restaurant name and city manually."
             }
         default:
-            message = "Разрешите геолокацию в настройках iPhone или укажите название и город вручную."
+            message = "Allow location access in iPhone Settings or enter the restaurant name and city manually."
         }
     }
 
@@ -78,13 +78,13 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard polling else { return }
         stop()
-        message = "Не удалось получить геопозицию. Можно выбрать ресторан вручную."
+        message = "Could not find your location. Enter the restaurant manually."
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard polling, let origin = locations.last else { return }
         polling = false
-        status = "Ищем рестораны и кафе…"
+        status = "Searching for restaurants and cafés…"
         let request = MKLocalPointsOfInterestRequest(center: origin.coordinate, radius: 1500)
         request.pointOfInterestFilter = MKPointOfInterestFilter(including: [.restaurant, .cafe, .bakery, .brewery])
         let lookup = MKLocalSearch(request: request)
@@ -95,10 +95,10 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
                 guard search === lookup else { return }
                 venues = result.mapItems.compactMap { Venue(item: $0, origin: origin) }
                     .sorted { $0.distance < $1.distance }
-                if venues.isEmpty { message = "Поблизости ничего не найдено. Укажите ресторан вручную." }
+                if venues.isEmpty { message = "No places found nearby. Enter the restaurant manually." }
             } catch {
                 guard search === lookup else { return }
-                message = "Карты Apple не вернули результаты. Попробуйте ещё раз или укажите ресторан вручную."
+                message = "Apple Maps returned no results. Try again or enter the restaurant manually."
             }
             stop()
         }
@@ -117,7 +117,7 @@ struct Nearby: View {
                     VStack(spacing: 16) {
                         Image(systemName: "mappin.slash").font(.title).foregroundStyle(Theme.accent)
                         Text(message).multilineTextAlignment(.center)
-                        Button("Повторить", action: search.start)
+                        Button("Try again", action: search.start)
                             .buttonStyle(.bordered).accessibilityIdentifier("nearby.retry")
                     }.padding(32)
                 } else if search.venues.isEmpty {
@@ -125,7 +125,7 @@ struct Nearby: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            Text("Выберите место, чтобы поискать его меню.")
+                            Text("Choose a place to look up its menu.")
                                 .font(.subheadline).foregroundStyle(Theme.muted)
                             ForEach(search.venues) { venue in
                                 Button {
@@ -138,7 +138,7 @@ struct Nearby: View {
                                             Text(venue.address).font(.caption).foregroundStyle(Theme.muted)
                                         }.multilineTextAlignment(.leading)
                                         Spacer()
-                                        Text("\(Int(venue.distance.rounded())) м")
+                                        Text("\(Int(venue.distance.rounded())) m")
                                             .font(.subheadline.monospacedDigit()).foregroundStyle(Theme.accent)
                                     }.panel()
                                 }
@@ -152,10 +152,10 @@ struct Nearby: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bg)
             .foregroundStyle(Theme.ink)
-            .navigationTitle("Рестораны рядом")
+            .navigationTitle("Nearby restaurants")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
             .onAppear(perform: search.start)
             .onDisappear(perform: search.stop)

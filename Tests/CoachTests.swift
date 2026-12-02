@@ -54,11 +54,18 @@ final class CoachTests: XCTestCase {
         XCTAssertEqual(result.target, 2300)
     }
 
-    func testMissingCompleteDaysAreNeverZeros() {
+    func testMissingDaysAreNeverZeros() {
         let result = run(calories: { $0 % 7 == 0 ? nil : 2200 })
         XCTAssertEqual(result.target, 2200)
         XCTAssertEqual(result.intakeDays, 24)
         XCTAssertFalse(run(calories: { $0 % 2 == 0 ? nil : 2200 }).isAdaptive)
+    }
+
+    func testTrustedZeroIntakeCountsTowardCoverageAndAverages() {
+        let result = run(calories: { $0 % 7 == 0 ? 0 : 2800 })
+        XCTAssertEqual(result.intakeDays, 28)
+        XCTAssertEqual(result.averageIntake, 2400)
+        XCTAssertEqual(result.target, 2400)
     }
 
     func testEnoughRecentDataFollowingBreak() {

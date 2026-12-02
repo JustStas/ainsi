@@ -84,23 +84,44 @@ enum Day {
     }
 }
 
+enum DayLogStatus: String, Codable {
+    case recorded, incomplete, notLogged, fasting, unresolved
+
+    fileprivate var isEmptyDayDecision: Bool { self == .notLogged || self == .fasting }
+}
+
 @MainActor final class Diary: ObservableObject {
     struct State: Codable, Equatable {
         var meals = [String: [Food]]()
-        var completed = Set<String>()
         var weights = [String: Double]()
         var settings = CoachSettings()
         var health: HealthState?
+        var dayExceptions: [String: DayLogStatus]?
 
         var nutritionImports: [String: HealthNutrition] {
             health?.nutritionByDay ?? [:]
         }
 
-        mutating func invalidateChangedImports(from previous: [String: HealthNutrition]) {
-            let current = nutritionImports
-            completed = completed.filter { day in
-                meals[day]?.isEmpty == false || previous[day] == current[day]
+        func logStatus(_ day: String, hasFood: Bool) -> DayLogStatus {
+            let exception = dayExceptions?[day]
+            if hasFood { return exception == .incomplete ? .incomplete : .recorded }
+            if let exception, exception.isEmptyDayDecision { return exception }
+            return .unresolved
+        }
+
+        mutating func setException(_ status: DayLogStatus?, day: String) {
+            var exceptions = dayExceptions ?? [:]
+            exceptions[day] = status
+            dayExceptions = exceptions.isEmpty ? nil : exceptions
+        }
+
+        mutating func clearEmptyDayDecisionsForImports() {
+            guard let existing = dayExceptions, existing.values.contains(where: \.isEmptyDayDecision) else { return }
+            let imports = nutritionImports
+            let remaining = existing.filter { day, status in
+                !status.isEmptyDayDecision || imports[day] == nil
             }
+            dayExceptions = remaining.isEmpty ? nil : remaining
         }
     }
 
@@ -124,11 +145,26 @@ enum Day {
 
     var dailyCalories: [String: Double] {
         let imports = state.nutritionImports
-        return Dictionary(uniqueKeysWithValues: state.completed.map { day in
+        let days = Set(state.meals.keys).union(imports.keys).union((state.dayExceptions ?? [:]).keys)
+        var calories = [String: Double]()
+        for day in days {
             let local = foods(day)
-            let total = local.isEmpty ? imports[day]?.totals[.energy] ?? 0 : local.total(\.kcal).value
-            return (day, total)
-        })
+            let imported = imports[day]
+            switch state.logStatus(day, hasFood: !local.isEmpty || imported != nil) {
+            case .fasting:
+                calories[day] = 0
+            case .recorded:
+                if local.isEmpty {
+                    calories[day] = imported?.totals[.energy]
+                } else {
+                    let total = local.total(\.kcal)
+                    if total.complete, total.value.isFinite, total.value >= 0 { calories[day] = total.value }
+                }
+            case .incomplete, .notLogged, .unresolved:
+                break
+            }
+        }
+        return calories
     }
 
     func foods(_ day: String) -> [Food] { state.meals[day] ?? [] }
@@ -146,7 +182,12 @@ enum Day {
         return state.health?.weightsByDay[day]?.sourceName
     }
     func isHealthWeight(_ day: String) -> Bool { healthWeightSource(day) != nil }
-    func complete(_ day: String) -> Bool { state.completed.contains(day) }
+
+    private func hasFood(_ day: String) -> Bool {
+        !foods(day).isEmpty || state.nutritionImports[day] != nil
+    }
+
+    func logStatus(_ day: String) -> DayLogStatus { state.logStatus(day, hasFood: hasFood(day)) }
 
     init(url: URL = URL.documentsDirectory.appendingPathComponent("diary.json")) {
         self.url = url
@@ -157,13 +198,13 @@ enum Day {
         } catch let e as CocoaError where e.code == .fileReadNoSuchFile {
         } catch {
             readFailed = true
-            self.error = "Дневник не открылся. Данные сохранены, изменения заблокированы."
+            self.error = "The diary couldn't be opened. Your data is still saved and editing is disabled."
         }
     }
     @discardableResult
     private func update(_ change: (inout State) -> Void) -> Bool {
         guard !readFailed else {
-            error = "Дневник недоступен. Перезапустите приложение."
+            error = "The diary is unavailable. Restart the app."
             return false
         }
         var next = state
@@ -176,7 +217,7 @@ enum Day {
             if changedLocalRecords { localRevision += 1 }
             return true
         } catch {
-            self.error = "Изменения не сохранены. Проверьте свободное место."
+            self.error = "Changes couldn't be saved. Check the available storage."
             return false
         }
     }
@@ -224,7 +265,7 @@ enum Day {
                 else { entries.append(item) }
             }
             next.meals[day] = entries
-            next.completed.remove(day)
+            if next.dayExceptions?[day]?.isEmptyDayDecision == true { next.setException(nil, day: day) }
             for item in items { next.health?.recordFood(item, day: day) }
         }
     }
@@ -234,13 +275,28 @@ enum Day {
                 next.meals[day]?.removeAll { $0.id == item.id }
                 next.health?.recordFood(saved, day: day, deleted: true)
             }
-            next.completed.remove(day)
         }
     }
-    func toggleComplete(_ day: String) {
-        let items = effectiveFoods(day)
-        guard !items.isEmpty, items.total(\.kcal).complete else { return }
-        update { if !$0.completed.insert(day).inserted { $0.completed.remove(day) } }
+
+    func setLogStatus(_ status: DayLogStatus?, day: String) {
+        switch status {
+        case .incomplete?, .recorded?:
+            guard hasFood(day) else { return }
+        case .notLogged?, .fasting?, .unresolved?:
+            guard !hasFood(day) else { return }
+        case nil:
+            break
+        }
+        let exception = status == .recorded || status == .unresolved ? nil : status
+        update { $0.setException(exception, day: day) }
+    }
+
+    func toggleIncomplete(_ day: String) {
+        switch logStatus(day) {
+        case .recorded: setLogStatus(.incomplete, day: day)
+        case .incomplete: setLogStatus(nil, day: day)
+        case .notLogged, .fasting, .unresolved: break
+        }
     }
     func setWeight(_ value: Double?, day: String) {
         update {
@@ -253,7 +309,6 @@ enum Day {
     func setHealthSettings(_ value: HealthSettings) {
         guard value != healthSettings else { return }
         update { next in
-            let previous = next.nutritionImports
             var health = next.health ?? HealthState()
             let oldSettings = health.settings
             health.settings = value
@@ -266,7 +321,7 @@ enum Day {
                 for (day, weight) in next.weights { health.recordWeight(weight, day: day) }
             }
             next.health = health
-            next.invalidateChangedImports(from: previous)
+            next.clearEmptyDayDecisionsForImports()
         }
     }
 
@@ -275,10 +330,9 @@ enum Day {
         update { next in
             guard next.health?.settings.enabled == true,
                   next.health?.snapshotDate.map({ $0 <= date }) ?? true else { return }
-            let previous = next.nutritionImports
             next.health?.samples = HealthSample.normalized(samples)
             next.health?.snapshotDate = date
-            next.invalidateChangedImports(from: previous)
+            next.clearEmptyDayDecisionsForImports()
         }
     }
 

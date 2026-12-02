@@ -2,6 +2,16 @@ import XCTest
 @testable import Ritm
 
 final class PortionTests: XCTestCase {
+    func testEnglishDisplayPreservesPreviouslySavedText() throws {
+        let food = Food(name: "Суп", portion: "250 мл", kcal: 192.5, sourceType: "menu",
+                        note: "Сведения из меню", servingCount: 2)
+        let draft = FoodDraft(food)
+        XCTAssertEqual(draft.kcal, "192.5")
+        XCTAssertEqual(food.portionDisplay, "2 servings")
+        XCTAssertEqual(try XCTUnwrap(draft.food), food)
+        XCTAssertEqual(FoodDraft(Food()).problem, "Enter a food name.")
+    }
+
     func testUnitSwitchesKeepHalfOfA320GramServing() throws {
         var draft = FoodDraft(Food(name: "Рис", kcal: 640, protein: 16, gramsPerServing: 320))
         draft.quantity = "0,5"
@@ -9,11 +19,11 @@ final class PortionTests: XCTestCase {
         XCTAssertTrue(draft.selectUnit(.grams))
         XCTAssertEqual(draft.quantity, "160")
         XCTAssertTrue(draft.selectUnit(.ounces))
-        XCTAssertEqual(draft.quantity, "5,643834")
+        XCTAssertEqual(draft.quantity, "5.643834")
         XCTAssertTrue(draft.selectUnit(.hundredGrams))
-        XCTAssertEqual(draft.quantity, "1,6")
+        XCTAssertEqual(draft.quantity, "1.6")
         XCTAssertTrue(draft.selectUnit(.serving))
-        XCTAssertEqual(draft.quantity, "0,5")
+        XCTAssertEqual(draft.quantity, "0.5")
 
         let foods = [try XCTUnwrap(draft.food)]
         XCTAssertEqual(foods.total(\.kcal).value, 320)
@@ -32,7 +42,7 @@ final class PortionTests: XCTestCase {
         XCTAssertEqual([food].total(\.kcal).value, 200)
         XCTAssertEqual([food].total(\.protein).value, 5)
         XCTAssertFalse([food].total(\.fiber).complete)
-        XCTAssertEqual(food.portionDisplay, "100 г")
+        XCTAssertEqual(food.portionDisplay, "100 g")
         XCTAssertEqual(food.portionUnit, .grams)
         XCTAssertEqual(food.sourceType, "menu")
         XCTAssertTrue(food.isEstimated("protein"))
@@ -44,13 +54,13 @@ final class PortionTests: XCTestCase {
                                   gramsPerServing: 300, millilitresPerServing: 250))
         XCTAssertEqual(draft.quantity, "2")
         draft.quantity = "1"
-        XCTAssertEqual(try XCTUnwrap(draft.food).portionDisplay, "1 порц.")
+        XCTAssertEqual(try XCTUnwrap(draft.food).portionDisplay, "1 serving")
         XCTAssertTrue(draft.selectUnit(.grams))
         XCTAssertEqual(draft.quantity, "300")
         XCTAssertTrue(draft.selectUnit(.millilitres))
         XCTAssertEqual(draft.quantity, "250")
         XCTAssertTrue(draft.selectUnit(.hundredMillilitres))
-        XCTAssertEqual(draft.quantity, "2,5")
+        XCTAssertEqual(draft.quantity, "2.5")
         XCTAssertTrue(draft.selectUnit(.percent))
         XCTAssertEqual(draft.quantity, "50")
         XCTAssertEqual([try XCTUnwrap(draft.food)].total(\.kcal).value, 400)
@@ -69,14 +79,14 @@ final class PortionTests: XCTestCase {
         XCTAssertNil(draft.food)
         draft.gramsPerServing = "300,5"
         XCTAssertTrue(draft.selectUnit(.grams))
-        XCTAssertEqual(draft.quantity, "75,125")
+        XCTAssertEqual(draft.quantity, "75.125")
         XCTAssertEqual(try XCTUnwrap(draft.food).gramsPerServing, 300.5)
 
         draft.gramsPerServing = ""
         XCTAssertNil(draft.food)
         XCTAssertFalse(draft.selectUnit(.serving))
         XCTAssertEqual(draft.unit, .grams)
-        XCTAssertEqual(draft.quantity, "75,125")
+        XCTAssertEqual(draft.quantity, "75.125")
     }
 
     func testIncorrectQuantityCannotSwitchUnitsOrSave() {
@@ -94,21 +104,21 @@ final class PortionTests: XCTestCase {
         var draft = FoodDraft(Food(name: "Рис", kcal: 300, gramsPerServing: 300))
         draft.percent = "0,01"
         XCTAssertTrue(draft.selectUnit(.grams))
-        XCTAssertEqual(draft.quantity, "0,03")
+        XCTAssertEqual(draft.quantity, "0.03")
 
         draft.quantity = "0,029999"
         XCTAssertNil(draft.food)
         draft.quantity = "0,03"
         XCTAssertEqual(try XCTUnwrap(draft.food).multiplier, 0.0001)
         XCTAssertTrue(draft.selectUnit(.percent))
-        XCTAssertEqual(draft.quantity, "0,01")
+        XCTAssertEqual(draft.quantity, "0.01")
     }
 
     func testReenteringDisplayedOunceLimitsPreservesTheExactPercentLimits() throws {
         let original = Food(name: "Рис", kcal: 300, gramsPerServing: 300)
         let limits = [
-            (percent: "0,01", ounces: "0,001058", outside: "0,001057", multiplier: 0.0001),
-            (percent: "1000", ounces: "105,821886", outside: "105,821887", multiplier: 10.0)
+            (percent: "0.01", ounces: "0.001058", outside: "0.001057", multiplier: 0.0001),
+            (percent: "1000", ounces: "105.821886", outside: "105.821887", multiplier: 10.0)
         ]
         for limit in limits {
             var draft = FoodDraft(original)
@@ -173,7 +183,7 @@ final class PortionTests: XCTestCase {
 
         var draft = FoodDraft(original)
         XCTAssertEqual(draft.availableUnits, [.serving, .percent])
-        XCTAssertEqual(draft.quantity, "0,5")
+        XCTAssertEqual(draft.quantity, "0.5")
         XCTAssertEqual(draft.percent, "50")
         XCTAssertEqual(draft.food, original)
 

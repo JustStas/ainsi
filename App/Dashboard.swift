@@ -45,10 +45,10 @@ extension View {
         WindowGroup {
             Home().environmentObject(store).environmentObject(health)
                 .preferredColorScheme(.light)
-                .environment(\.locale, Locale(identifier: "ru_RU"))
+                .environment(\.locale, journalLocale)
                 .tint(Theme.accent)
-                .alert("Дневник", isPresented: Binding(get:{store.error != nil}, set:{if !$0 {store.error = nil}})) {
-                    Button("Понятно") { store.error = nil }
+                .alert("Diary", isPresented: Binding(get:{store.error != nil}, set:{if !$0 {store.error = nil}})) {
+                    Button("OK") { store.error = nil }
                 } message: { Text(store.error ?? "") }
                 .task { await health.synchronize(store) }
                 .onChange(of: scenePhase) { _, phase in
@@ -97,12 +97,7 @@ struct Home: View {
             case .login: LoginScreen()
             case .health: HealthScreen()
             case .calendar:
-                DatePicker("Дата", selection: $date, in: ...Date(), displayedComponents: .date)
-                    .datePickerStyle(.graphical)
-                    .padding()
-                    .presentationDetents([.medium, .large])
-                    .accessibilityIdentifier("date.picker")
-                    .onChange(of: Day.key(date)) { screen = nil }
+                JournalCalendarPicker(date: $date, today: today, identifier: "date.picker", onClose: { screen = nil })
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateToday() }
@@ -120,13 +115,13 @@ struct Home: View {
         } else {
             TabView(selection: $tab) {
                 overviewPage
-                    .tabItem { Label("Обзор", systemImage: "chart.bar.xaxis").accessibilityIdentifier("tab.overview") }
+                    .tabItem { Label("Overview", systemImage: "chart.bar.xaxis").accessibilityIdentifier("tab.overview") }
                     .tag(HomeTab.overview)
                 diaryPage
-                    .tabItem { Label("Дневник", systemImage: "book").accessibilityIdentifier("tab.diary") }
+                    .tabItem { Label("Diary", systemImage: "book").accessibilityIdentifier("tab.diary") }
                     .tag(HomeTab.diary)
                 addPage
-                    .tabItem { Label("Добавить", systemImage: "plus.circle").accessibilityIdentifier("tab.add") }
+                    .tabItem { Label("Add", systemImage: "plus.circle").accessibilityIdentifier("tab.add") }
                     .tag(HomeTab.add)
             }
         }
@@ -135,11 +130,11 @@ struct Home: View {
     @available(iOS 18.0, *)
     private var modernTabs: some View {
         TabView(selection: $tab) {
-            Tab("Обзор", systemImage: "chart.bar.xaxis", value: HomeTab.overview) { overviewPage }
+            Tab("Overview", systemImage: "chart.bar.xaxis", value: HomeTab.overview) { overviewPage }
                 .accessibilityIdentifier("tab.overview")
-            Tab("Дневник", systemImage: "book", value: HomeTab.diary) { diaryPage }
+            Tab("Diary", systemImage: "book", value: HomeTab.diary) { diaryPage }
                 .accessibilityIdentifier("tab.diary")
-            Tab("Добавить", systemImage: "plus.circle", value: HomeTab.add, role: addTabRole) { addPage }
+            Tab("Add", systemImage: "plus.circle", value: HomeTab.add, role: addTabRole) { addPage }
                 .accessibilityIdentifier("tab.add")
         }
     }
@@ -152,8 +147,8 @@ struct Home: View {
 
     private var overviewPage: some View {
         NavigationStack {
-            OverviewScreen(today: today, selectedDate: date, onSelectWeek: { screen = .calendar })
-                .navigationTitle("Обзор")
+            OverviewScreen(today: today, selectedDate: $date, onCalendar: { screen = .calendar })
+                .navigationTitle("Overview")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { integrations }
         }
@@ -163,7 +158,7 @@ struct Home: View {
         NavigationStack {
             DiaryScreen(date: $date, today: today, onCalendar: { screen = .calendar },
                         onAdd: { tab = .add }, onEdit: { screen = .edit($0, day: Day.key(date)) })
-                .navigationTitle("Дневник")
+                .navigationTitle("Diary")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { integrations }
         }
@@ -199,6 +194,115 @@ struct Home: View {
     }
 }
 
+struct JournalDateField: View {
+    @Binding var date: Date
+    let today: Date
+    let prefix: String
+    let calendarIdentifier: String
+    let onCalendar: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            dayButton(-1)
+            Button(action: onCalendar) {
+                Label(dateTitle, systemImage: "calendar")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.accent)
+            .accessibilityHint("Open calendar")
+            .accessibilityValue(Day.key(date))
+            .accessibilityIdentifier(calendarIdentifier)
+            dayButton(1)
+
+            Button("Today") { date = today }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .disabled(Day.calendar.isDate(date, inSameDayAs: today))
+                .accessibilityIdentifier("\(prefix).today")
+        }
+        .padding(10)
+        .background(.white, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var dateTitle: String {
+        let format = Date.FormatStyle().day().month(.abbreviated).locale(journalLocale)
+        let sameYear = Day.calendar.isDate(date, equalTo: today, toGranularity: .year)
+        return date.formatted(sameYear ? format : format.year())
+    }
+
+    private func dayButton(_ direction: Int) -> some View {
+        let candidate = JournalDate.selection(from: date, movingBy: direction, through: today)
+        return Button {
+            if let candidate { date = candidate }
+        } label: {
+            Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
+                .font(.subheadline.bold())
+                .frame(minWidth: 20, minHeight: 24)
+        }
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .ritmActionStyle()
+        .disabled(candidate == nil)
+        .accessibilityLabel(direction < 0 ? "Previous day" : "Next day")
+        .accessibilityIdentifier("\(prefix).\(direction < 0 ? "previous" : "next")")
+    }
+}
+
+struct JournalCalendarPicker: View {
+    @Binding var date: Date
+    let today: Date
+    let identifier: String
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button("Close", action: onClose)
+                Spacer()
+                Button("Today") {
+                    date = today
+                    onClose()
+                }
+                .accessibilityIdentifier("\(identifier).today")
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
+                .datePickerStyle(.graphical)
+                .accessibilityIdentifier(identifier)
+                .onChange(of: Day.key(date)) { onClose() }
+        }
+        .padding()
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct EmptyDayStatusActions: View {
+    let status: DayLogStatus
+    let prefix: String
+    var daySuffix = ""
+    let onSelect: (DayLogStatus) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button("Not logged") { onSelect(.notLogged) }
+                .ritmActionStyle(prominent: status == .notLogged)
+                .disabled(status == .notLogged)
+                .accessibilityIdentifier("\(prefix).notLogged\(daySuffix)")
+            Button("Fasting") { onSelect(.fasting) }
+                .ritmActionStyle(prominent: status == .fasting)
+                .disabled(status == .fasting)
+                .accessibilityIdentifier("\(prefix).fasting\(daySuffix)")
+        }
+        .font(.subheadline.weight(.semibold))
+    }
+}
+
 private struct DiaryScreen: View {
     @EnvironmentObject private var store: Diary
     @Binding var date: Date
@@ -210,9 +314,11 @@ private struct DiaryScreen: View {
     private var day: String { Day.key(date) }
 
     var body: some View {
-        let nutrition = DayNutrition(date: date, foods: store.effectiveFoods(day))
+        let nutrition = DayNutrition(date: date, foods: store.effectiveFoods(day), status: store.logStatus(day))
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                JournalDateField(date: $date, today: today, prefix: "diary.date", calendarIdentifier: "diary.calendar",
+                                 onCalendar: onCalendar)
                 calendarStrip
                 entries(nutrition)
             }
@@ -228,14 +334,9 @@ private struct DiaryScreen: View {
             HStack {
                 weekButton(-1)
                 Spacer(minLength: 6)
-                Button(action: onCalendar) {
-                    Label(selectedDateTitle, systemImage: "calendar")
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                        .frame(minHeight: 44)
-                }
-                .accessibilityHint("Открыть календарь")
-                .accessibilityIdentifier("diary.calendar")
+                Text(DiaryWeek(containing: date).title)
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.center)
                 Spacer(minLength: 6)
                 weekButton(1)
             }
@@ -247,20 +348,19 @@ private struct DiaryScreen: View {
         }
         .padding(10)
         .background(.white, in: RoundedRectangle(cornerRadius: 24))
-    }
-
-    private var selectedDateTitle: String {
-        let calendar = Day.calendar
-        var format = Date.FormatStyle().day().month(.wide).locale(journalLocale)
-        if !calendar.isDate(date, equalTo: today, toGranularity: .year) { format = format.year() }
-        let title = date.formatted(format)
-        return calendar.isDate(date, inSameDayAs: today) ? "Сегодня, " + title : title
+        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
+            let horizontal = drag.translation.width
+            guard abs(horizontal) >= 40, abs(horizontal) > abs(drag.translation.height) else { return }
+            moveWeek(horizontal > 0 ? -1 : 1)
+        })
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("diary.week.strip")
     }
 
     private func weekButton(_ direction: Int) -> some View {
         let candidate = DiaryWeek.selection(from: date, movingBy: direction, through: today)
         return Button {
-            if let candidate { date = candidate }
+            moveWeek(direction)
         } label: {
             Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
                 .font(.subheadline.bold())
@@ -270,8 +370,14 @@ private struct DiaryScreen: View {
         .controlSize(.large)
         .ritmActionStyle()
         .disabled(candidate == nil)
-        .accessibilityLabel(direction < 0 ? "Предыдущая неделя" : "Следующая неделя")
+        .accessibilityLabel(direction < 0 ? "Previous week" : "Next week")
         .accessibilityIdentifier(direction < 0 ? "diary.week.previous" : "diary.week.next")
+    }
+
+    private func moveWeek(_ direction: Int) {
+        if let candidate = DiaryWeek.selection(from: date, movingBy: direction, through: today) {
+            date = candidate
+        }
     }
 
     private func dayButton(_ day: Date) -> some View {
@@ -303,24 +409,14 @@ private struct DiaryScreen: View {
         let energy = nutrition.amount(\.kcal)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Рацион").font(.title2.bold())
+                Text("Food log").font(.title2.bold())
                 Spacer()
                 if energy.value != nil {
-                    Text(energy.formatted(unit: "ккал")).font(.subheadline.bold()).foregroundStyle(Theme.muted)
+                    Text(energy.formatted(unit: "kcal")).font(.subheadline.bold()).foregroundStyle(Theme.muted)
                 }
             }
             if nutrition.foods.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Пока нет записей").font(.headline)
-                    Button(action: onAdd) {
-                        Label("Добавить запись", systemImage: "plus")
-                            .font(.subheadline.bold())
-                    }
-                    .controlSize(.large)
-                    .ritmActionStyle(prominent: true)
-                    .accessibilityIdentifier("diary.add")
-                }
-                .panel()
+                emptyDay(nutrition)
             } else {
                 VStack(spacing: 12) {
                     ForEach(nutrition.foods) { food in
@@ -333,18 +429,50 @@ private struct DiaryScreen: View {
                     }
                 }
                 .panel()
-                completion(energy)
+                incompleteToggle
             }
+        }
+    }
+
+    private func emptyDay(_ nutrition: DayNutrition) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(emptyDayTitle(nutrition.status)).font(.headline)
+                Spacer()
+                if nutrition.status == .notLogged || nutrition.status == .fasting {
+                    Button("Clear status") { store.setLogStatus(nil, day: day) }
+                        .font(.subheadline)
+                        .accessibilityIdentifier("diary.status.clear")
+                }
+            }
+            EmptyDayStatusActions(status: nutrition.status, prefix: "diary.status") {
+                store.setLogStatus($0, day: day)
+            }
+            Button(action: onAdd) {
+                Label("Add entry", systemImage: "plus").font(.subheadline.bold())
+            }
+            .controlSize(.large)
+            .ritmActionStyle(prominent: true)
+            .accessibilityIdentifier("diary.add")
+        }
+        .panel()
+    }
+
+    private func emptyDayTitle(_ status: DayLogStatus) -> String {
+        switch status {
+        case .fasting: return "Fasting"
+        case .notLogged: return "Not logged"
+        default: return "No entries yet"
         }
     }
 
     private func importedFood(_ food: Food) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Label("Питание из Apple Health", systemImage: "heart.fill").font(.headline)
+            Label("Nutrition from Apple Health", systemImage: "heart.fill").font(.headline)
             Text(food.note).font(.subheadline).foregroundStyle(Theme.muted)
-            Text(food.kcal.map { NutrientAmount.complete($0).formatted(unit: "ккал") } ?? "Калории не переданы")
+            Text(food.kcal.map { NutrientAmount.complete($0).formatted(unit: "kcal") } ?? "No calories imported")
                 .font(.headline)
-            Text("Суточный итог. Изменения в приложении-источнике появятся после синхронизации.")
+            Text("Daily total. Changes in the source app appear after syncing.")
                 .font(.caption).foregroundStyle(Theme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -363,7 +491,7 @@ private struct DiaryScreen: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Text(energy.formatted(unit: "ккал")).font(.subheadline.bold()).foregroundStyle(Theme.accent)
+                Text(energy.formatted(unit: "kcal")).font(.subheadline.bold()).foregroundStyle(Theme.accent)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
             }
             .frame(minHeight: 44)
@@ -374,23 +502,18 @@ private struct DiaryScreen: View {
         .accessibilityIdentifier("diary.food")
     }
 
-    private func completion(_ energy: NutrientAmount) -> some View {
-        let complete = store.complete(day)
-        let available = energy.value != nil && !energy.isPartial
-        return VStack(spacing: 6) {
-            Button { store.toggleComplete(day) } label: {
-                Label(complete ? "День учтён полностью" : "Я записал всё за день",
-                      systemImage: complete ? "checkmark.circle.fill" : "circle")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .disabled(!available)
-            .accessibilityIdentifier("diary.complete")
-            Text(available
-                 ? "Для расчёта расхода нужны полные дни. После правки рациона подтвердите день заново."
-                 : "Чтобы подтвердить день, укажите калорийность всех записей.")
+    private var incompleteToggle: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Incomplete day", isOn: Binding(
+                get: { store.logStatus(day) == .incomplete },
+                set: { incomplete in
+                    if incomplete != (store.logStatus(day) == .incomplete) { store.toggleIncomplete(day) }
+                }
+            ))
+            .accessibilityIdentifier("diary.status.incomplete")
+            Text("Mark days when some food is missing. Incomplete days are excluded from averages and calorie estimates.")
                 .font(.caption).foregroundStyle(Theme.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .panel()
     }
 }

@@ -52,9 +52,9 @@ struct Capture: View {
 
     private var reviewing: Bool { !drafts.isEmpty }
     private var title: String {
-        if editing != nil { return "Редактировать" }
-        if manual { return "Новое блюдо" }
-        return reviewing ? "Проверка блюд" : "Добавить еду"
+        if editing != nil { return "Edit food" }
+        if manual { return "New food" }
+        return reviewing ? "Review foods" : "Add food"
     }
 
     var body: some View {
@@ -62,7 +62,7 @@ struct Capture: View {
             ScrollView {
                 VStack(spacing: 14) {
                     if embedded {
-                        Label("В дневник за " + Day.date(day).formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "ru_RU"))), systemImage: "calendar")
+                        Label("Logging for " + Day.date(day).formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "en_GB"))), systemImage: "calendar")
                             .font(.subheadline).foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("scan.day")
@@ -80,16 +80,16 @@ struct Capture: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if !embedded { Button("Закрыть") { dismiss() } }
+                    if !embedded { Button("Close") { dismiss() } }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if embedded && (!photos.isEmpty || !note.isEmpty || reviewing) {
-                        Button("Очистить", action: resetDraft).accessibilityIdentifier("scan.clear")
+                        Button("Clear", action: resetDraft).accessibilityIdentifier("scan.clear")
                     }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Готово", action: hideKeyboard)
+                    Button("Done", action: hideKeyboard)
                 }
             }
             .sheet(isPresented: $pickingPlace) {
@@ -125,10 +125,10 @@ struct Capture: View {
             .onDisappear {
                 if !embedded { stopAnalysis() }
             }
-            .alert("Не удалось продолжить", isPresented: Binding(
+            .alert("Unable to continue", isPresented: Binding(
                 get: { error != nil }, set: { if !$0 { error = nil } }
             )) {
-                Button("Закрыть", role: .cancel) {}
+                Button("Close", role: .cancel) {}
             } message: { Text(error ?? "") }
         }
         .tint(Theme.accent)
@@ -136,18 +136,18 @@ struct Capture: View {
 
     @ViewBuilder private var choosePhoto: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Что вы съели?", systemImage: "text.bubble").font(.headline)
-            TextField("Например: два яйца, тост и кофе с молоком", text: $note, axis: .vertical)
+            Label("What did you eat?", systemImage: "text.bubble").font(.headline)
+            TextField("Two eggs, toast and coffee with milk", text: $note, axis: .vertical)
                 .lineLimit(3...7).accessibilityIdentifier("scan.note")
-            Text("Можно описать еду, приложить фото или сделать и то и другое.")
+            Text("Describe your meal, add photos or do both.")
                 .font(.footnote).foregroundStyle(Theme.muted)
         }.panel()
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Фотографии").font(.headline)
+                Text("Photos").font(.headline)
                 Spacer()
-                Text("\(photos.count) из \(Analyzer.maximumImages)").font(.caption).foregroundStyle(Theme.muted)
+                Text("\(photos.count) of \(Analyzer.maximumImages)").font(.caption).foregroundStyle(Theme.muted)
             }
             if !photos.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -156,18 +156,18 @@ struct Capture: View {
                             Image(uiImage: photo.image).resizable().scaledToFill()
                                 .frame(width: 128, height: 145).clipped()
                                 .clipShape(RoundedRectangle(cornerRadius: 16))
-                                .accessibilityLabel("Выбранный снимок")
+                                .accessibilityLabel("Selected photo")
                                 .overlay(alignment: .topTrailing) {
                                     Button { photos.removeAll { $0.id == photo.id } } label: {
                                         Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
                                             .foregroundStyle(.white, Theme.ink.opacity(0.75)).font(.title2)
                                             .padding(6)
-                                    }.accessibilityLabel("Убрать фото").accessibilityIdentifier("scan.removePhoto")
+                                    }.accessibilityLabel("Remove photo").accessibilityIdentifier("scan.removePhoto")
                                 }
                         }
                     }
                 }
-                Text("Несколько ракурсов одного блюда или меню вместе с заказом будут разобраны одним запросом.")
+                Text("Photos of the same dish or a menu and receipt are analysed together in one request.")
                     .font(.footnote).foregroundStyle(Theme.muted)
             }
             HStack {
@@ -175,21 +175,21 @@ struct Capture: View {
                     Button {
                         Task {
                             if await AVCaptureDevice.requestAccess(for: .video) { showingCamera = true }
-                            else { error = "Разрешите доступ к камере в настройках iPhone или выберите снимок из Фото." }
+                            else { error = "Allow camera access in iPhone Settings or choose a photo from your library." }
                         }
                     } label: {
-                        Label("Камера", systemImage: "camera.fill").frame(maxWidth: .infinity)
+                        Label("Camera", systemImage: "camera.fill").frame(maxWidth: .infinity)
                     }.accessibilityIdentifier("scan.camera")
                 }
                 PhotosPicker(selection: $selected, maxSelectionCount: max(1, Analyzer.maximumImages - photos.count), matching: .images) {
-                    Label("Из Фото", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
+                    Label("Library", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
                 }.accessibilityIdentifier("scan.photos")
             }
             .font(.subheadline.bold()).ritmActionStyle().controlSize(.large)
             .disabled(photos.count >= Analyzer.maximumImages || loadingPhotos)
-            if loadingPhotos { ProgressView("Загружаем снимки…").font(.subheadline) }
+            if loadingPhotos { ProgressView("Loading photos…").font(.subheadline) }
             #if targetEnvironment(simulator)
-            Button("Пример заказа McDonald’s") {
+            Button("Sample McDonald’s order") {
                 if let image = UIImage(named: "order") { photos = [Photo(image: image)] }
                 restaurant = "McDonald's"
                 country = "GB"
@@ -203,34 +203,34 @@ struct Capture: View {
         DisclosureGroup(isExpanded: $showingRestaurant) {
             VStack(alignment: .leading, spacing: 13) {
                 Button { pickingPlace = true } label: {
-                    Label("Рестораны рядом", systemImage: "location.fill").font(.headline)
+                    Label("Nearby restaurants", systemImage: "location.fill").font(.headline)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
                 }.accessibilityIdentifier("scan.nearby")
                 Divider()
                 Button { pickingRegion = true } label: {
                     HStack {
-                        Text("Страна меню").foregroundStyle(Theme.muted)
+                        Text("Menu country").foregroundStyle(Theme.muted)
                         Spacer()
                         Text(RegionPicker.name(country)).multilineTextAlignment(.trailing)
                         Image(systemName: "chevron.down").font(.caption.bold())
                     }.font(.subheadline)
                 }.accessibilityIdentifier("scan.country")
-                TextField("Название ресторана", text: placeField($restaurant))
+                TextField("Restaurant name", text: placeField($restaurant))
                     .accessibilityIdentifier("scan.restaurant")
-                TextField("Город", text: placeField($city)).accessibilityIdentifier("scan.city")
+                TextField("City", text: placeField($city)).accessibilityIdentifier("scan.city")
                 if let host = URL(string: website)?.host {
                     Label(host, systemImage: "link").font(.caption).foregroundStyle(Theme.muted)
                 }
             }.padding(.top, 12)
         } label: {
-            Label(restaurant.isEmpty ? "Ресторан и страна" : restaurant, systemImage: "mappin.and.ellipse").font(.headline)
+            Label(restaurant.isEmpty ? "Restaurant and country" : restaurant, systemImage: "mappin.and.ellipse").font(.headline)
                 .accessibilityIdentifier("scan.restaurantOptions")
         }.panel()
         Button { showingManual = true } label: {
-            Label("Ввести вручную", systemImage: "square.and.pencil").font(.headline)
+            Label("Enter manually", systemImage: "square.and.pencil").font(.headline)
                 .frame(maxWidth: .infinity)
         }.ritmActionStyle().controlSize(.large).accessibilityIdentifier("scan.manual")
-        Text("OpenAI получит описание, выбранные снимки, страну и сведения о ресторане. Геопозицию для поиска мест используют Карты Apple.")
+        Text("OpenAI receives your description, selected photos, country and restaurant details. Apple Maps uses your location to find places nearby.")
             .font(.footnote).foregroundStyle(Theme.muted)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
     }
@@ -251,7 +251,7 @@ struct Capture: View {
             VStack(spacing: 12) {
                 FoodEditor(draft: $draft)
                 if drafts.count > 1 {
-                    Button("Убрать из заказа", role: .destructive) {
+                    Button("Remove from order", role: .destructive) {
                         let id = draft.id
                         drafts.removeAll { $0.id == id }
                     }.font(.subheadline)
@@ -259,16 +259,16 @@ struct Capture: View {
             }.panel()
         }
         if let editing {
-            Button("Удалить запись", role: .destructive) { confirmingDelete = true }
+            Button("Delete entry", role: .destructive) { confirmingDelete = true }
                 .accessibilityIdentifier("food.delete")
-                .confirmationDialog("Удалить блюдо?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-                    Button("Удалить", role: .destructive) {
+                .confirmationDialog("Delete this food?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
                         store.delete(editing, day: day)
                         finishWrite()
                     }.accessibilityIdentifier("food.confirmDelete")
                 }
         } else if !manual {
-            Button("Вернуться к описанию и фото") {
+            Button("Back to description and photos") {
                 drafts.removeAll()
                 summary = ""
             }.font(.subheadline)
@@ -283,9 +283,9 @@ struct Capture: View {
                 if let problem = drafts.compactMap(\.problem).first {
                     Text(problem).foregroundStyle(Theme.muted).font(.footnote)
                 }
-                let action = editing == nil ? "В дневник" : "Сохранить"
+                let action = editing == nil ? "Add to diary" : "Save"
                 let approximation = foods.contains { $0.isEstimated("kcal") } ? "≈" : ""
-                primaryButton(foods.count == drafts.count ? "\(action) · \(approximation)\(Int(total.rounded())) ккал" : action,
+                primaryButton(foods.count == drafts.count ? "\(action) · \(approximation)\(Int(total.rounded())) kcal" : action,
                               enabled: foods.count == drafts.count) {
                     store.save(foods, day: day)
                     finishWrite()
@@ -293,18 +293,18 @@ struct Capture: View {
             } else if task != nil {
                 HStack(spacing: 12) {
                     ProgressView()
-                    Text("Анализируем еду и ищем данные…").font(.subheadline)
+                    Text("Analysing food and looking up nutrition…").font(.subheadline)
                     Spacer()
                     Button {
                         stopAnalysis()
                     } label: { Image(systemName: "stop.circle").font(.title2) }
-                        .accessibilityLabel("Остановить")
+                        .accessibilityLabel("Stop")
                 }.padding(.vertical, 12)
             } else if !auth.connected {
-                primaryButton("Войти через ChatGPT") { showingLogin = true }
+                primaryButton("Sign in with ChatGPT") { showingLogin = true }
                     .accessibilityIdentifier("scan.login")
             } else {
-                primaryButton("Распознать с ChatGPT", enabled: (!photos.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && !loadingPhotos) {
+                primaryButton("Analyse with ChatGPT", enabled: (!photos.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && !loadingPhotos) {
                     hideKeyboard()
                     let id = UUID()
                     analysisID = id
@@ -385,7 +385,7 @@ struct Capture: View {
             } else { failed = true }
         }
         photos.append(contentsOf: loaded.prefix(max(0, Analyzer.maximumImages - photos.count)))
-        if failed { error = "Некоторые фото не открылись. Остальные загружены; попробуйте добавить недостающие снимки ещё раз." }
+        if failed { error = "Some photos could not be opened. The others are ready. Try adding the missing photos again." }
     }
 
     private func jpeg(_ image: UIImage) -> Data {
@@ -410,7 +410,7 @@ struct Capture: View {
                                                     country: country, city: city, website: website)
             guard !Task.isCancelled, analysisID == id else { return }
             guard !result.items.isEmpty else {
-                error = result.summary.isEmpty ? "Блюдо не найдено. Уточните описание или выберите другие фото." : result.summary
+                error = result.summary.isEmpty ? "No food found. Add more detail or choose different photos." : result.summary
                 return
             }
             summary = result.summary
@@ -446,15 +446,15 @@ private struct FoodEditor: View {
     private var source: (title: String, icon: String) {
         switch item.sourceType {
         case "verified":
-            return (item.hasEstimatedNutrition ? "Сайт + оценка" : "Сверено с сайтом", "checkmark.seal.fill")
-        case "official": return ("Данные с сайта по версии ИИ", "link.circle.fill")
-        case "label": return (item.hasEstimatedNutrition ? "Снимок + оценка" : "Данные со снимка по версии ИИ", "text.viewfinder")
+            return (item.hasEstimatedNutrition ? "Website data + estimates" : "Verified against website", "checkmark.seal.fill")
+        case "official": return ("Website data reported by AI", "link.circle.fill")
+        case "label": return (item.hasEstimatedNutrition ? "Photo data + estimates" : "Photo data read by AI", "text.viewfinder")
         case "menu":
-            return (item.hasMixedMenuNutrition ? "Данные меню + оценка" : "Оценка по меню", "doc.text")
-        case "estimate": return ("Приблизительная оценка", "sparkles")
+            return (item.hasMixedMenuNutrition ? "Menu data + estimates" : "Menu-based estimate", "doc.text")
+        case "estimate": return ("Estimate", "sparkles")
         case "manual":
-            return (item.hasEstimatedNutrition ? "Ручная правка + оценка" : "Ручной ввод", "pencil")
-        default: return ("Нужны данные", "questionmark.circle")
+            return (item.hasEstimatedNutrition ? "Manual edits + estimates" : "Manual entry", "pencil")
+        default: return ("Nutrition needed", "questionmark.circle")
         }
     }
 
@@ -463,9 +463,9 @@ private struct FoodEditor: View {
             Label(source.title, systemImage: source.icon)
                 .font(.caption.bold()).foregroundStyle(Theme.accent)
                 .accessibilityIdentifier("food.source")
-            TextField("Название блюда", text: $draft.name)
+            TextField("Food name", text: $draft.name)
                 .font(.title3.bold()).accessibilityIdentifier("food.name")
-            TextField("Описание порции", text: $draft.portion)
+            TextField("Serving description", text: $draft.portion)
                 .font(.subheadline).accessibilityIdentifier("food.portion")
             if !item.restaurant.isEmpty {
                 Label(item.restaurant, systemImage: "mappin").font(.caption).foregroundStyle(Theme.muted)
@@ -476,12 +476,12 @@ private struct FoodEditor: View {
             DisclosureGroup(isExpanded: $editingNutrition) {
                 nutritionEditor.padding(.top, 12)
             } label: {
-                Text("Пищевая ценность · на " + FoodDraft.format(draft.original.servingCount ?? 1) + " порц.")
+                Text("Nutrition for " + PortionUnit.serving.display(draft.original.servingCount ?? 1))
                     .font(.subheadline.bold())
                     .accessibilityIdentifier("food.nutritionEditor")
             }
             if item.hasEstimatedNutrition {
-                Text("Знак ≈ отмечает оценочные значения.")
+                Text("≈ marks estimated values.")
                     .font(.footnote).foregroundStyle(Theme.muted)
             }
             if !item.note.isEmpty {
@@ -496,13 +496,13 @@ private struct FoodEditor: View {
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(verbatim: raw).font(.caption).textSelection(.enabled)
-                        Button(copied ? "Ссылка скопирована" : "Скопировать ссылку") {
+                        Button(copied ? "Link copied" : "Copy link") {
                             UIPasteboard.general.string = raw
                             copied = true
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
                 } label: {
-                    Text("Полная ссылка")
+                    Text("Full link")
                 }
                 .font(.footnote)
             }
@@ -513,14 +513,14 @@ private struct FoodEditor: View {
     private var portionControls: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Количество").font(.headline)
+                Text("Quantity").font(.headline)
                 Spacer()
                 TextField("1", text: $draft.quantity)
                     .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                     .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit()
                     .frame(maxWidth: 140)
-                    .accessibilityLabel("Количество еды").accessibilityIdentifier("food.quantity")
-                Text(draft.unit.title).font(.subheadline).foregroundStyle(Theme.muted)
+                    .accessibilityLabel("Food quantity").accessibilityIdentifier("food.quantity")
+                Text(draft.unit == .serving && draft.quantity == "1" ? "serving" : draft.unit.title).font(.subheadline).foregroundStyle(Theme.muted)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -536,45 +536,45 @@ private struct FoodEditor: View {
             }
             HStack(spacing: 8) {
                 Button {
-                    if draft.selectUnit(.serving) { draft.quantity = "0,5" }
-                } label: { Text("½ порции").font(.caption.bold()).frame(minHeight: 22) }
+                    if draft.selectUnit(.serving) { draft.quantity = "0.5" }
+                } label: { Text("½ serving").font(.caption.bold()).frame(minHeight: 22) }
                     .accessibilityIdentifier("food.half")
                 Button { draft.percent = "100" } label: {
-                    Text("Всё").font(.caption.bold()).frame(minHeight: 22)
+                    Text("Full amount").font(.caption.bold()).frame(minHeight: 22)
                 }.accessibilityIdentifier("food.full")
                 Spacer()
             }.ritmActionStyle()
             if !draft.gramsPerServing.isEmpty || !draft.millilitresPerServing.isEmpty {
                 let approximate = item.portionWeightEstimated == true ? "≈" : ""
-                let size = [draft.gramsPerServing.isEmpty ? "" : approximate + draft.gramsPerServing + " г",
-                            draft.millilitresPerServing.isEmpty ? "" : approximate + draft.millilitresPerServing + " мл"]
+                let size = [draft.gramsPerServing.isEmpty ? "" : approximate + draft.gramsPerServing + " g",
+                            draft.millilitresPerServing.isEmpty ? "" : approximate + draft.millilitresPerServing + " mL"]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
-                Text("1 порция = " + size).font(.footnote).foregroundStyle(Theme.muted)
+                Text("1 serving = " + size).font(.footnote).foregroundStyle(Theme.muted)
                     .accessibilityIdentifier("food.referenceSize")
             }
             DisclosureGroup(isExpanded: $editingMeasurements) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Вес 1 порции").font(.subheadline)
+                        Text("Serving weight").font(.subheadline)
                         Spacer()
-                        TextField("Неизвестен", text: $draft.gramsPerServing)
+                        TextField("Unknown", text: $draft.gramsPerServing)
                             .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 130)
-                            .accessibilityLabel("Вес одной порции, граммы").accessibilityIdentifier("food.servingGrams")
-                        Text("г").foregroundStyle(Theme.muted)
+                            .accessibilityLabel("Weight per serving in grams").accessibilityIdentifier("food.servingGrams")
+                        Text("g").foregroundStyle(Theme.muted)
                     }
                     HStack {
-                        Text("Объём 1 порции").font(.subheadline)
+                        Text("Serving volume").font(.subheadline)
                         Spacer()
-                        TextField("Неизвестен", text: $draft.millilitresPerServing)
+                        TextField("Unknown", text: $draft.millilitresPerServing)
                             .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 130)
-                            .accessibilityLabel("Объём одной порции, миллилитры").accessibilityIdentifier("food.servingMillilitres")
-                        Text("мл").foregroundStyle(Theme.muted)
+                            .accessibilityLabel("Volume per serving in millilitres").accessibilityIdentifier("food.servingMillilitres")
+                        Text("mL").foregroundStyle(Theme.muted)
                     }
-                    Text("Укажите известный вес или объём — появятся соответствующие единицы. Граммы и миллилитры не считаются равными.")
+                    Text("Enter a serving weight or volume to use those units. Converting between grams and millilitres requires both.")
                         .font(.footnote).foregroundStyle(Theme.muted)
                 }.padding(.top, 12)
             } label: {
-                Text("Вес и объём порции").font(.subheadline)
+                Text("Serving weight and volume").font(.subheadline)
                     .accessibilityIdentifier("food.measurements")
             }
         }
@@ -582,15 +582,15 @@ private struct FoodEditor: View {
 
     private var consumedNutrition: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("НА ВЫБРАННОЕ КОЛИЧЕСТВО").font(.caption2.bold()).tracking(1).foregroundStyle(Theme.muted)
-            Text(total(draft.kcal, field: "kcal") + " ккал")
+            Text("FOR THE SELECTED QUANTITY").font(.caption2.bold()).tracking(1).foregroundStyle(Theme.muted)
+            Text(total(draft.kcal, field: "kcal") + " kcal")
                 .font(.system(.title, design: .rounded, weight: .bold))
                 .accessibilityIdentifier("food.consumedCalories")
             HStack {
-                totalMetric("Белки", draft.protein, "protein")
-                totalMetric("Жиры", draft.fat, "fat")
-                totalMetric("Углеводы", draft.carbs, "carbs")
-                totalMetric("Клетчатка", draft.fiber, "fiber")
+                totalMetric("Protein", draft.protein, "protein")
+                totalMetric("Fat", draft.fat, "fat")
+                totalMetric("Carbs", draft.carbs, "carbs")
+                totalMetric("Fibre", draft.fiber, "fiber")
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.bg, in: RoundedRectangle(cornerRadius: 18))
@@ -599,34 +599,34 @@ private struct FoodEditor: View {
     private func total(_ value: String, field: String) -> String {
         guard let value = Double(value.replacingOccurrences(of: ",", with: ".")), value.isFinite, value >= 0,
               let multiplier = draft.consumedMultiplier, (value * multiplier).isFinite else { return "—" }
-        return (item.isEstimated(field) ? "≈" : "") + (value * multiplier).formatted(.number.locale(Locale(identifier: "ru_RU")).grouping(.never).precision(.fractionLength(0...1)))
+        return (item.isEstimated(field) ? "≈" : "") + (value * multiplier).formatted(.number.locale(Locale(identifier: "en_GB")).grouping(.never).precision(.fractionLength(0...1)))
     }
 
     private func totalMetric(_ label: String, _ value: String, _ field: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.caption2).foregroundStyle(Theme.muted)
-            Text(total(value, field: field) + " г").font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+            Text(total(value, field: field) + " g").font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var nutritionEditor: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("Калории").font(.subheadline.bold())
+                Text("Calories").font(.subheadline.bold())
                 Spacer()
-                numberField("Калории", "kcal", $draft.kcal)
+                numberField("Calories", "kcal", $draft.kcal)
                     .multilineTextAlignment(.trailing).font(.title3.bold()).frame(maxWidth: 110)
-                Text("ккал").font(.subheadline).foregroundStyle(Theme.muted)
+                Text("kcal").font(.subheadline).foregroundStyle(Theme.muted)
             }
             HStack {
-                grams("Белки", "protein", $draft.protein)
-                grams("Жиры", "fat", $draft.fat)
+                grams("Protein", "protein", $draft.protein)
+                grams("Fat", "fat", $draft.fat)
             }
             HStack {
-                grams("Углеводы", "carbs", $draft.carbs)
-                grams("Клетчатка", "fiber", $draft.fiber)
+                grams("Carbs", "carbs", $draft.carbs)
+                grams("Fibre", "fiber", $draft.fiber)
             }
-            Text("Исходные данные пересчитываются под выбранное количество. Неизвестные значения оставьте пустыми.")
+            Text("These values are scaled to the selected quantity. Leave unknown values blank.")
                 .font(.footnote).foregroundStyle(Theme.muted)
         }
     }
@@ -639,14 +639,14 @@ private struct FoodEditor: View {
             }
             TextField("—", text: value)
                 .keyboardType(.decimalPad).monospacedDigit()
-                .accessibilityLabel(estimated ? "\(name), приблизительно" : name)
+                .accessibilityLabel(estimated ? "\(name), estimated" : name)
                 .accessibilityIdentifier("food." + id)
         }
     }
 
     private func grams(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(name + ", г").font(.caption).foregroundStyle(Theme.muted)
+            Text(name + ", g").font(.caption).foregroundStyle(Theme.muted)
             numberField(name, id, value).font(.body.bold())
         }
         .padding(.horizontal, 13).padding(.vertical, 10)
@@ -662,7 +662,7 @@ private struct RegionPicker: View {
     @State private var query = ""
 
     static func name(_ code: String) -> String {
-        Locale(identifier: "ru").localizedString(forRegionCode: code) ?? code
+        Locale(identifier: "en_GB").localizedString(forRegionCode: code) ?? code
     }
 
     private static let countries = Locale.Region.isoRegions.map(\.identifier).filter { $0.count == 2 }
@@ -670,8 +670,8 @@ private struct RegionPicker: View {
 
     private func matches(_ code: String) -> Bool {
         if query.isEmpty || code.localizedCaseInsensitiveContains(query) { return true }
-        let english = Locale(identifier: "en").localizedString(forRegionCode: code) ?? ""
-        return Self.name(code).localizedCaseInsensitiveContains(query) || english.localizedCaseInsensitiveContains(query)
+        let russian = Locale(identifier: "ru").localizedString(forRegionCode: code) ?? ""
+        return Self.name(code).localizedCaseInsensitiveContains(query) || russian.localizedCaseInsensitiveContains(query)
     }
 
     var body: some View {
@@ -687,9 +687,9 @@ private struct RegionPicker: View {
                         Text(code).foregroundStyle(Theme.muted)
                     }
                 }
-            }.navigationTitle("Страна меню")
-                .searchable(text: $query, prompt: "Страна или код")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+            }.navigationTitle("Menu country")
+                .searchable(text: $query, prompt: "Country or code")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
     }
 }

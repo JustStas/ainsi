@@ -19,6 +19,15 @@ final class OverviewTests: XCTestCase {
         XCTAssertNil(DiaryWeek.selection(from: today, movingBy: 1, through: today))
     }
 
+    func testDayNavigationCrossesTheYearBoundaryAndStopsAtToday() {
+        let today = Day.date("2026-01-01")
+        let previous = Day.date("2025-12-31")
+
+        XCTAssertEqual(JournalDate.selection(from: today, movingBy: -1, through: today).map(Day.key), "2025-12-31")
+        XCTAssertEqual(JournalDate.selection(from: previous, movingBy: 1, through: today).map(Day.key), "2026-01-01")
+        XCTAssertNil(JournalDate.selection(from: today, movingBy: 1, through: today))
+    }
+
     func testDailyNutritionDistinguishesUnknownFromKnownZeroAndPartialTotals() {
         let day = DayNutrition(date: Day.date("2026-11-30"), foods: [
             Food(kcal: 0, protein: 10, multiplier: 0.5),
@@ -53,6 +62,42 @@ final class OverviewTests: XCTestCase {
         XCTAssertEqual(week.amount(\.protein).average, .complete(20))
         XCTAssertEqual(week.amount(\.fat).average, .partial(10))
         XCTAssertEqual(week.amount(\.fiber).average, .unknown)
+    }
+
+    func testFastingSuppliesKnownZeroForEachNutrient() {
+        let date = Day.date("2026-11-30")
+        let fasting = DayNutrition(date: date, foods: [], status: .fasting)
+
+        for field: KeyPath<Food, Double?> in [\.kcal, \.protein, \.fat, \.carbs, \.fiber] {
+            XCTAssertEqual(fasting.amount(field), .complete(0))
+            XCTAssertEqual(DayNutrition(date: date, foods: [], status: .notLogged).amount(field), .unknown)
+        }
+    }
+
+    func testIncompleteAmountsArePartialAndExcludedFromWeeklyAverages() {
+        let foods = [
+            "2026-11-30": [Food(kcal: 250, protein: 20)],
+            "2026-12-01": [Food(kcal: 50, protein: 8)]
+        ]
+        let statuses: [String: DayLogStatus] = ["2026-12-01": .incomplete, "2026-12-02": .fasting, "2026-12-03": .notLogged]
+        let week = NutritionWeek(containing: Day.date("2026-11-30"), through: Day.date("2026-12-03"),
+                                 statusForDay: { statuses[$0] }) { foods[$0] ?? [] }
+
+        XCTAssertEqual(week.days.first { $0.id == "2026-12-01" }?.amount(\.kcal), .partial(50))
+        XCTAssertEqual(week.amount(\.kcal).total, .partial(300))
+        XCTAssertEqual(week.amount(\.kcal).average, .complete(125))
+        XCTAssertEqual(week.amount(\.protein).total, .partial(28))
+        XCTAssertEqual(week.amount(\.protein).average, .complete(10))
+    }
+
+    func testOnlyUnresolvedEmptyDaysThroughTodayNeedADecision() {
+        let status: [String: DayLogStatus] = ["2026-11-30": .notLogged, "2026-12-01": .fasting]
+        let week = NutritionWeek(containing: Day.date("2026-11-30"), through: Day.date("2026-12-04"),
+                                 statusForDay: { status[$0] }) {
+            $0 == "2026-12-03" ? [Food(kcal: 150)] : []
+        }
+
+        XCTAssertEqual(week.unresolvedDays.map(\.id), ["2026-12-02", "2026-12-04"])
     }
 
     @MainActor func testSelectedHistoricalWeekUsesLocalNutritionBeforeHealthImports() async {

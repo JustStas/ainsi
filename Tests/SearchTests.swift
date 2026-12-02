@@ -15,6 +15,7 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(content.map { $0["type"] }, ["input_text"])
         let context = try JSONDecoder().decode([String: String].self, from: Data(try XCTUnwrap(content.first?["text"]).utf8))
         XCTAssertEqual(context["note"], "120 г риса")
+        XCTAssertTrue(try XCTUnwrap(payload["instructions"] as? String).contains("in English"))
         XCTAssertEqual(context["country"], "GB")
     }
 
@@ -117,7 +118,7 @@ extension SearchTests {
                                                 restaurant: "", country: "GB", city: "", website: "")
         XCTAssertEqual(result.items.count, 1)
         let rice = try XCTUnwrap(result.items.first)
-        XCTAssertTrue(rice.name.localizedCaseInsensitiveContains("rice") || rice.name.localizedCaseInsensitiveContains("рис"))
+        XCTAssertTrue(rice.name.localizedCaseInsensitiveContains("rice"))
         XCTAssertGreaterThan(rice.kcal ?? 0, 0)
         XCTAssertNotNil(FoodDraft(rice).food)
         XCTAssertEqual((rice.servingCount ?? 1) * (rice.gramsPerServing ?? 0), 120, accuracy: 0.01)
@@ -138,7 +139,7 @@ extension SearchTests {
         let result = try await Analyzer.analyze(images: photos, note: "The menu screenshot describes the burger in the same order.",
                                                 restaurant: "", country: "GB", city: "", website: "")
         XCTAssertEqual(result.items.count, 6)
-        XCTAssertTrue(result.summary.contains("Веб-поиск выполнен."))
+        XCTAssertTrue(result.summary.contains("Web search completed."))
         let burgers = result.items.filter { $0.name.localizedCaseInsensitiveContains("Smokey Robinson") }
         XCTAssertEqual(burgers.count, 1)
         let burger = try XCTUnwrap(burgers.first)
@@ -176,14 +177,14 @@ extension SearchTests {
             let jpeg = try fixtureJPEG(folder: folder, name: filename)
             let result = try await Analyzer.analyze(image: jpeg, note: "", restaurant: "", country: "GB", city: "", website: "")
             XCTAssertEqual(result.items.count, count, filename)
-            XCTAssertTrue(result.summary.contains("Веб-поиск выполнен."))
+            XCTAssertTrue(result.summary.contains("Web search completed."))
             XCTAssertTrue(result.items.contains { $0.name.localizedCaseInsensitiveContains("Smokey Robinson") })
             if let burger = result.items.first(where: { $0.name.localizedCaseInsensitiveContains("Smokey Robinson") }) {
                 XCTAssertEqual(burger.sourceType, "menu")
                 XCTAssertTrue(burger.sourceURL?.contains("pattyandbun.co.uk") == true)
                 // The current first-party menu gives ingredients, not nutrient numbers.
                 XCTAssertEqual(Set(burger.estimatedFields ?? []), Set(["kcal", "protein", "fat", "carbs", "fiber"]))
-                XCTAssertTrue(burger.note.localizedCaseInsensitiveContains("бекон"))
+                XCTAssertTrue(burger.note.localizedCaseInsensitiveContains("bacon"))
             }
             for item in result.items {
                 print("Restaurant fixture:", filename, item.name, item.sourceType,

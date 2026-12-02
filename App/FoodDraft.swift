@@ -127,20 +127,20 @@ struct FoodDraft: Identifiable {
     }
 
     var problem: String? {
-        guard !trimmed(name).isEmpty else { return "Введите название блюда" }
-        guard number(kcal, limit: 50_000) != nil else { return "Укажите калорийность от 0 до 50 000 ккал" }
+        guard !trimmed(name).isEmpty else { return "Enter a food name." }
+        guard number(kcal, limit: 50_000) != nil else { return "Enter calories between 0 and 50,000 kcal." }
         guard [protein, fat, carbs, fiber].allSatisfy({
             trimmed($0).isEmpty || number($0, limit: 10_000) != nil
-        }) else { return "Укажите от 0 до 10 000 г или оставьте поле пустым" }
+        }) else { return "Enter a value between 0 and 10,000 g or leave the field blank." }
         if !trimmed(gramsPerServing).isEmpty && servingMass == nil {
-            return "Укажите положительный вес одной порции или оставьте поле пустым"
+            return "Enter a serving weight above zero or leave it blank."
         }
         if !trimmed(millilitresPerServing).isEmpty && servingVolume == nil {
-            return "Укажите положительный объём одной порции или оставьте поле пустым"
+            return "Enter a serving volume above zero or leave it blank."
         }
-        guard baselineQuantity(for: unit) != nil else { return "Укажите размер одной порции для выбранной единицы" }
+        guard baselineQuantity(for: unit) != nil else { return "Enter the serving size for the selected unit." }
         guard consumedMultiplier != nil else {
-            return "Укажите количество от 0,01 до 1000 % исходного объёма блюда"
+            return "Enter an amount between 0.01% and 1,000% of the original quantity."
         }
         return nil
     }
@@ -159,7 +159,7 @@ struct FoodDraft: Identifiable {
             item.sourceType = "manual"
             item.estimatedFields = original.unchangedEstimatedFields(in: item)
             if original.sourceType != "manual" && !original.note.isEmpty {
-                item.note = "До правки. " + original.note
+                item.note = "Before editing — " + original.note
             }
         }
         item.gramsPerServing = servingMass

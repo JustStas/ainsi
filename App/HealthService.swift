@@ -7,9 +7,9 @@ enum HealthWritePermission {
 
     var label: String {
         switch self {
-        case .authorized: "Разрешена"
-        case .denied: "Запрещена"
-        case .notDetermined: "Не запрошена"
+        case .authorized: "Allowed"
+        case .denied: "Denied"
+        case .notDetermined: "Not requested"
         }
     }
 }
@@ -48,7 +48,7 @@ enum HealthWritePermission {
         let toShare = writeMetrics(settings)
         let read = readMetrics(settings)
         guard !toShare.isEmpty || !read.isEmpty else {
-            error = "Выберите, какие данные синхронизировать."
+            error = "Choose the data you want to sync."
             return
         }
 
@@ -58,7 +58,7 @@ enum HealthWritePermission {
             try await backend.requestAuthorization(toShare: toShare, read: read)
         } catch {
             requestingPermissions = false
-            self.error = "Не удалось запросить разрешения Apple Health."
+            self.error = "Could not request Apple Health permissions."
             return
         }
         requestingPermissions = false
@@ -68,7 +68,7 @@ enum HealthWritePermission {
             current.enabled = true
             diary.setHealthSettings(current)
             guard diary.healthSettings.enabled else {
-                error = "Не удалось сохранить настройки Apple Health."
+                error = "Could not save Apple Health settings."
                 return
             }
         }
@@ -145,18 +145,18 @@ enum HealthWritePermission {
         guard diary.healthSettings.enabled, !requestingPermissions else { return }
         switch (readFailed, writeFailed, cacheFailed) {
         case (true, true, _):
-            error = "Не удалось загрузить данные Apple Health и отправить часть записей."
+            error = "Could not import Apple Health data or send some entries. Try syncing again."
         case (true, false, _):
-            error = "Не удалось загрузить данные Apple Health. Повторите синхронизацию."
+            error = "Could not import Apple Health data. Try syncing again."
         case (_, _, true):
-            error = "Не удалось сохранить данные Apple Health в дневнике."
+            error = "Could not save Apple Health data to your diary."
         case (false, true, false):
-            error = "Часть записей не отправлена в Apple Health. Повторите синхронизацию."
+            error = "Some entries could not be sent to Apple Health. Try syncing again."
         case (false, false, false):
             error = nil
             if !writeBlocked, !metrics.isEmpty || !writeMetrics(diary.healthSettings).isEmpty,
                !diary.markHealthSync(at: now) {
-                error = "Не удалось сохранить время синхронизации."
+                error = "Could not save the time of the last sync."
             }
         }
     }

@@ -17,16 +17,16 @@ struct LoginScreen: View {
                         Image(systemName: auth.connected ? "checkmark.seal.fill" : "viewfinder.circle.fill")
                             .font(.system(size: 38))
                             .foregroundStyle(Theme.accent)
-                        Text(auth.connected ? "ChatGPT подключён" : "Распознавание еды")
+                        Text(auth.connected ? "ChatGPT connected" : "Food analysis")
                             .font(.title2.bold())
-                        Text("Анализ фото и поиск в интернете используют лимит вашего плана ChatGPT или баланс кредитов.")
+                        Text("Food analysis and web search count towards your ChatGPT plan limits or use your credits.")
                             .foregroundStyle(Theme.muted)
                         if auth.connected, let current = auth.active {
                             Text(label(current)).font(.subheadline.weight(.medium))
                             HStack {
-                                Button("Войти заново") { signIn(current) }
+                                Button("Sign in again") { signIn(current) }
                                 Spacer()
-                                Button("Выйти", role: .destructive) {
+                                Button("Sign out", role: .destructive) {
                                     act { try await auth.signOut() }
                                 }
                             }
@@ -54,16 +54,16 @@ struct LoginScreen: View {
                                 Button(label(item)) { signIn(item) }
                             }
                             if auth.hasPendingRegistration && auth.active != nil {
-                                Button("Продолжить незавершённый вход") { signIn(nil) }
+                                Button("Resume sign-in") { signIn(nil) }
                             }
-                            Button("Добавить аккаунт ChatGPT") { signIn(nil, startNew: true) }
+                            Button("Add a ChatGPT account") { signIn(nil, startNew: true) }
                         }.frame(maxWidth: .infinity, alignment: .leading).panel().disabled(auth.busy)
                     }
-                    if auth.busy { ProgressView("Подождите…") }
+                    if auth.busy { ProgressView("Please wait…") }
                     if let error { Text(error).foregroundStyle(.red).font(.subheadline) }
-                    Text("При анализе в OpenAI отправятся выбранное изображение, ваш комментарий и сведения о ресторане и регионе. Дневник остаётся на устройстве и общий для всех подключённых аккаунтов.")
+                    Text("When you request an analysis, OpenAI receives your description, selected photos, restaurant details and region. Your diary stays on this device and is shared across all connected accounts.")
                         .font(.footnote).foregroundStyle(Theme.muted)
-                    Link("Лимиты и настройки ChatGPT", destination: URL(string: "https://chatgpt.com/#settings/Usage")!)
+                    Link("ChatGPT usage and settings", destination: URL(string: "https://chatgpt.com/#settings/Usage")!)
                         .font(.subheadline)
                 }
                 .padding(20)
@@ -71,17 +71,17 @@ struct LoginScreen: View {
             .foregroundStyle(Theme.ink)
             .background(Theme.bg)
             .tint(Theme.accent)
-            .navigationTitle("Аккаунт")
+            .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { dismiss() }.disabled(auth.busy)
+                    Button("Done") { dismiss() }.disabled(auth.busy)
                 }
             }
-            .alert("ChatGPT подключён", isPresented: $welcome) {
-                Button("Продолжить") { dismiss() }
+            .alert("ChatGPT connected", isPresented: $welcome) {
+                Button("Continue") { dismiss() }
             } message: {
-                Text("Запросы ИИ используют ваш план ChatGPT. Управлять лимитами можно в настройках ChatGPT.")
+                Text("AI requests use your ChatGPT plan. Manage your usage limits in ChatGPT settings.")
             }
         }
         .interactiveDismissDisabled(auth.busy)
@@ -92,19 +92,19 @@ struct LoginScreen: View {
     private var macSignIn: some View {
         if let url = auth.macSignInURL {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Вход на Mac").font(.headline)
-                Text("Откройте ссылку в браузере на этом Mac. Не пересылайте её. Оставьте Ритм на экране до завершения входа.")
+                Text("Sign in on Mac").font(.headline)
+                Text("Open the link in a browser on this Mac. Keep the link private and leave Ritm open until sign-in is complete.")
                     .font(.subheadline)
-                Button(copied ? "Скопировать ещё раз" : "Скопировать ссылку") {
+                Button(copied ? "Copy again" : "Copy link") {
                     UIPasteboard.general.setItems([["public.utf8-plain-text": url.absoluteString]],
                                                   options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
                     copied = true
                 }
                 .accessibilityIdentifier("copy-mac-login")
-                Button("Отменить вход", role: .cancel) { auth.cancelMacSignIn() }
+                Button("Cancel sign-in", role: .cancel) { auth.cancelMacSignIn() }
             }.panel()
         } else {
-            Button("Войти через браузер Mac") {
+            Button("Sign in using a Mac browser") {
                 copied = false
                 signIn(auth.hasPendingRegistration ? nil : auth.active, onMac: true)
             }
@@ -115,7 +115,7 @@ struct LoginScreen: View {
     #endif
 
     private func label(_ account: Registration) -> String {
-        (account.email ?? "Аккаунт") + " · " + String(account.client.suffix(6))
+        (account.email ?? "Account") + " · " + String(account.client.suffix(6))
     }
 
     private func act(_ work: @escaping @MainActor () async throws -> Void) {
@@ -124,7 +124,7 @@ struct LoginScreen: View {
             do { try await work() }
             catch is CancellationError { }
             catch let failure as AuthFailure { error = failure.message }
-            catch { self.error = "Не удалось подключиться к ChatGPT. Проверьте соединение и повторите попытку." }
+            catch { self.error = "Could not connect to ChatGPT. Check your internet connection and try again." }
         }
     }
 

@@ -2,31 +2,96 @@ import XCTest
 @testable import Ritm
 
 @MainActor final class DiaryTests: XCTestCase {
-    func testFractionAndCompletenessSurviveRelaunch() async throws {
+    func testIncompleteDaySurvivesRelaunchAndFoodEdits() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let a = Diary(url: url)
         var item = Food()
-        item.name = "Рис"
+        item.name = "Rice"
         item.kcal = 240
         item.protein = 6
         item.multiplier = 0.5
         let key = "2026-05-12"
         a.save([item], day: key)
-        XCTAssertNil(a.dailyCalories[key])
-        a.toggleComplete(key)
+        XCTAssertEqual(a.logStatus(key), .recorded)
+        XCTAssertEqual(a.dailyCalories[key], 120)
+        a.toggleIncomplete(key)
         a.setWeight(72.4, day: key)
         let b = Diary(url: url)
         XCTAssertEqual(b.weights[key], 72.4)
-        XCTAssertEqual(b.dailyCalories[key], 120)
+        XCTAssertEqual(b.logStatus(key), .incomplete)
+        XCTAssertNil(b.dailyCalories[key])
         XCTAssertEqual(b.foods(key).total(\.protein).value, 3)
         XCTAssertFalse(b.foods(key).total(\.fiber).complete)
         item.kcal = 360
         b.save([item], day: key)
         XCTAssertEqual(b.foods(key).count, 1)
+        XCTAssertEqual(Diary(url: url).logStatus(key), .incomplete)
         XCTAssertNil(b.dailyCalories[key])
+        b.toggleIncomplete(key)
+        XCTAssertEqual(b.logStatus(key), .recorded)
+        XCTAssertEqual(b.dailyCalories[key], 180)
         b.delete(item, day: key)
-        XCTAssertTrue(Diary(url: url).foods(key).isEmpty)
+        let restored = Diary(url: url)
+        XCTAssertTrue(restored.foods(key).isEmpty)
+        XCTAssertEqual(restored.logStatus(key), .unresolved)
+        XCTAssertNil(restored.dailyCalories[key])
+    }
+
+    func testEmptyDecisionsSurviveRelaunchAndCanBeReplacedOrCleared() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let day = "2026-05-12"
+        let diary = Diary(url: url)
+        diary.toggleIncomplete(day)
+        XCTAssertEqual(diary.logStatus(day), .unresolved)
+        diary.setLogStatus(.notLogged, day: day)
+        XCTAssertNil(diary.dailyCalories[day])
+
+        let restored = Diary(url: url)
+        XCTAssertEqual(restored.logStatus(day), .notLogged)
+        restored.setLogStatus(.fasting, day: day)
+
+        let fasting = Diary(url: url)
+        XCTAssertEqual(fasting.logStatus(day), .fasting)
+        XCTAssertTrue(fasting.effectiveFoods(day).isEmpty)
+        XCTAssertEqual(fasting.dailyCalories[day], 0)
+        fasting.setLogStatus(nil, day: day)
+        XCTAssertEqual(Diary(url: url).logStatus(day), .unresolved)
+        XCTAssertNil(fasting.dailyCalories[day])
+    }
+
+    func testSavingFoodClearsEmptyDayDecisions() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let day = "2026-05-12"
+        let diary = Diary(url: url)
+        let food = Food(name: "Soup", kcal: 200)
+        for status in [DayLogStatus.fasting, .notLogged] {
+            diary.setLogStatus(status, day: day)
+            diary.save([food], day: day)
+            diary.setLogStatus(status, day: day)
+            XCTAssertEqual(diary.logStatus(day), .recorded)
+            XCTAssertEqual(diary.dailyCalories[day], 200)
+            diary.delete(food, day: day)
+            XCTAssertEqual(diary.logStatus(day), .unresolved)
+            XCTAssertNil(diary.dailyCalories[day])
+        }
+    }
+
+    func testRecordedCaloriesDistinguishKnownZeroFromPartialDay() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-05-12"
+        diary.save([Food(name: "Water", kcal: 0)], day: day)
+        XCTAssertEqual(diary.logStatus(day), .recorded)
+        XCTAssertEqual(diary.dailyCalories[day], 0)
+
+        diary.save([Food(name: "Milk", kcal: 100), Food(name: "Sandwich", protein: 15)], day: day)
+        XCTAssertEqual(diary.logStatus(day), .recorded)
+        XCTAssertEqual(diary.effectiveFoods(day).total(\.kcal).value, 100)
+        XCTAssertNil(diary.dailyCalories[day])
     }
 
     func testLegacyMenuFoodDecodesWithoutEstimatedFields() throws {

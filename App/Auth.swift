@@ -21,7 +21,7 @@ struct Vault: Codable {
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "Ritm.ChatGPT", kSecAttrAccount as String: "registrations"
     ]
-    private static let failure = AuthFailure("Нет доступа к защищённому хранилищу iOS. Разблокируйте устройство и повторите попытку.")
+    private static let failure = AuthFailure("Cannot access secure storage. Unlock your device and try again.")
 
     static func load() throws -> Vault {
         var value: CFTypeRef?
@@ -98,7 +98,7 @@ final class Auth: ObservableObject {
     }
 
     private func lock() throws {
-        guard !busy else { throw AuthFailure("Дождитесь завершения входа или обновления сеанса.") }
+        guard !busy else { throw AuthFailure("Wait for sign-in or session renewal to finish.") }
         busy = true
     }
 
@@ -133,7 +133,7 @@ final class Auth: ObservableObject {
     func token() async throws -> String {
         if let refresh { return try await refresh.value }
         guard connected, let user = active, let tokens = user.credentials else {
-            throw AuthFailure("Подключите ChatGPT, чтобы распознавать еду.")
+            throw AuthFailure("Connect ChatGPT to analyse food.")
         }
         try lock()
         defer { busy = false }
@@ -170,7 +170,7 @@ final class Auth: ObservableObject {
         guard code == 200 else {
             if let payload = try? JSONSerialization.jsonObject(with: data) as? [String:Any],
                payload["error"] as? String == "invalid_grant" { throw AuthFailure.grant }
-            throw AuthFailure("Сервис входа OpenAI вернул код \(code). Повторите попытку.")
+            throw AuthFailure("OpenAI sign-in returned code \(code). Try again.")
         }
         return data
     }
@@ -222,7 +222,7 @@ final class Auth: ObservableObject {
         record.credentials = nil
         try replace(record)
         if !revoked {
-            throw AuthFailure("Вы вышли из аккаунта на устройстве. Не удалось подтвердить отзыв доступа. Отключите Ritm в настройках ChatGPT.")
+            throw AuthFailure("You’ve signed out on this device. We couldn’t confirm that access was revoked. Disconnect Ritm in ChatGPT settings.")
         }
     }
 }

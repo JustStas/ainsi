@@ -5,9 +5,9 @@ enum CoachGoal: String, Codable, CaseIterable {
 
     var name: String {
         switch self {
-        case .lose: return "Снизить"
-        case .maintain: return "Сохранить"
-        case .gain: return "Набрать"
+        case .lose: return "Lose"
+        case .maintain: return "Maintain"
+        case .gain: return "Gain"
         }
     }
 }
@@ -57,7 +57,7 @@ enum Coach {
             if let weight = weights[day], weightRange.contains(weight) {
                 result.points.append(WeightPoint(day: day, offset: offset, kg: weight))
             }
-            if let intake = calories[day], intake.isFinite, intake > 0, intake <= 20000 {
+            if let intake = calories[day], (0...20_000).contains(intake) {
                 meals[offset] = intake
             }
         }
@@ -98,7 +98,7 @@ enum Coach {
             }
             result.weeklyChange = slope * 7
             if abs(slope * 7) > median(series.map(\.kg)) * 0.01 {
-                result.explanation = "Вес меняется слишком быстро для этой модели. Проверьте записи и обсудите динамику со специалистом."
+                result.explanation = "Your weight is changing too quickly for this model. Check your entries and discuss the trend with a healthcare professional."
                 return result
             }
             if let intake = result.averageIntake {
@@ -107,19 +107,19 @@ enum Coach {
         }
         if let goalWeight = settings.goalWeight, settings.goal != .maintain {
             guard weightRange.contains(goalWeight), let last = series.last, last.offset >= -6 else {
-                result.explanation = "Чтобы свериться с целевым весом, добавьте взвешивание за последнюю неделю."
+                result.explanation = "To check your progress toward your goal weight, add a weigh-in from the past week."
                 return result
             }
             let reference = result.trend.last?.kg ?? median(series.filter { $0.offset >= -6 }.map(\.kg))
             result.goalReached = settings.goal == .lose ? reference <= goalWeight : reference >= goalWeight
         }
         guard let maintenance = result.expenditure ?? settings.baseline.map(Double.init) else {
-            result.explanation = "Пока мало данных. Можно указать стартовую калорийность для поддержания веса."
+            result.explanation = "There isn't enough data yet. You can enter a starting maintenance calorie target."
             return result
         }
         let goal = result.goalReached ? .maintain : settings.goal
         guard goal == .maintain || (0.1...0.4).contains(settings.rate) else {
-            result.explanation = "Выберите темп изменения веса в настройках цели."
+            result.explanation = "Choose a rate of weight change in your goal settings."
             return result
         }
         let adjustment = goal == .maintain ? 0 : settings.rate * kcalPerKg / 7
@@ -127,14 +127,14 @@ enum Coach {
         let target = maintenance + (goal == .lose ? -capped : capped)
         let limits = Double(energyRange.lowerBound)...Double(energyRange.upperBound)
         guard limits.contains(maintenance), limits.contains(target) else {
-            result.explanation = "Расчёт вне диапазона модели (1500–5000 ккал). Проверьте записи и выбранный темп."
+            result.explanation = "The estimate is outside the model's range (1,500–5,000 kcal). Check your entries and selected rate."
             return result
         }
         result.target = Int((target / 10).rounded()) * 10
         result.capped = capped < adjustment
         result.isAdaptive = result.expenditure != nil
         if !result.isAdaptive {
-            result.explanation = "Пока мало данных. В основе цели — указанная вами калорийность для поддержания веса."
+            result.explanation = "There isn't enough data yet. Your goal uses the maintenance calories you entered."
         }
         return result
     }

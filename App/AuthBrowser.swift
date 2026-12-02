@@ -22,7 +22,7 @@ final class AuthBrowser: NSObject, ASWebAuthenticationPresentationContextProvidi
 
     func authorize(hostID: String, previous: Registration?, pendingClient: String?) async throws -> OAuthAttempt.Grant {
         window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard window != nil else { throw AuthFailure("Откройте приложение и повторите вход.") }
+        guard window != nil else { throw AuthFailure("Open Ritm and try signing in again.") }
 
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -53,14 +53,14 @@ final class AuthBrowser: NSObject, ASWebAuthenticationPresentationContextProvidi
                         guard let port = self.listener?.port, self.attempt == nil else { return }
                         self.open(OAuthAttempt(port: port.rawValue, hostID: hostID, previous: previous, pendingClient: pendingClient))
                     case .failed, .waiting:
-                        self.finish(.failure(AuthFailure("Не удалось открыть локальный адрес для входа.")))
+                        self.finish(.failure(AuthFailure("Could not open the local sign-in address.")))
                     default: break
                     }
                 }
             }
             listener.start(queue: .main)
             DispatchQueue.main.asyncAfter(deadline: .now() + 900) { [weak self] in
-                self?.finish(.failure(AuthFailure("Время на вход истекло. Повторите попытку.")))
+                self?.finish(.failure(AuthFailure("Sign-in timed out. Try again.")))
             }
         }
     }
@@ -74,11 +74,11 @@ final class AuthBrowser: NSObject, ASWebAuthenticationPresentationContextProvidi
         }
         #endif
         let session = ASWebAuthenticationSession(url: attempt.url, callbackURLScheme: nil) { [weak self] _, _ in
-            Task { @MainActor in self?.finish(.failure(AuthFailure("Вход отменён."))) }
+            Task { @MainActor in self?.finish(.failure(AuthFailure("Sign-in cancelled."))) }
         }
         self.session = session
         session.presentationContextProvider = self
-        if !session.start() { finish(.failure(AuthFailure("Не удалось открыть окно входа."))) }
+        if !session.start() { finish(.failure(AuthFailure("Could not open the sign-in window."))) }
     }
 
     private func finish(_ result: Result<OAuthAttempt.Grant, Error>) {
@@ -108,7 +108,7 @@ final class AuthBrowser: NSObject, ASWebAuthenticationPresentationContextProvidi
                     connection.cancel()
                     return
                 }
-                let body = "<!doctype html><meta charset=utf-8><script>history.replaceState(null,'','/')</script><p>Вернитесь в Ритм, чтобы проверить результат входа. Эту вкладку можно закрыть.</p>"
+                let body = "<!doctype html><meta charset=utf-8><script>history.replaceState(null,'','/')</script><p>Return to Ritm to check whether you signed in. You can close this tab.</p>"
                 let reply = "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                 connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 self.finish(Result { try attempt.callback(request[1]) })

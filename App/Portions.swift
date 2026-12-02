@@ -13,12 +13,12 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .serving: "порции"
-        case .grams: "г"
-        case .hundredGrams: "100 г"
-        case .ounces: "унц."
-        case .millilitres: "мл"
-        case .hundredMillilitres: "100 мл"
+        case .serving: "servings"
+        case .grams: "g"
+        case .hundredGrams: "100 g"
+        case .ounces: "oz"
+        case .millilitres: "mL"
+        case .hundredMillilitres: "100 mL"
         case .percent: "%"
         }
     }
@@ -42,7 +42,7 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
     func display(_ quantity: Double) -> String {
         let amount = Self.format(quantity)
         switch self {
-        case .serving: return amount + " порц."
+        case .serving: return amount + (amount == "1" ? " serving" : " servings")
         case .hundredGrams, .hundredMillilitres: return amount + " × " + title
         case .percent: return amount + title
         default: return amount + " " + title
@@ -51,7 +51,7 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
 
     static func format(_ value: Double?) -> String {
         guard let value else { return "" }
-        let style = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "ru_RU")).grouping(.never)
+        let style = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "en_GB")).grouping(.never)
         let text = value.formatted(style.precision(.fractionLength(0...6)))
         if text == "0" && value > 0 {
             return value.formatted(style.precision(.significantDigits(1...6)))

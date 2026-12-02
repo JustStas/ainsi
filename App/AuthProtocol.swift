@@ -6,9 +6,9 @@ struct AuthFailure: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
-    static let validation = AuthFailure("Не удалось подтвердить аккаунт ChatGPT. Повторите вход.")
-    static let permission = AuthFailure("Не разрешено использование плана ChatGPT. Проверьте доступ к этой функции и разрешения в ChatGPT.")
-    static let grant = AuthFailure("Сеанс истёк или был отозван. Войдите ещё раз.")
+    static let validation = AuthFailure("Could not verify your ChatGPT account. Sign in again.")
+    static let permission = AuthFailure("Access to your ChatGPT plan was denied. Check your feature access and permissions in ChatGPT.")
+    static let grant = AuthFailure("Your session has expired or been revoked. Sign in again.")
 }
 
 struct Registration: Codable, Identifiable {
@@ -103,7 +103,7 @@ struct OAuthAttempt {
         guard query["state"] == state else { throw AuthFailure.validation }
         if let error = query["error"] {
             if error == "access_denied" { throw AuthFailure.permission }
-            throw AuthFailure("ChatGPT отклонил запрос. Повторите вход.")
+            throw AuthFailure("ChatGPT declined the request. Sign in again.")
         }
         guard let code = query["code"], !code.isEmpty,
               let client = query["client_id"] ?? expectedClient, !client.isEmpty,

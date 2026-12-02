@@ -291,10 +291,10 @@
 			};
 			buildConfigurationList = 87EF0B147BCDDAFE766D8312 /* Build configuration list for PBXProject "Ritm" */;
 			compatibilityVersion = "Xcode 3.2";
-			developmentRegion = ru;
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				ru,
+				en,
 				Base,
 			);
 			mainGroup = 6ECE7A12496B2F0A6DE24B66;
@@ -433,14 +433,14 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Ритм";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Снимок блюда нужен для оценки состава и калорий.";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "Ритм читает вес, калории, белки, жиры, углеводы и клетчатку из Здоровья для дневника и расчёта цели.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Ритм записывает введённый вами вес и питание в Здоровье и обновляет свои записи после редактирования.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Геопозиция нужна Apple Картам для поиска ресторанов поблизости.";
+				INFOPLIST_KEY_CFBundleDisplayName = "Ritm";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take a food photo to estimate its ingredients and nutrition.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Ritm reads weight, calories, protein, fat, carbohydrates and fibre from Apple Health for your diary and calorie target.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Ritm saves the weight and nutrition you enter to Apple Health and updates its own records when you edit them.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Apple Maps uses your location to find nearby restaurants.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -479,14 +479,14 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Ритм";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Снимок блюда нужен для оценки состава и калорий.";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "Ритм читает вес, калории, белки, жиры, углеводы и клетчатку из Здоровья для дневника и расчёта цели.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Ритм записывает введённый вами вес и питание в Здоровье и обновляет свои записи после редактирования.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Геопозиция нужна Apple Картам для поиска ресторанов поблизости.";
+				INFOPLIST_KEY_CFBundleDisplayName = "Ritm";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take a food photo to estimate its ingredients and nutrition.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Ritm reads weight, calories, protein, fat, carbohydrates and fibre from Apple Health for your diary and calorie target.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Ritm saves the weight and nutrition you enter to Apple Health and updates its own records when you edit them.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Apple Maps uses your location to find nearby restaurants.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
