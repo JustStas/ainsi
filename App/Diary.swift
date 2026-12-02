@@ -13,6 +13,24 @@ struct Food: Codable, Identifiable, Equatable {
     var note = ""
     var multiplier = 1.0
     var restaurant = ""
+    var servingCount: Double?
+    var gramsPerServing: Double?
+    var millilitresPerServing: Double?
+    var portionWeightEstimated: Bool?
+    var portionUnit: PortionUnit?
+
+    var portionDisplay: String {
+        let unit = portionUnit ?? .serving
+        let hasStructuredSize = servingCount != nil || gramsPerServing != nil || millilitresPerServing != nil
+        if hasStructuredSize || (portionUnit != nil && unit != .percent),
+           let baseline = unit.baselineQuantity(servingCount: servingCount, grams: gramsPerServing,
+                                                millilitres: millilitresPerServing) {
+            let consumed = baseline * multiplier
+            if consumed.isFinite, consumed > 0 { return unit.display(consumed) }
+        }
+        let percent = multiplier == 1 && portionUnit != .percent ? "" : PortionUnit.percent.display(multiplier * 100)
+        return [portion, percent].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     private static let nutrients: [(field: String, value: KeyPath<Food, Double?>)] = [
         ("kcal", \.kcal), ("protein", \.protein), ("fat", \.fat), ("carbs", \.carbs), ("fiber", \.fiber)

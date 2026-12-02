@@ -36,6 +36,11 @@
 		E00603D1EB61C0EA3D1BEEFE /* Dashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C441357FD024DB7CCDDF2B /* Dashboard.swift */; };
 		E040C06F819CFFD0A2F975EB /* HealthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7CA59B2FC0BC8C962C81E97 /* HealthTests.swift */; };
 		E59CEF7A9CC95D585F5A4719 /* HealthRoundTripTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B9EEB69CD65981A4B0ED92 /* HealthRoundTripTests.swift */; };
+		2EDDE3E67614DBFC6408A810 /* FoodDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB04A14F12A336144C24A547 /* FoodDraft.swift */; };
+		52A5B372EE9C5CC9FC2B97D5 /* Portions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AFF23B1863911A54DE34A2D /* Portions.swift */; };
+		BACABC6987A73724D1A76F6F /* Overview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836FB8A067978128C6CC4CAC /* Overview.swift */; };
+		D122A77E03B3010E1C53A6A8 /* PortionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */; };
+		14173F030381FC3430B8F371 /* OverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1050F28FFED566D3675665 /* OverviewTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -86,6 +91,11 @@
 		F6D04B6B9EED1A7E394707E5 /* DiaryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiaryTests.swift; sourceTree = "<group>"; };
 		F75333695717C0D0B8016927 /* CoachTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CoachTests.swift; sourceTree = "<group>"; };
 		F8AF713591FA9CAF55921AAF /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		FB04A14F12A336144C24A547 /* FoodDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodDraft.swift; sourceTree = "<group>"; };
+		0AFF23B1863911A54DE34A2D /* Portions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Portions.swift; sourceTree = "<group>"; };
+		836FB8A067978128C6CC4CAC /* Overview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Overview.swift; sourceTree = "<group>"; };
+		FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortionTests.swift; sourceTree = "<group>"; };
+		7C1050F28FFED566D3675665 /* OverviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -119,6 +129,8 @@
 		1512404CD757282268F42008 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				7C1050F28FFED566D3675665 /* OverviewTests.swift */,
+				FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */,
 				10484E1E2086F71D680765C4 /* AuthTests.swift */,
 				F75333695717C0D0B8016927 /* CoachTests.swift */,
 				F6D04B6B9EED1A7E394707E5 /* DiaryTests.swift */,
@@ -173,6 +185,9 @@
 		A2CD81CC238940EDF98235E4 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				836FB8A067978128C6CC4CAC /* Overview.swift */,
+				0AFF23B1863911A54DE34A2D /* Portions.swift */,
+				FB04A14F12A336144C24A547 /* FoodDraft.swift */,
 				9E80124DBFD1085D40B67254 /* Analyzer.swift */,
 				B23A472D080D8FC83576B3D1 /* Auth.swift */,
 				A694576CFABC49FAF00A2CD9 /* AuthBrowser.swift */,
@@ -329,6 +344,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BACABC6987A73724D1A76F6F /* Overview.swift in Sources */,
+				52A5B372EE9C5CC9FC2B97D5 /* Portions.swift in Sources */,
+				2EDDE3E67614DBFC6408A810 /* FoodDraft.swift in Sources */,
 				DD8080F83E508E7A537B7A84 /* Analyzer.swift in Sources */,
 				3500B1B59AD1C05C370BDF8B /* Auth.swift in Sources */,
 				4BFE1B163FCB3136619BE787 /* AuthBrowser.swift in Sources */,
@@ -351,6 +369,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				14173F030381FC3430B8F371 /* OverviewTests.swift in Sources */,
+				D122A77E03B3010E1C53A6A8 /* PortionTests.swift in Sources */,
 				3B057184764723E0A4270050 /* AuthTests.swift in Sources */,
 				721BC3FDC54D776959EB9968 /* CoachTests.swift in Sources */,
 				74F889795DB4267CFD6A58F1 /* DiaryTests.swift in Sources */,
@@ -405,7 +425,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Ритм";
@@ -451,7 +471,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Ритм";

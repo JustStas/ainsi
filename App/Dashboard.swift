@@ -13,6 +13,21 @@ extension View {
         padding(18).frame(maxWidth: .infinity, alignment: .leading)
             .background(.white, in: RoundedRectangle(cornerRadius: 26))
     }
+
+    @ViewBuilder
+    func ritmActionStyle(prominent: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent {
+                buttonStyle(.glassProminent).foregroundStyle(.white)
+            } else {
+                buttonStyle(.glass)
+            }
+        } else if prominent {
+            buttonStyle(.borderedProminent).foregroundStyle(.white)
+        } else {
+            buttonStyle(.bordered)
+        }
+    }
 }
 
 @main struct Ritm: App {
@@ -50,222 +65,332 @@ extension View {
 }
 
 struct Home: View {
-    @EnvironmentObject private var store: Diary
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var auth = Auth.shared
-    @State private var progress = false
-    @State private var date = Date()
+    @State private var tab = HomeTab.overview
+    @State private var today = Day.calendar.startOfDay(for: Date())
+    @State private var date = Day.calendar.startOfDay(for: Date())
     @State private var screen: Sheet?
-    enum Sheet: Identifiable {
-        case scan, manual, login, calendar, health, edit(Food)
+
+    private enum HomeTab: Hashable {
+        case overview, diary, add
+    }
+
+    private enum Sheet: Identifiable {
+        case login, calendar, health, edit(Food, day: String)
+
         var id: String {
             switch self {
-            case .scan: return "scan"
-            case .manual: return "manual"
             case .calendar: return "calendar"
             case .login: return "login"
             case .health: return "health"
-            case .edit(let item): return item.id.uuidString
+            case .edit(let food, _): return food.id.uuidString
             }
         }
     }
-    var day: String { Day.key(date) }
-    var items: [Food] { store.effectiveFoods(day) }
-    var today: Bool { Day.calendar.isDateInToday(date) }
+
     var body: some View {
-        NavigationStack {
-            Group {
-                if progress { ProgressScreen() }
-                else { diary.toolbar(.hidden, for: .navigationBar) }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack {
-                    tab("Дневник", "fork.knife", false)
-                    tab("Вес и цель", "chart.line.uptrend.xyaxis", true)
-                }.padding(.horizontal, 20).padding(.vertical, 9).background(.white)
-            }
-        }
+        tabs
         .sheet(item: $screen) { sheet in
             switch sheet {
-            case .scan: Capture(day:day, manual:false)
-            case .manual: Capture(day:day, manual:true)
-            case .edit(let food): Capture(day:day, manual:true, editing:food)
+            case .edit(let food, let day): Capture(day: day, manual: true, editing: food)
             case .login: LoginScreen()
             case .health: HealthScreen()
             case .calendar:
-                DatePicker("Дата", selection:$date, in: ...Date(), displayedComponents:.date)
-                    .datePickerStyle(.graphical).padding().presentationDetents([.medium,.large])
-                    .onChange(of: date) { screen = nil }
+                DatePicker("Дата", selection: $date, in: ...Date(), displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .padding()
+                    .presentationDetents([.medium, .large])
+                    .accessibilityIdentifier("date.picker")
+                    .onChange(of: Day.key(date)) { screen = nil }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            if screen == nil, Day.calendar.isDateInYesterday(date) { date = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateToday() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { updateToday() }
         }
     }
-    func tab(_ title:String, _ icon:String, _ selected:Bool) -> some View {
-        Button { progress = selected } label: {
-            Label(title, systemImage:icon).font(.subheadline.weight(.semibold))
-                .frame(maxWidth:.infinity, minHeight:44)
-                .background(progress == selected ? Theme.bg : .clear, in:Capsule())
-                .foregroundStyle(progress == selected ? Theme.accent : Theme.muted)
-        }.accessibilityIdentifier(selected ? "tab.progress" : "tab.diary")
+
+    @ViewBuilder
+    private var tabs: some View {
+        if #available(iOS 26.0, *) {
+            modernTabs.tabBarMinimizeBehavior(.never)
+        } else if #available(iOS 18.0, *) {
+            modernTabs
+        } else {
+            TabView(selection: $tab) {
+                overviewPage
+                    .tabItem { Label("Обзор", systemImage: "chart.bar.xaxis").accessibilityIdentifier("tab.overview") }
+                    .tag(HomeTab.overview)
+                diaryPage
+                    .tabItem { Label("Дневник", systemImage: "book").accessibilityIdentifier("tab.diary") }
+                    .tag(HomeTab.diary)
+                addPage
+                    .tabItem { Label("Добавить", systemImage: "plus.circle").accessibilityIdentifier("tab.add") }
+                    .tag(HomeTab.add)
+            }
+        }
     }
-    var diary: some View {
+
+    @available(iOS 18.0, *)
+    private var modernTabs: some View {
+        TabView(selection: $tab) {
+            Tab("Обзор", systemImage: "chart.bar.xaxis", value: HomeTab.overview) { overviewPage }
+                .accessibilityIdentifier("tab.overview")
+            Tab("Дневник", systemImage: "book", value: HomeTab.diary) { diaryPage }
+                .accessibilityIdentifier("tab.diary")
+            Tab("Добавить", systemImage: "plus.circle", value: HomeTab.add, role: addTabRole) { addPage }
+                .accessibilityIdentifier("tab.add")
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private var addTabRole: TabRole? {
+        if #available(iOS 27.0, *) { return .prominent }
+        return nil
+    }
+
+    private var overviewPage: some View {
+        NavigationStack {
+            OverviewScreen(today: today, selectedDate: date, onSelectWeek: { screen = .calendar })
+                .navigationTitle("Обзор")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { integrations }
+        }
+    }
+
+    private var diaryPage: some View {
+        NavigationStack {
+            DiaryScreen(date: $date, today: today, onCalendar: { screen = .calendar },
+                        onAdd: { tab = .add }, onEdit: { screen = .edit($0, day: Day.key(date)) })
+                .navigationTitle("Дневник")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { integrations }
+        }
+    }
+
+    private var addPage: some View {
+        Capture(day: Day.key(date), manual: false, embedded: true, onSaved: { tab = .diary })
+    }
+
+    @ToolbarContentBuilder
+    private var integrations: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button { screen = .health } label: {
+                Image(systemName: "heart")
+            }
+            .accessibilityLabel("Apple Health")
+            .accessibilityIdentifier("diary.health")
+
+            Button { screen = .login } label: {
+                Image(systemName: auth.connected ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+            }
+            .accessibilityLabel("ChatGPT")
+            .accessibilityIdentifier("diary.login")
+        }
+    }
+
+    private func updateToday() {
+        let current = Day.calendar.startOfDay(for: Date())
+        if tab != .add, screen == nil, Day.calendar.isDate(date, inSameDayAs: today) {
+            date = current
+        }
+        today = current
+    }
+}
+
+private struct DiaryScreen: View {
+    @EnvironmentObject private var store: Diary
+    @Binding var date: Date
+    let today: Date
+    let onCalendar: () -> Void
+    let onAdd: () -> Void
+    let onEdit: (Food) -> Void
+
+    private var day: String { Day.key(date) }
+
+    var body: some View {
+        let nutrition = DayNutrition(date: date, foods: store.effectiveFoods(day))
         ScrollView {
-            VStack(alignment:.leading, spacing:16) {
-                HStack {
-                    Label("Ритм", systemImage:"waveform.path").font(.system(.title, design:.rounded, weight:.bold))
-                    Spacer()
-                    Button { screen = .health } label: {
-                        Image(systemName: "heart.fill").font(.headline)
-                            .frame(width:44, height:44).background(.white, in: Circle())
-                    }.accessibilityLabel("Apple Health").accessibilityIdentifier("diary.health")
-                    Button { screen = .login } label: {
-                        Label("ChatGPT", systemImage:auth.connected ? "checkmark.circle.fill" : "person.crop.circle")
-                            .font(.subheadline.bold()).padding(.horizontal,14).padding(.vertical,10)
-                            .background(.white,in:Capsule())
-                    }.accessibilityIdentifier("diary.login")
-                }
-                HStack {
-                    step(-1)
-                    Spacer()
-                    Button { screen = .calendar } label: {
-                        let stamp = date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier:"ru_RU")))
-                        Text((today ? "Сегодня, " : "") + stamp).font(.headline)
-                        Image(systemName:"chevron.down").font(.caption.bold())
-                    }
-                    Spacer()
-                    step(1).disabled(today)
-                }
-                overview
-                HStack(spacing:10) {
-                    Button { screen = .scan } label: {
-                        Label("Фото или скриншот",systemImage:"viewfinder").frame(maxWidth:.infinity,minHeight:52)
-                            .foregroundStyle(Theme.ink).background(Theme.lime,in:Capsule())
-                    }.accessibilityIdentifier("diary.scan")
-                    Button { screen = .manual } label: {
-                        Image(systemName:"square.and.pencil").font(.title3).frame(width:54,height:52)
-                            .background(.white,in:Circle())
-                    }.accessibilityLabel("Добавить вручную").accessibilityIdentifier("diary.manual")
-                }.font(.headline)
-                entries
-            }.padding(.horizontal,18).padding(.vertical,14)
-        }.background(Theme.bg).foregroundStyle(Theme.ink)
+            VStack(alignment: .leading, spacing: 16) {
+                calendarStrip
+                entries(nutrition)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(Theme.bg)
+        .foregroundStyle(Theme.ink)
     }
-    func step(_ n:Int) -> some View {
-        Button { date = Day.calendar.date(byAdding:.day,value:n,to:date) ?? date } label: {
-            Image(systemName:n < 0 ? "chevron.left" : "chevron.right").font(.subheadline.bold())
-                .frame(width:40,height:40).background(.white,in:Circle())
-        }.accessibilityLabel(n < 0 ? "Предыдущий день" : "Следующий день")
-    }
-    var overview: some View {
-        let energy = items.total(\.kcal)
-        let usedValue = energy.value.rounded()
-        let amount = usedValue.formatted(.number.precision(.fractionLength(0)))
-        let amountText = energy.complete ? amount : (energy.value > 0 ? "≥" + amount : "—")
-        let used = Int(exactly: usedValue)
-        let target = today ? Coach.result(weights:store.weights, calories:store.dailyCalories, settings:store.settings, today:day).target : nil
-        return VStack(spacing:18) {
+
+    private var calendarStrip: some View {
+        VStack(spacing: 8) {
             HStack {
-                VStack(alignment:.leading,spacing:6) {
-                    Text("СЪЕДЕНО").font(.caption.bold()).tracking(1.6).foregroundStyle(Theme.lime)
-                    HStack(alignment:.firstTextBaseline,spacing:6) {
-                        Text(amountText)
-                            .font(.system(size:46,weight:.bold,design:.rounded)).minimumScaleFactor(0.6)
-                        Text("ккал").font(.headline)
-                    }
-                    if let target {
-                        if energy.complete, let used, used < Int.max - target {
-                            Text("Цель \(target) · " + (target >= used ? "осталось \(target-used)" : "сверх \(used-target)"))
-                                .font(.subheadline)
-                        } else {
-                            Text("Цель \(target)").font(.subheadline)
-                        }
-                    } else if today {
-                        Button("Настроить цель  ›") { progress = true }.foregroundStyle(Theme.lime).font(.subheadline.bold())
-                    }
+                weekButton(-1)
+                Spacer(minLength: 6)
+                Button(action: onCalendar) {
+                    Label(selectedDateTitle, systemImage: "calendar")
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .frame(minHeight: 44)
                 }
+                .accessibilityHint("Открыть календарь")
+                .accessibilityIdentifier("diary.calendar")
+                Spacer(minLength: 6)
+                weekButton(1)
+            }
+            HStack(spacing: 4) {
+                ForEach(DiaryWeek(containing: date).days, id: \.self) { date in
+                    dayButton(date)
+                }
+            }
+        }
+        .padding(10)
+        .background(.white, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var selectedDateTitle: String {
+        let calendar = Day.calendar
+        var format = Date.FormatStyle().day().month(.wide).locale(journalLocale)
+        if !calendar.isDate(date, equalTo: today, toGranularity: .year) { format = format.year() }
+        let title = date.formatted(format)
+        return calendar.isDate(date, inSameDayAs: today) ? "Сегодня, " + title : title
+    }
+
+    private func weekButton(_ direction: Int) -> some View {
+        let candidate = DiaryWeek.selection(from: date, movingBy: direction, through: today)
+        return Button {
+            if let candidate { date = candidate }
+        } label: {
+            Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
+                .font(.subheadline.bold())
+                .frame(minWidth: 20, minHeight: 24)
+        }
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .ritmActionStyle()
+        .disabled(candidate == nil)
+        .accessibilityLabel(direction < 0 ? "Предыдущая неделя" : "Следующая неделя")
+        .accessibilityIdentifier(direction < 0 ? "diary.week.previous" : "diary.week.next")
+    }
+
+    private func dayButton(_ day: Date) -> some View {
+        let calendar = Day.calendar
+        let selected = calendar.isDate(day, inSameDayAs: date)
+        let future = day > today
+        let current = calendar.isDate(day, inSameDayAs: today)
+        return Button { date = day } label: {
+            VStack(spacing: 5) {
+                Text(day.formatted(.dateTime.weekday(.abbreviated).locale(journalLocale)))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(selected ? .white.opacity(0.85) : Theme.muted)
+                Text(day.formatted(.dateTime.day().locale(journalLocale)))
+                    .font(.system(.headline, design: .rounded))
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .foregroundStyle(selected ? .white : Theme.ink)
+            .background(selected ? Theme.accent : current ? Theme.bg : .clear, in: RoundedRectangle(cornerRadius: 13))
+            .opacity(future ? 0.38 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(future)
+        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(journalLocale)))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("diary.day.\(Day.key(day))")
+    }
+
+    private func entries(_ nutrition: DayNutrition) -> some View {
+        let energy = nutrition.amount(\.kcal)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Рацион").font(.title2.bold())
                 Spacer()
-                if energy.complete {
-                    ZStack {
-                        Circle().stroke(.white.opacity(0.19),lineWidth:8)
-                        if let target, target > 0 {
-                            Circle().trim(from:0,to:min(1,usedValue/Double(target)))
-                                .stroke(Theme.lime,style:StrokeStyle(lineWidth:8,lineCap:.round))
-                                .rotationEffect(.degrees(-90))
-                        }
-                        Image(systemName:"flame.fill").font(.title).foregroundStyle(Theme.lime)
-                    }.frame(width:70,height:70).padding(.trailing,5)
+                if energy.value != nil {
+                    Text(energy.formatted(unit: "ккал")).font(.subheadline.bold()).foregroundStyle(Theme.muted)
                 }
             }
-            Rectangle().fill(.white.opacity(0.19)).frame(height:1)
-            HStack(spacing:0) {
-                nutrient("Белки", \.protein, Theme.lime)
-                nutrient("Жиры", \.fat, .orange)
-                nutrient("Углеводы", \.carbs, .cyan)
-                nutrient("Клетчатка", \.fiber, Color(red:1,green:0.68,blue:0.64))
-            }
-            if items.contains(where: { $0.protein == nil || $0.fat == nil || $0.carbs == nil || $0.fiber == nil }) {
-                Text("≥ учтена часть данных    ·    — нет данных").font(.caption)
-            }
-        }.padding(20).foregroundStyle(.white)
-            .background(LinearGradient(colors:[Theme.accent,Theme.ink],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:28))
-    }
-    func nutrient(_ label:String,_ field:KeyPath<Food,Double?>,_ tint:Color) -> some View {
-        let total = items.total(field)
-        let amount = total.value.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier:"ru_RU")))
-        return VStack(alignment:.leading,spacing:6) {
-            Capsule().fill(tint).frame(width:20,height:4)
-            Text(label).font(.caption)
-            Text(!total.complete && total.value == 0 ? "—" : (total.complete ? "" : "≥") + amount + " г")
-                .font(.system(.headline,design:.rounded))
-        }.frame(maxWidth:.infinity,alignment:.leading).lineLimit(1).minimumScaleFactor(0.65)
-    }
-    var entries: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Text("Рацион").font(.title2.bold())
-            if items.isEmpty {
-                VStack(alignment:.leading,spacing:10) {
+            if nutrition.foods.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
                     Text("Пока нет записей").font(.headline)
-                    Text("Сфотографируйте блюдо, загрузите заказ или укажите данные сами.")
-                        .font(.subheadline).foregroundStyle(Theme.muted)
-                    Button("Добавить вручную  ›") { screen = .manual }.font(.subheadline.bold())
-                }.panel()
-            } else {
-                VStack(spacing:15) {
-                    ForEach(items) { item in
-                        if item.sourceType == "apple_health" {
-                            VStack(alignment: .leading, spacing: 7) {
-                                Label("Питание из Apple Health", systemImage: "heart.fill").font(.headline)
-                                Text(item.note).font(.subheadline).foregroundStyle(Theme.muted)
-                                Text(item.kcal.map { "\($0.formatted(.number.precision(.fractionLength(0)))) ккал" } ?? "Калории не переданы")
-                                    .font(.headline)
-                                Text("Суточный итог. Изменения в приложении-источнике появятся после синхронизации.")
-                                    .font(.caption).foregroundStyle(Theme.muted)
-                            }.accessibilityIdentifier("diary.healthFood")
-                        } else {
-                          Button { screen = .edit(item) } label: {
-                            HStack {
-                                VStack(alignment:.leading,spacing:4) {
-                                    Text(item.name).font(.headline)
-                                    Text([item.restaurant,item.portion,item.multiplier == 1 ? "" : FoodDraft.format(item.multiplier * 100) + "%"].filter{!$0.isEmpty}.joined(separator:" · "))
-                                        .font(.caption).foregroundStyle(Theme.muted)
-                                }
-                                Spacer()
-                                Text("\(Int(((item.kcal ?? 0)*item.multiplier).rounded())) ккал").font(.subheadline.bold())
-                                Image(systemName:"chevron.right").font(.caption)
-                            }.multilineTextAlignment(.leading)
-                        }.accessibilityIdentifier("diary.food")
-                        }
-                        if item.id != items.last?.id { Divider() }
+                    Button(action: onAdd) {
+                        Label("Добавить запись", systemImage: "plus")
+                            .font(.subheadline.bold())
                     }
-                }.panel()
-                Button { store.toggleComplete(day) } label: {
-                    Label(store.complete(day) ? "День учтён полностью" : "Я записал всё за день",systemImage:store.complete(day) ? "checkmark.circle.fill":"circle")
-                        .font(.headline).frame(maxWidth:.infinity,minHeight:44)
-                }.accessibilityIdentifier("diary.complete")
-                Text("Для расчёта расхода нужны полные дни. После правки рациона подтвердите день заново.")
-                    .font(.caption).foregroundStyle(Theme.muted)
+                    .controlSize(.large)
+                    .ritmActionStyle(prominent: true)
+                    .accessibilityIdentifier("diary.add")
+                }
+                .panel()
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(nutrition.foods) { food in
+                        if food.sourceType == "apple_health" {
+                            importedFood(food)
+                        } else {
+                            editableFood(food)
+                        }
+                        if food.id != nutrition.foods.last?.id { Divider() }
+                    }
+                }
+                .panel()
+                completion(energy)
             }
-        }.padding(.vertical,6)
+        }
+    }
+
+    private func importedFood(_ food: Food) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label("Питание из Apple Health", systemImage: "heart.fill").font(.headline)
+            Text(food.note).font(.subheadline).foregroundStyle(Theme.muted)
+            Text(food.kcal.map { NutrientAmount.complete($0).formatted(unit: "ккал") } ?? "Калории не переданы")
+                .font(.headline)
+            Text("Суточный итог. Изменения в приложении-источнике появятся после синхронизации.")
+                .font(.caption).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("diary.healthFood")
+    }
+
+    private func editableFood(_ food: Food) -> some View {
+        let details = [food.restaurant, food.portionDisplay].filter { !$0.isEmpty }.joined(separator: " · ")
+        let energy = DayNutrition(date: date, foods: [food]).amount(\.kcal)
+        return Button { onEdit(food) } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(food.name).font(.headline).foregroundStyle(Theme.ink)
+                    if !details.isEmpty {
+                        Text(details).font(.caption).foregroundStyle(Theme.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(energy.formatted(unit: "ккал")).font(.subheadline.bold()).foregroundStyle(Theme.accent)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .multilineTextAlignment(.leading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("diary.food")
+    }
+
+    private func completion(_ energy: NutrientAmount) -> some View {
+        let complete = store.complete(day)
+        let available = energy.value != nil && !energy.isPartial
+        return VStack(spacing: 6) {
+            Button { store.toggleComplete(day) } label: {
+                Label(complete ? "День учтён полностью" : "Я записал всё за день",
+                      systemImage: complete ? "checkmark.circle.fill" : "circle")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .disabled(!available)
+            .accessibilityIdentifier("diary.complete")
+            Text(available
+                 ? "Для расчёта расхода нужны полные дни. После правки рациона подтвердите день заново."
+                 : "Чтобы подтвердить день, укажите калорийность всех записей.")
+                .font(.caption).foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

@@ -21,44 +21,30 @@ private func parseWeight(_ text: String) -> Double? {
 struct ProgressScreen: View {
     @EnvironmentObject private var store: Diary
     @State private var editor: Editor?
+    let result: CoachResult
+    let today: String
 
     private enum Editor: Identifiable {
-        case weight(String), goal, health
+        case weight(String), goal
         var id: String {
             switch self {
             case .weight(let day): return day
             case .goal: return "goal"
-            case .health: return "health"
             }
         }
     }
 
     var body: some View {
-        let today = Day.key(Date())
-        let result = Coach.result(weights: store.weights, calories: store.dailyCalories,
-                                  settings: store.settings, today: today)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                weightCard(result, today: today)
-                goalCard(result)
-                Button { editor = .health } label: {
-                    Label("Apple Health", systemImage: "heart.text.clipboard")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                }.panel().accessibilityIdentifier("progress.health")
-                if !store.weights.isEmpty { history }
-            }
-            .padding()
+        VStack(alignment: .leading, spacing: 16) {
+            weightCard
+            goalCard(result)
+            if !store.weights.isEmpty { history }
         }
-        .background(Theme.bg)
-        .foregroundStyle(Theme.ink)
-        .navigationTitle("Вес и цель")
-        .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editor) { item in
             NavigationStack {
                 switch item {
                 case .weight(let day): WeightEditor(day: day, weight: store.localWeights[day])
                 case .goal: GoalEditor(settings: store.settings)
-                case .health: HealthScreen()
                 }
             }
             .tint(Theme.accent)
@@ -66,12 +52,14 @@ struct ProgressScreen: View {
         }
     }
 
-    private func weightCard(_ result: CoachResult, today: String) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
+    private var weightCard: some View {
+        let goalWeight = store.settings.goalWeight.flatMap { Coach.weightRange.contains($0) ? $0 : nil }
+        return VStack(alignment: .leading, spacing: 13) {
+            Text("Динамика веса").font(.title3.bold())
             if let last = result.points.last {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Вес · \(shortDate(last.day))").font(.subheadline).foregroundStyle(Theme.muted)
+                        Text("Замер за \(shortDate(last.day))").font(.subheadline).foregroundStyle(Theme.muted)
                         Text("\(kg(last.kg)) кг").font(.system(.largeTitle, design: .rounded, weight: .bold))
                         if let source = store.healthWeightSource(last.day) {
                             Label(source, systemImage: "heart.fill")
@@ -87,25 +75,19 @@ struct ProgressScreen: View {
                         }
                     }
                 }
-                if result.points.count >= 2 {
-                    WeightGraph(result: result)
-                } else {
-                    Text("После следующего взвешивания появится график.")
-                        .font(.subheadline).foregroundStyle(Theme.muted)
-                }
             } else {
-                Label("Динамика веса", systemImage: "chart.xyaxis.line")
-                    .font(.title2.bold()).foregroundStyle(Theme.accent)
-                Text("Добавьте вес за сегодня или прошлые дни. Здесь будут видны изменения за четыре недели.")
+                Text("За последние четыре недели нет измерений.")
                     .font(.subheadline).foregroundStyle(Theme.muted)
+            }
+            if !result.points.isEmpty || goalWeight != nil {
+                WeightGraph(result: result, goalWeight: goalWeight, today: Day.date(today))
             }
             Button { editor = .weight(today) } label: {
                 Label("Записать вес", systemImage: "plus")
                     .font(.headline)
-                    .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .foregroundStyle(.white)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16))
+                    .frame(maxWidth: .infinity, minHeight: 28)
             }
+            .ritmActionStyle(prominent: true).controlSize(.large)
             .accessibilityIdentifier("weight.add")
         }.panel()
     }
@@ -117,8 +99,7 @@ struct ProgressScreen: View {
                 Spacer()
                 Button("Настроить") { editor = .goal }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                    .frame(minHeight: 40)
+                    .ritmActionStyle()
                     .accessibilityIdentifier("goal.edit")
             }
             if let value = result.target {
@@ -174,10 +155,11 @@ struct ProgressScreen: View {
     }
 
     private var history: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
+        let weights = store.weights
+        return LazyVStack(alignment: .leading, spacing: 0) {
             Text("Все измерения").font(.headline).padding(.bottom, 8)
-            ForEach(store.weights.keys.sorted(by: >), id: \.self) { day in
-                if let weight = store.weights[day] {
+            ForEach(weights.keys.sorted(by: >), id: \.self) { day in
+                if let weight = weights[day] {
                     if let source = store.healthWeightSource(day) {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
@@ -209,37 +191,56 @@ struct ProgressScreen: View {
 
 private struct WeightGraph: View {
     let result: CoachResult
+    let goalWeight: Double?
+    let today: Date
 
     var body: some View {
-        let weights = (result.points + result.trend).map(\.kg)
+        let trend = result.trend.isEmpty ? result.points : result.trend
+        let weights = (result.points + trend).map(\.kg) + [goalWeight].compactMap { $0 }
         let lower = (weights.min() ?? 0) - 0.3
         let upper = (weights.max() ?? 0) + 0.3
         let dates = result.points.map { Day.date($0.day) }
+        let end = dates.last ?? today
+        let start = dates.count > 1 ? dates[0] : (Day.calendar.date(byAdding: .day, value: -6, to: end) ?? end)
         Chart {
+            if let goalWeight {
+                RuleMark(y: .value("Целевой вес", goalWeight))
+                    .foregroundStyle(Theme.muted)
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    .accessibilityLabel("Целевой вес")
+                    .accessibilityValue("\(kg(goalWeight)) кг")
+            }
             ForEach(result.points) { point in
                 PointMark(x: .value("Дата", Day.date(point.day)), y: .value("Вес", point.kg))
-                    .symbolSize(27)
-                    .foregroundStyle(Theme.accent.opacity(0.48))
+                    .symbolSize(32)
+                    .foregroundStyle(Theme.accent.opacity(0.65))
             }
-            ForEach(result.trend) { point in
-                LineMark(x: .value("Дата", Day.date(point.day)), y: .value("Тренд", point.kg))
-                    .foregroundStyle(Theme.accent)
-                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+            if trend.count > 1 {
+                ForEach(trend) { point in
+                    LineMark(x: .value("Дата", Day.date(point.day)), y: .value("Тренд", point.kg))
+                        .foregroundStyle(Theme.accent)
+                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
+                }
             }
         }
         .chartYScale(domain: lower...upper)
-        .chartXScale(domain: dates[0]...dates[dates.count - 1], range: .plotDimension(padding: 4))
-        .chartXAxis(.hidden)
-        .chartYAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
-        .frame(height: 130)
-        HStack {
-            Text(shortDate(result.points[0].day))
-            Spacer()
-            Text(result.trend.isEmpty ? "Измерения" : "Линия тренда")
-            Spacer()
-            Text(shortDate(result.points[result.points.count - 1].day))
+        .chartXScale(domain: start...end, range: .plotDimension(padding: 5))
+        .chartXAxis {
+            AxisMarks(values: [start, end]) { value in
+                if let date = value.as(Date.self) {
+                    AxisValueLabel { Text(shortDate(Day.key(date))) }
+                }
+            }
         }
-        .font(.caption).foregroundStyle(Theme.muted)
+        .chartYAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+        .frame(height: 144)
+        .accessibilityLabel("Динамика веса")
+        .accessibilityIdentifier("weight.chart")
+        if let goalWeight {
+            Text("Целевой вес \(kg(goalWeight)) кг")
+                .font(.caption).foregroundStyle(Theme.muted)
+                .accessibilityIdentifier("weight.chart.target")
+        }
     }
 }
 
