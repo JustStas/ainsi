@@ -137,7 +137,14 @@ struct WeeklyReview: View {
     private enum Field: String, CaseIterable {
         case weight, baseline, calories, protein, fat, carbs, fiber
 
-        var next: Field? { Self.allCases.drop(while: { $0 != self }).dropFirst().first }
+        var lever: MacroLever? {
+            switch self {
+            case .protein: .protein
+            case .fat: .fat
+            case .carbs: .carbs
+            default: nil
+            }
+        }
     }
 
     private var calorieInput: String { calories.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -147,7 +154,9 @@ struct WeeklyReview: View {
     private var perKg: Bool { protein.perKg }
     @State private var savedBasis: ProteinBasis?
     private var proteinBasis: ProteinBasis? {
-        guard perKg, let rate = MacroTargets.parse(protein.value) else { return nil }
+        // Display units and the saved weight-relative calculation are independent.
+        guard perKg else { return savedBasis }
+        guard let rate = MacroTargets.parse(protein.value) else { return nil }
         if let savedBasis, savedBasis.rate == rate { return savedBasis }
         return proposal?.proteinBasis(rate: rate)
     }
@@ -170,6 +179,16 @@ struct WeeklyReview: View {
     @State private var showGoal = false
     @State private var showEvidence = false
     @State private var selected: MacroPreset?
+    @State private var locked: Set<MacroLever> = []
+
+    private func isLocked(_ field: Field) -> Bool {
+        field.lever.map(locked.contains) ?? false
+    }
+
+    private var nextField: Field? {
+        guard let editingField else { return nil }
+        return Field.allCases.drop(while: { $0 != editingField }).dropFirst().first { !isLocked($0) }
+    }
     @State private var customEnergy = false
     @State private var initialSettings: CoachSettings?
     @State private var lastConfiguration: CoachSettings?
@@ -247,7 +266,7 @@ struct WeeklyReview: View {
                     }
                 }.accessibilityIdentifier("weekly.clearValue")
                 Spacer()
-                if let next = editingField?.next {
+                if let next = nextField {
                     Button("Next") { editingField = next }.accessibilityIdentifier("weekly.nextField")
                 }
                 Button("Done") { editingField = nil }
@@ -319,8 +338,9 @@ struct WeeklyReview: View {
         recommendation = value.coach.target
         let start = editingGoal ? value.current : value.suggested
         calories = start.calories.map(String.init) ?? ""
-        savedBasis = editingGoal ? start.proteinBasis : nil
-        protein = ProteinTargetInput(grams: start.macros?.protein, rate: start.proteinBasis?.rate)
+        locked.removeAll()
+        savedBasis = start.proteinBasis
+        protein = ProteinTargetInput(grams: start.macros?.protein)
         fat = PortionUnit.format(start.macros?.fat)
         carbs = PortionUnit.format(start.macros?.carbs)
         fiber = PortionUnit.format(start.macros?.fiber)
@@ -351,8 +371,8 @@ struct WeeklyReview: View {
                 TextField("Set", text: Binding(get: { calories }, set: { input in
                     calories = input
                     customEnergy = true
-                    if let number = Int(input), Coach.energyRange.contains(number), let selected {
-                        apply(selected, at: number)
+                    if let number = Int(input), Coach.energyRange.contains(number), selected != nil || !locked.isEmpty {
+                        setEnergy(number, manual: true)
                     }
                 }))
                 .font(.system(.largeTitle, design: .rounded, weight: .bold))
@@ -467,20 +487,36 @@ struct WeeklyReview: View {
         calories = String(value)
         if let selected { apply(selected, at: value) }
         else if protein.value.isEmpty && fat.isEmpty && carbs.isEmpty { apply(.balanced, at: value) }
-        else if let fitted = WeeklyPlan.adaptingMacros(editedTargets.macros, to: value).macros {
-            fat = PortionUnit.format(fitted.fat)
-            carbs = PortionUnit.format(fitted.carbs)
+        else if let current = editedTargets.macros, let fitted = fit(current, at: value) {
+            updateUnlocked(fitted)
         }
+    }
+
+    private func fit(_ current: MacroTargets, at energy: Int) -> MacroTargets? {
+        if locked.isEmpty { return WeeklyPlan.adaptingMacros(current, to: energy).macros }
+        return MacroPreset.fit(current, preserving: current, locked: locked, calories: energy)
+    }
+
+    private func updateUnlocked(_ values: MacroTargets, preset: DailyTargets? = nil) {
+        if !locked.contains(.protein), preset != nil || values.protein != editedTargets.macros?.protein {
+            savedBasis = preset?.proteinBasis?.grams == values.protein ? preset?.proteinBasis : nil
+            protein = ProteinTargetInput(grams: values.protein)
+        }
+        if !locked.contains(.fat) { fat = PortionUnit.format(values.fat) }
+        if !locked.contains(.carbs) { carbs = PortionUnit.format(values.carbs) }
     }
 
     private func apply(_ choice: MacroPreset, at energy: Int) {
         let result = choice.split(calories: energy, kg: proposal?.referenceKg)
-        guard let macros = result.macros else { return }
-        savedBasis = nil
+        guard var macros = result.macros else { return }
+        if !locked.isEmpty {
+            guard let current = editedTargets.macros,
+                  let fitted = MacroPreset.fit(macros, preserving: current, locked: locked, calories: energy)
+            else { return }
+            macros = fitted
+        }
         selected = choice
-        protein = ProteinTargetInput(grams: macros.protein, rate: result.proteinBasis?.rate)
-        fat = PortionUnit.format(macros.fat)
-        carbs = PortionUnit.format(macros.carbs)
+        updateUnlocked(macros, preset: result)
     }
 
     private func macrosCard(_ proposal: WeeklyProposal) -> some View {
@@ -501,8 +537,9 @@ struct WeeklyReview: View {
             } else if let idea = MacroSuggestion(calories: nil, kg: proposal.referenceKg) {
                 Button("Use 1.6 g/kg · " + PortionUnit.format(idea.protein) + " g protein") {
                     editingField = nil
-                    protein = ProteinTargetInput(grams: idea.protein, rate: idea.basis?.rate)
-                }.font(.subheadline.bold()).ritmActionStyle()
+                    savedBasis = idea.basis
+                    protein = ProteinTargetInput(grams: idea.protein)
+                }.font(.subheadline.bold()).ritmActionStyle().disabled(locked.contains(.protein))
                 Text("Choose calories to unlock the three presets.").font(.footnote).foregroundStyle(Theme.muted)
             } else {
                 Text("Choose calories for presets or set individual targets below.").font(.footnote).foregroundStyle(Theme.muted)
@@ -524,15 +561,14 @@ struct WeeklyReview: View {
                     Text("≈\(total) kcal").bold()
                 }.font(.subheadline).foregroundStyle(Theme.muted)
                 if let daily, abs(daily - total) > 1 {
-                    if let fit = WeeklyPlan.adaptingMacros(m, to: daily).macros, fit != m {
-                        Button("Fit fat and carbs to \(daily) kcal") {
+                    if let fit = fit(m, at: daily), fit != m {
+                        Button(locked.isEmpty ? "Fit fat and carbs to \(daily) kcal" : "Fit unlocked macros to \(daily) kcal") {
                             editingField = nil
                             selected = nil
-                            fat = PortionUnit.format(fit.fat)
-                            carbs = PortionUnit.format(fit.carbs)
+                            updateUnlocked(fit)
                         }.accessibilityIdentifier("weekly.fit")
                     } else {
-                        Text("Check your protein and calorie targets.").font(.footnote).foregroundStyle(.orange)
+                        Text(locked.isEmpty ? "Check your protein and calorie targets." : "Unlock a macro or change calories to fit these targets.").font(.footnote).foregroundStyle(.orange)
                     }
                 }
             }
@@ -540,9 +576,11 @@ struct WeeklyReview: View {
     }
 
     private var presetNote: String {
+        if locked.count >= 2 { return "Unlock a macro to move the sliders. Calories can still be changed." }
+        if !locked.isEmpty { return "Locked grams stay fixed. Only unlocked macros share the remaining calories." }
         switch selected {
         case .balanced:
-            if perKg { return "1.6 g/kg of protein. Fat starts at 30% of daily calories." }
+            if proteinBasis != nil { return "1.6 g/kg of protein. Fat starts at 30% of daily calories." }
             return proposal?.referenceKg == nil ? "No recent weight. Protein uses 20% of calories." : "1.6 g/kg falls outside 10–35% of calories. Protein uses 20%."
         case .highProtein:
             return "Up to 30% protein, capped at 2 g/kg when weight is available."
@@ -564,12 +602,14 @@ struct WeeklyReview: View {
                     .foregroundStyle(selected == choice ? Color.white : Theme.accent)
                     .background(selected == choice ? Theme.accent : Theme.bg, in: Capsule())
             }.buttonStyle(.plain)
+            .disabled(locked.count >= 2)
             .accessibilityAddTraits(selected == choice ? .isSelected : [])
             .accessibilityIdentifier(choice == .balanced ? prefix + ".useMacros" : prefix + "." + choice.rawValue)
         }
     }
 
     private func nutrient(_ field: Field, title: String, color: Color, text: Binding<String>) -> some View {
+        let pinned = isLocked(field)
         let byKg = field == .protein && perKg
         let amount = byKg ? proteinBasis?.grams : MacroTargets.parse(text.wrappedValue)
         let maxValue = sliderLimit(field, value: amount)
@@ -577,16 +617,33 @@ struct WeeklyReview: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(title).font(.headline)
+                if let lever = field.lever {
+                    Button {
+                        editingField = nil
+                        if pinned { locked.remove(lever) } else { locked.insert(lever) }
+                        selected = nil
+                    } label: {
+                        Image(systemName: pinned ? "lock.fill" : "lock.open")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(pinned ? Theme.accent : Theme.muted)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(amount == nil && !pinned)
+                    .accessibilityLabel((pinned ? "Unlock " : "Lock ") + title)
+                    .accessibilityIdentifier(prefix + "." + field.rawValue + ".lock")
+                }
                 Spacer(minLength: 4)
                 TextField("Set", text: Binding(get: { text.wrappedValue }, set: {
                     if field == .protein { savedBasis = nil }
                     text.wrappedValue = $0
                     if field != .fiber { selected = nil }
+                    balanceTypedValue(field)
                 }))
                 .keyboardType(.decimalPad).focused($editingField, equals: field)
                 .multilineTextAlignment(.trailing)
                 .font(.system(.title3, design: .rounded, weight: .bold)).monospacedDigit()
                 .frame(minWidth: 66, maxWidth: 104, minHeight: 40)
+                .disabled(pinned)
                 .accessibilityLabel(title + (byKg ? " per kilogram" : " in grams"))
                 .accessibilityIdentifier(byKg ? prefix + ".protein.rate" : prefix + "." + field.rawValue)
                 if field == .protein {
@@ -598,7 +655,7 @@ struct WeeklyReview: View {
                             Text(byKg ? "g/kg" : "g")
                             Image(systemName: "chevron.up.chevron.down").font(.caption2)
                         }.font(.subheadline.bold())
-                    }.accessibilityIdentifier("weekly.protein.unit")
+                    }.disabled(pinned).accessibilityIdentifier("weekly.protein.unit")
                 } else { Text("g").font(.subheadline).foregroundStyle(Theme.muted) }
             }
             if let secondary {
@@ -609,9 +666,24 @@ struct WeeklyReview: View {
                                   set: { changeMacro(field, grams: $0) }),
                    in: 0...maxValue, step: 1, onEditingChanged: { if $0 { editingField = nil } })
                 .tint(color)
+                .disabled(pinned || (field.lever != nil && daily != nil && locked.count >= 2))
                 .accessibilityLabel(title + ", " + (amount.map { PortionUnit.format($0) + " g" } ?? "not set"))
                 .accessibilityIdentifier(prefix + "." + field.rawValue + ".slider")
         }
+    }
+
+    private func balanceTypedValue(_ field: Field) {
+        // Leave the text being edited intact, including a trailing decimal separator.
+        guard locked.count == 1, let daily, let lever = field.lever, !locked.contains(lever),
+              let current = editedTargets.macros,
+              let fitted = MacroPreset.fit(current, preserving: current, locked: locked.union([lever]), calories: daily)
+        else { return }
+        if lever != .protein, !locked.contains(.protein) {
+            savedBasis = nil
+            protein = ProteinTargetInput(grams: fitted.protein)
+        }
+        if lever != .fat, !locked.contains(.fat) { fat = PortionUnit.format(fitted.fat) }
+        if lever != .carbs, !locked.contains(.carbs) { carbs = PortionUnit.format(fitted.carbs) }
     }
 
     private func changeUnit(_ rate: Bool) {
@@ -624,8 +696,9 @@ struct WeeklyReview: View {
     private func subtitle(_ field: Field, amount: Double?) -> String? {
         guard let amount else { return nil }
         if field == .protein {
-            if perKg, let basis = proteinBasis, basis.usedKg != proposal?.referenceKg {
-                return PortionUnit.format(amount) + " g/day · Saved at " + PortionUnit.format(basis.usedKg) + " kg"
+            if let basis = proteinBasis, basis.usedKg != proposal?.referenceKg {
+                let other = perKg ? PortionUnit.format(amount) + " g/day" : PortionUnit.format(basis.rate) + " g/kg"
+                return other + " · Saved at " + PortionUnit.format(basis.usedKg) + " kg"
             }
             guard let kg = proposal?.referenceKg else {
                 return perKg ? "\(PortionUnit.format(amount)) g/day · Based on your last review" : "Log a weight for g/kg."
@@ -641,12 +714,13 @@ struct WeeklyReview: View {
 
     private func sliderLimit(_ field: Field, value: Double?) -> Double {
         let base: Double
+        let m = editedTargets.macros
+        let total = Double(daily ?? 2400)
+        let p = (m?.protein ?? 0) * 4, f = (m?.fat ?? 0) * 9, c = (m?.carbs ?? 0) * 4
         switch field {
-        case .protein:
-            base = min(350, (Double(daily ?? 2400) - (editedTargets.macros?.fat ?? 0) * 9) / 4)
-        case .fat, .carbs:
-            let available = Double(daily ?? 2400) - (editedTargets.macros?.protein ?? 0) * 4
-            base = available / (field == .fat ? 9 : 4)
+        case .protein: base = min(350, (total - (locked.contains(.carbs) ? c : f)) / 4)
+        case .fat: base = (total - (locked.contains(.carbs) ? c : p)) / 9
+        case .carbs: base = (total - (locked.contains(.fat) ? f : p)) / 4
         default: base = 60
         }
         return min(1000, max(1, base, value ?? 0).rounded(.up))
@@ -654,8 +728,8 @@ struct WeeklyReview: View {
 
     private func changeMacro(_ field: Field, grams: Double) {
         if field == .fiber { fiber = PortionUnit.format(grams); return }
+        guard let lever = field.lever, !locked.contains(lever), daily == nil || locked.count < 2 else { return }
         selected = nil
-        let lever: MacroLever = field == .protein ? .protein : (field == .fat ? .fat : .carbs)
         var values = editedTargets.macros ?? MacroTargets()
         if let daily {
             let defaults = MacroPreset.balanced.split(calories: daily, kg: proposal?.referenceKg).macros
@@ -670,19 +744,19 @@ struct WeeklyReview: View {
             return candidate.isValid ? candidate : nil
         }()
         let requested = rateBasis?.grams ?? grams
-        if let balanced = daily.flatMap({ MacroPreset.adjust(lever, grams: requested, current: values, calories: $0) }) {
+        if let balanced = daily.flatMap({ MacroPreset.adjust(lever, grams: requested, current: values, calories: $0, locked: locked) }) {
             values = balanced
         } else {
+            guard daily == nil || locked.isEmpty else { return }
             if field == .protein { values.protein = requested }
             if field == .fat { values.fat = grams }
             if field == .carbs { values.carbs = grams }
         }
-        if field == .protein || protein.value.isEmpty {
+        if field == .protein {
             savedBasis = nil
             protein = ProteinTargetInput(grams: values.protein, rate: rateBasis?.grams == values.protein ? rateBasis?.rate : nil)
         }
-        fat = PortionUnit.format(values.fat)
-        carbs = PortionUnit.format(values.carbs)
+        updateUnlocked(values)
     }
 
     private func coverageSection(_ proposal: WeeklyProposal) -> some View {

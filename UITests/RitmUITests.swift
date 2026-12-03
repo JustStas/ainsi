@@ -288,6 +288,64 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
     }
 
+    func testMacroLocksAndExtremeIntake() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        let protein = app.textFields["weekly.protein"]
+        XCTAssertTrue(protein.waitForExistence(timeout: 4))
+        XCTAssertEqual(protein.value as? String, "128")
+        let energy = app.sliders["targets.energySlider"]
+        energy.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertEqual(app.textFields["weekly.calories"].value as? String, "5000")
+        XCTAssertEqual(app.staticTexts["forecast.summary"].label, "7-day scenario")
+        XCTAssertTrue(app.staticTexts["forecast.warning"].exists)
+        capture("Extreme intake")
+        tap(app.buttons["targets.suggested"])
+        for preset in ["highProtein", "highCarb", "useMacros"] {
+            tap(app.buttons["weekly." + preset])
+            XCTAssertTrue(protein.exists)
+            XCTAssertTrue(app.staticTexts["weekly.protein.reference"].label.contains("g/kg"))
+        }
+        app.swipeUp()
+        let lock = app.buttons["weekly.protein.lock"]
+        tap(lock)
+        XCTAssertFalse(app.sliders["weekly.protein.slider"].isEnabled)
+        let carbs = app.textFields["weekly.carbs"]
+        let old = carbs.value as? String
+        app.sliders["weekly.fat.slider"].adjust(toNormalizedSliderPosition: 0.55)
+        XCTAssertEqual(protein.value as? String, "128")
+        XCTAssertNotEqual(carbs.value as? String, old)
+        capture("Locked protein")
+        tap(app.buttons["weekly.carbs.lock"])
+        XCTAssertFalse(app.sliders["weekly.fat.slider"].isEnabled)
+        tap(lock)
+        XCTAssertTrue(app.sliders["weekly.fat.slider"].isEnabled)
+        let fixed = carbs.value as? String
+        app.sliders["weekly.fat.slider"].adjust(toNormalizedSliderPosition: 0.25)
+        XCTAssertEqual(carbs.value as? String, fixed)
+        XCTAssertNotEqual(protein.value as? String, "128")
+        let previousProtein = protein.value as? String
+        let fat = app.textFields["weekly.fat"]
+        tap(fat)
+        tap(app.buttons["weekly.clearValue"])
+        fat.typeText("70")
+        tap(app.buttons["weekly.keyboard.done"])
+        XCTAssertEqual(carbs.value as? String, fixed)
+        XCTAssertNotEqual(protein.value as? String, previousProtein)
+        let calculated = 412.5 - (Double(fixed ?? "") ?? 0)
+        XCTAssertEqual(Double(protein.value as? String ?? "") ?? -1, calculated, accuracy: 0.1)
+    }
+
     func testInteractiveTargetsForecastPresetsAndFibre() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -409,7 +467,8 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(protein.label.contains("of 144 g"))
         reveal(app.buttons["weekly.open"], in: app)
         tap(app.buttons["weekly.open"])
-        XCTAssertEqual(app.textFields["weekly.protein.rate"].value as? String, "1.8")
+        XCTAssertEqual(app.textFields["weekly.protein"].value as? String, "144")
+        XCTAssertTrue(app.staticTexts["weekly.protein.reference"].label.contains("1.80 g/kg"))
     }
 
     func testDailyMacroTargetsPersistWithoutBackfillingEarlierDates() {
@@ -837,7 +896,8 @@ extension RitmUITests {
         let use = app.buttons["weekly.useMacros"]
         reveal(use, in: app)
         tap(use)
-        XCTAssertEqual(app.textFields["weekly.protein.rate"].value as? String, "1.6")
+        XCTAssertEqual(app.textFields["weekly.protein"].value as? String, "128")
+        XCTAssertTrue(app.staticTexts["weekly.protein.reference"].label.contains("1.60 g/kg"))
         XCTAssertEqual(app.textFields["weekly.fat"].value as? String, "73.3")
         let carbs = app.textFields["weekly.carbs"]
         if !carbs.exists { reveal(carbs, in: app) }

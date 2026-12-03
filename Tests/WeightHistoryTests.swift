@@ -136,14 +136,38 @@ final class WeightForecastTests: XCTestCase {
         XCTAssertEqual(slow.horizon, 730)
     }
 
+    func testMaximumCaloriesKeepAOneWeekScenarioEvenWhenTheGoalIsNearby() throws {
+        let gain = try XCTUnwrap(WeightForecast(weight: 77, maintenance: 2250, calories: 5000,
+                                               goal: 78, direction: .gain))
+        XCTAssertEqual(gain.horizon, 7)
+        XCTAssertEqual(gain.kg(at: 0), 77)
+        XCTAssertGreaterThan(gain.kg(at: 7), 78)
+        XCTAssertEqual(gain.outcome, .shortTerm)
+        let maintenance = try XCTUnwrap(WeightForecast(weight: 77, maintenance: 2250, calories: 5000,
+                                                      goal: nil, direction: .maintain))
+        XCTAssertEqual(maintenance.outcome, .shortTerm)
+    }
+
+    func testLargeDeficitShowsAShortScenarioAndNormalRateKeepsItsForecast() throws {
+        let loss = try forecast(1500, goal: 79.5)
+        XCTAssertEqual(loss.outcome, .shortTerm)
+        XCTAssertEqual(loss.horizon, 7)
+        XCTAssertLessThan(loss.kg(at: 7), 79.5)
+        XCTAssertEqual(try forecast(1960, goal: nil).horizon, 84)
+        XCTAssertEqual(try forecast(1959, goal: nil).horizon, 7)
+    }
+
     func testMissingInvalidOrImplausibleInputsDoNotProduceProjections() {
         for weight in [nil, .nan, 351, 35] as [Double?] {
             XCTAssertNil(WeightForecast(weight: weight, maintenance: 3000, calories: 2700, goal: 70, direction: .lose))
         }
-        for maintenance in [nil, .infinity, 100, 5000] as [Double?] {
+        for maintenance in [nil, .infinity, 100, 5001] as [Double?] {
             XCTAssertNil(WeightForecast(weight: 80, maintenance: maintenance, calories: 2000, goal: 70, direction: .lose))
         }
-        XCTAssertNil(WeightForecast(weight: 80, maintenance: 3000, calories: nil, goal: 70, direction: .lose))
+        for calories in [nil, 1499, 5001] as [Int?] {
+            XCTAssertNil(WeightForecast(weight: 80, maintenance: 3000, calories: calories, goal: 70, direction: .lose))
+        }
+        XCTAssertNil(WeightForecast(weight: 77, maintenance: 2250, calories: 5000, goal: .nan, direction: .gain))
         XCTAssertNil(WeightForecast(weight: 80, maintenance: 3000, calories: 2700, goal: .nan, direction: .lose))
     }
 }

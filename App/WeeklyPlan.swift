@@ -176,8 +176,18 @@ struct MacroSuggestion: Equatable {
     }
 }
 
-enum MacroLever {
+enum MacroLever: Hashable, CaseIterable {
     case protein, fat, carbs
+
+    fileprivate var cost: Double { self == .fat ? 9 : 4 }
+
+    fileprivate var grams: WritableKeyPath<MacroTargets, Double?> {
+        switch self {
+        case .protein: \.protein
+        case .fat: \.fat
+        case .carbs: \.carbs
+        }
+    }
 }
 
 enum MacroPreset: String, CaseIterable, Identifiable {
@@ -215,27 +225,65 @@ enum MacroPreset: String, CaseIterable, Identifiable {
         return DailyTargets(calories: calories, macros: macros)
     }
 
-    static func adjust(_ field: MacroLever, grams: Double, current: MacroTargets, calories: Int) -> MacroTargets? {
-        guard grams.isFinite, grams >= 0, DailyTargets(calories: calories, macros: current).isValid,
-              let protein = current.protein, let fat = current.fat, current.carbs != nil else { return nil }
+    static func fit(_ preferred: MacroTargets, preserving current: MacroTargets,
+                    locked: Set<MacroLever>, calories: Int) -> MacroTargets? {
+        guard DailyTargets(calories: calories, macros: current).isValid,
+              DailyTargets(macros: preferred).isValid else { return nil }
+        var result = current
+        var remaining = Double(calories)
+        let free = MacroLever.allCases.filter { !locked.contains($0) }
+        for field in locked {
+            guard let grams = current[keyPath: field.grams] else { return nil }
+            remaining -= grams * field.cost
+        }
+        // Rounding each macro by up to 0.05 g can move the total by 0.85 kcal.
+        let tolerance = 0.05 * (4 + 9 + 4)
+        if free.isEmpty { return abs(remaining) <= tolerance ? current : nil }
+        guard remaining >= 0 else { return nil }
+        if free.count == 1, let field = free.first {
+            result[keyPath: field.grams] = (remaining * 10 / field.cost).rounded() / 10
+        } else {
+            var preferredEnergy = 0.0
+            for field in free {
+                guard let grams = preferred[keyPath: field.grams] else { return nil }
+                preferredEnergy += grams * field.cost
+            }
+            if locked.isEmpty, abs(preferredEnergy - remaining) <= tolerance {
+                result = preferred
+                result.fiber = current.fiber
+                return result
+            }
+            guard preferredEnergy > 0 || remaining == 0 else { return nil }
+            let scale = remaining == 0 ? 0 : remaining / preferredEnergy
+            for field in free {
+                result[keyPath: field.grams] = preferred[keyPath: field.grams].map { ($0 * scale * 10).rounded() / 10 }
+            }
+        }
+        return DailyTargets(macros: result).isValid ? result : nil
+    }
 
-        // Protein stays fixed when editing either fat or carbs. A protein edit keeps fat fixed.
-        let available = Double(calories) - (field == .protein ? fat * 9 : protein * 4)
+    static func adjust(_ field: MacroLever, grams: Double, current: MacroTargets, calories: Int,
+                       locked: Set<MacroLever> = []) -> MacroTargets? {
+        guard grams.isFinite, grams >= 0, DailyTargets(calories: calories, macros: current).isValid,
+              !locked.contains(field), locked.count < 2,
+              current.protein != nil, current.fat != nil, current.carbs != nil else { return nil }
+
+        // Without a lock, keep protein fixed unless editing protein itself.
+        let fixed = locked.first ?? (field == .protein ? .fat : .protein)
+        guard let fixedGrams = current[keyPath: fixed.grams],
+              let balancing = MacroLever.allCases.first(where: { $0 != field && $0 != fixed }) else { return nil }
+        let available = Double(calories) - fixedGrams * fixed.cost
         guard available >= 0 else { return nil }
-        let cost = field == .fat ? 9.0 : 4.0
-        let otherCost = field == .carbs ? 9.0 : 4.0
+        let cost = field.cost
+        let otherCost = balancing.cost
         // Round both bounds inward so the balancing macro stays within 0...1000 g.
         let lower = max(0, ((available - 1000 * otherCost) * 10 / cost).rounded(.up) / 10)
         let upper = min(1000, (available * 10 / cost).rounded(.down) / 10)
         let selected = min(upper, max(lower, (grams * 10).rounded() / 10))
         let other = ((available - selected * cost) * 10 / otherCost).rounded() / 10
         var result = current
-        switch field {
-        case .protein: result.protein = selected
-        case .fat: result.fat = selected
-        case .carbs: result.carbs = selected
-        }
-        if field == .carbs { result.fat = other } else { result.carbs = other }
+        result[keyPath: field.grams] = selected
+        result[keyPath: balancing.grams] = other
         return result
     }
 }

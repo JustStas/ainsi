@@ -587,6 +587,53 @@ final class MacroPresetTests: XCTestCase {
 
     private let current = MacroTargets(protein: 100, fat: 60, carbs: 265, fiber: 31)
 
+    func testEachLockRedirectsChangesToTheRemainingMacro() {
+        XCTAssertEqual(MacroPreset.adjust(.fat, grams: 80, current: current, calories: 2000, locked: [.carbs]),
+                       MacroTargets(protein: 55, fat: 80, carbs: 265, fiber: 31))
+        XCTAssertEqual(MacroPreset.adjust(.protein, grams: 145, current: current, calories: 2000, locked: [.carbs]),
+                       MacroTargets(protein: 145, fat: 40, carbs: 265, fiber: 31))
+        XCTAssertEqual(MacroPreset.adjust(.carbs, grams: 220, current: current, calories: 2000, locked: [.fat]),
+                       MacroTargets(protein: 145, fat: 60, carbs: 220, fiber: 31))
+        XCTAssertEqual(MacroPreset.adjust(.fat, grams: 80, current: current, calories: 2000, locked: [.protein]),
+                       MacroTargets(protein: 100, fat: 80, carbs: 220, fiber: 31))
+    }
+
+    func testSliderRequiresBothAnEditableAndABalancingMacro() {
+        XCTAssertNil(MacroPreset.adjust(.protein, grams: 150, current: current, calories: 2000, locked: [.protein]))
+        XCTAssertNil(MacroPreset.adjust(.protein, grams: 150, current: current, calories: 2000, locked: [.carbs, .fat]))
+    }
+
+    func testPresetFitsUnlockedSharesAroundExactLockedGramsAndFibre() {
+        let preferred = MacroTargets(protein: 90, fat: 40, carbs: 270)
+        XCTAssertEqual(MacroPreset.fit(preferred, preserving: current, locked: [], calories: 1800),
+                       MacroTargets(protein: 90, fat: 40, carbs: 270, fiber: 31))
+        var precise = current
+        precise.fat = 60.01
+        XCTAssertEqual(MacroPreset.fit(preferred, preserving: precise, locked: [.fat], calories: 2140),
+                       MacroTargets(protein: 100, fat: 60.01, carbs: 300, fiber: 31))
+        XCTAssertEqual(MacroPreset.fit(preferred, preserving: current, locked: [.protein, .fat], calories: 1800),
+                       MacroTargets(protein: 100, fat: 60, carbs: 215, fiber: 31))
+        XCTAssertEqual(MacroPreset.fit(preferred, preserving: current, locked: [.protein, .carbs], calories: 1800),
+                       MacroTargets(protein: 100, fat: 37.8, carbs: 265, fiber: 31))
+        XCTAssertEqual(MacroPreset.fit(preferred, preserving: current, locked: [.fat, .carbs], calories: 1800),
+                       MacroTargets(protein: 50, fat: 60, carbs: 265, fiber: 31))
+    }
+
+    func testFittingDoesNotRescaleAnAlreadyRoundedPreset() {
+        let rounded = MacroTargets(protein: 75.1, fat: 33.4, carbs: 225.2, fiber: 31)
+        XCTAssertEqual(MacroPreset.fit(rounded, preserving: current, locked: [], calories: 1501), rounded)
+        XCTAssertEqual(MacroPreset.fit(current, preserving: rounded, locked: Set(MacroLever.allCases), calories: 1501), rounded)
+    }
+
+    func testFittingRejectsImpossibleLocksAndLeavesMatchingFullyLockedTargetsAlone() {
+        let all: Set<MacroLever> = [.protein, .fat, .carbs]
+        XCTAssertEqual(MacroPreset.fit(current, preserving: current, locked: all, calories: 2000), current)
+        XCTAssertNil(MacroPreset.fit(current, preserving: current, locked: all, calories: 2100))
+        XCTAssertNil(MacroPreset.fit(current, preserving: current, locked: [.fat, .carbs], calories: 1500))
+        XCTAssertNil(MacroPreset.fit(current, preserving: current, locked: [.protein, .fat], calories: 5000))
+        XCTAssertNil(MacroPreset.fit(current, preserving: MacroTargets(), locked: [.fat], calories: 2000))
+    }
+
     func testAdjustingOneMacroSpendsRemainingCaloriesAndPreservesFibre() {
         XCTAssertEqual(MacroPreset.adjust(.protein, grams: 120, current: current, calories: 2000),
                        MacroTargets(protein: 120, fat: 60, carbs: 245, fiber: 31))

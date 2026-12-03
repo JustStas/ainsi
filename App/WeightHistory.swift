@@ -52,7 +52,7 @@ struct WeightHistory {
 // https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/
 struct WeightForecast {
     enum Outcome: Equatable {
-        case crossing(Int), reached, steady, away, plateau, later, open
+        case crossing(Int), reached, steady, away, plateau, later, open, shortTerm
     }
 
     let start: Double
@@ -64,6 +64,7 @@ struct WeightForecast {
 
     var horizon: Int {
         switch outcome {
+        case .shortTerm: return 7
         case .crossing(let day): return max(84, day)
         case .later: return Self.limit
         default: return 84
@@ -81,12 +82,13 @@ struct WeightForecast {
 
         start = weight
         self.goal = direction == .maintain ? nil : goal
+        if let target = self.goal, !Coach.weightRange.contains(target) { return nil }
         let difference = Double(calories) - maintenance
-        // Use the same upper bound on weekly change as Coach.
-        guard abs(difference) * 7 / 9100 <= weight * 0.01 else { return nil }
         asymptoticChange = difference / 22
-        if let target = self.goal {
-            guard Coach.weightRange.contains(target) else { return nil }
+        // Beyond 1% per week, show only a short scenario without a goal date.
+        if abs(difference) * 7 / 9100 > weight * 0.01 {
+            outcome = .shortTerm
+        } else if let target = self.goal {
             let delta = target - weight
             if direction == .lose ? delta >= 0 : delta <= 0 {
                 outcome = .reached
@@ -145,6 +147,11 @@ struct WeightForecastView: View {
                 Text(headline(forecast.outcome))
                     .font(.headline).foregroundStyle(Theme.accent)
                     .accessibilityIdentifier("forecast.summary")
+                if forecast.outcome == .shortTerm {
+                    Text("At this intake, the estimated rate of change exceeds 1% of your weight per week. Longer forecasts are unreliable at this rate.")
+                        .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("forecast.warning")
+                }
                 graph(forecast)
                 HStack(alignment: .top) {
                     reading("Today", forecast.start)
@@ -153,7 +160,8 @@ struct WeightForecastView: View {
                         reading("Goal", goal, alignment: .center)
                         Spacer()
                     }
-                    reading("Forecast · " + date(after: forecast.horizon), forecast.kg(at: forecast.horizon),
+                    reading(forecast.outcome == .shortTerm ? "After 7 days" : "Forecast · " + date(after: forecast.horizon),
+                            forecast.kg(at: forecast.horizon),
                             alignment: .trailing)
                 }
             } else {
@@ -179,6 +187,7 @@ struct WeightForecastView: View {
 
     private func headline(_ outcome: WeightForecast.Outcome) -> String {
         switch outcome {
+        case .shortTerm: return "7-day scenario"
         case .crossing(let day): return "Goal around " + date(after: day)
         case .later: return "Goal more than 2 years away"
         case .reached: return "Goal already reached"
@@ -204,7 +213,8 @@ struct WeightForecastView: View {
         let high = values.max() ?? end
         let padding = max(0.3, (high - low) * 0.15)
         let floor = low - padding
-        let days = (0...24).map { $0 * forecast.horizon / 24 }
+        let intervals = min(24, forecast.horizon)
+        let days = (0...intervals).map { $0 * forecast.horizon / intervals }
         return Chart {
             ForEach(days, id: \.self) { day in
                 AreaMark(x: .value("Day", day), yStart: .value("Base", floor),
