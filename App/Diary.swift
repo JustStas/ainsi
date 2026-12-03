@@ -123,8 +123,9 @@ enum DayLogStatus: String, Codable {
 
         func logStatus(_ day: String, hasFood: Bool) -> DayLogStatus {
             let exception = dayExceptions?[day]
+            if exception == .fasting { return .fasting }
             if hasFood { return exception == .incomplete ? .incomplete : .recorded }
-            if let exception, exception.isEmptyDayDecision { return exception }
+            if exception == .notLogged { return .notLogged }
             return .unresolved
         }
 
@@ -134,11 +135,15 @@ enum DayLogStatus: String, Codable {
             dayExceptions = exceptions.isEmpty ? nil : exceptions
         }
 
-        mutating func clearEmptyDayDecisionsForImports() {
+        mutating func clearEmptyDayDecisionsForImports(previous: State) {
             guard let existing = dayExceptions, existing.values.contains(where: \.isEmptyDayDecision) else { return }
             let imports = nutritionImports
+            let priorImports = previous.nutritionImports
             let remaining = existing.filter { day, status in
-                !status.isEmptyDayDecision || imports[day] == nil
+                guard status.isEmptyDayDecision, imports[day] != nil else { return true }
+                // Only an empty day that just acquired food loses its status.
+                // Refreshing an already populated day must preserve a confirmed fast.
+                return previous.meals[day]?.isEmpty == false || priorImports[day] != nil
             }
             dayExceptions = remaining.isEmpty ? nil : remaining
         }
@@ -361,11 +366,13 @@ enum DayLogStatus: String, Codable {
         }
     }
 
-    func setLogStatus(_ status: DayLogStatus?, day: String) {
+    func setLogStatus(_ status: DayLogStatus?, day: String, overridingFood: Bool = false) {
         switch status {
         case .incomplete?, .recorded?:
             guard hasFood(day) else { return }
-        case .notLogged?, .fasting?, .unresolved?:
+        case .fasting?:
+            guard overridingFood || !hasFood(day) else { return }
+        case .notLogged?, .unresolved?:
             guard !hasFood(day) else { return }
         case nil:
             break
@@ -605,7 +612,7 @@ enum DayLogStatus: String, Codable {
                 for (day, weight) in next.weights { health.recordWeight(weight, day: day) }
             }
             next.health = health
-            next.clearEmptyDayDecisionsForImports()
+            next.clearEmptyDayDecisionsForImports(previous: state)
         }
     }
 
@@ -616,7 +623,7 @@ enum DayLogStatus: String, Codable {
                   next.health?.snapshotDate.map({ $0 <= date }) ?? true else { return }
             next.health?.samples = HealthSample.normalized(samples)
             next.health?.snapshotDate = date
-            next.clearEmptyDayDecisionsForImports()
+            next.clearEmptyDayDecisionsForImports(previous: state)
         }
     }
 

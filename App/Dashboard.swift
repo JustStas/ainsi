@@ -38,6 +38,11 @@ extension View {
         if let id = UserDefaults.standard.string(forKey:"testDiary"), UUID(uuidString:id) != nil {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(id)
             let diary = Diary(url: url)
+            if UserDefaults.standard.bool(forKey: "testRecordedYesterday"), !FileManager.default.fileExists(atPath: url.path),
+               let yesterday = Day.calendar.date(byAdding: .day, value: -1, to: Date()) {
+                diary.save([Food(name: "Yesterday’s meals", kcal: 3338, protein: 128, fat: 175, carbs: 322, fiber: 26.4)],
+                           day: Day.key(yesterday))
+            }
             if UserDefaults.standard.bool(forKey: "testForecast"), !FileManager.default.fileExists(atPath: url.path) {
                 let today = Day.key(.now)
                 diary.setWeight(80, day: today)
@@ -315,11 +320,12 @@ struct JournalCalendarPicker: View {
     }
 }
 
-struct EmptyDayStatusActions: View {
+struct DayStatusActions: View {
     let status: DayLogStatus
     let prefix: String
     var daySuffix = ""
     var prompt = "Mark day as"
+    var hasFood = false
     let onSelect: (DayLogStatus) -> Void
 
     var body: some View {
@@ -342,7 +348,7 @@ struct EmptyDayStatusActions: View {
 
     private var choices: some View {
         HStack(spacing: 6) {
-            choice("Incomplete", .notLogged)
+            choice("Incomplete", hasFood ? .incomplete : .notLogged)
             choice("Fasting", .fasting)
         }
         .font(.subheadline.weight(.semibold))
@@ -350,7 +356,7 @@ struct EmptyDayStatusActions: View {
 
     private func choice(_ name: String, _ value: DayLogStatus) -> some View {
         let active = status == value
-        return Button(name) { onSelect(active ? .unresolved : value) }
+        return Button(name) { onSelect(active ? (hasFood ? .recorded : .unresolved) : value) }
             .ritmActionStyle(prominent: active)
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityHint(active ? "Tap again to clear this status" : "Mark this day as " + name.lowercased())
@@ -654,6 +660,16 @@ private struct DiaryScreen: View {
             if nutrition.foods.isEmpty {
                 emptyDay(nutrition)
             } else {
+                DayStatusActions(status: nutrition.status, prefix: "diary.status", hasFood: true) {
+                    store.setLogStatus($0, day: day, overridingFood: $0 == .fasting)
+                }
+                if nutrition.status == .fasting || nutrition.status == .incomplete {
+                    Text(nutrition.status == .fasting
+                         ? "Entries are saved but count as zero while Fasting is selected."
+                         : "This day is excluded from nutrition totals, averages and calorie estimates.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 VStack(spacing: 12) {
                     ForEach(nutrition.foods) { food in
                         if food.sourceType == "apple_health" {
@@ -665,7 +681,6 @@ private struct DiaryScreen: View {
                     }
                 }
                 .panel()
-                incompleteToggle
             }
         }
     }
@@ -681,7 +696,7 @@ private struct DiaryScreen: View {
                         .accessibilityIdentifier("diary.status.clear")
                 }
             }
-            EmptyDayStatusActions(status: nutrition.status, prefix: "diary.status") {
+            DayStatusActions(status: nutrition.status, prefix: "diary.status") {
                 store.setLogStatus($0, day: day)
             }
             Button(action: onAdd) {
@@ -741,20 +756,5 @@ private struct DiaryScreen: View {
             Button("Repeat today", systemImage: "plus.square.on.square") { onRepeat(food) }
             FavouriteButton(food: food)
         }
-    }
-
-    private var incompleteToggle: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle("Incomplete day", isOn: Binding(
-                get: { store.logStatus(day) == .incomplete },
-                set: { incomplete in
-                    if incomplete != (store.logStatus(day) == .incomplete) { store.toggleIncomplete(day) }
-                }
-            ))
-            .accessibilityIdentifier("diary.status.incomplete")
-            Text("Mark days when some food is missing. Incomplete days are excluded from averages and calorie estimates.")
-                .font(.caption).foregroundStyle(Theme.muted)
-        }
-        .panel()
     }
 }

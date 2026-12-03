@@ -225,6 +225,25 @@ import XCTest
         }
     }
 
+    func testConfirmedFastKeepsImportedFoodAndSurvivesHealthRefresh() async {
+        withDiary { diary, url in
+            enable(diary)
+            let snapshot = [sample(.energy, 3338), sample(.protein, 128)]
+            diary.applyHealthSnapshot(snapshot, at: syncDate)
+            let entries = diary.effectiveFoods(day)
+            diary.setLogStatus(.fasting, day: day, overridingFood: true)
+            let restored = Diary(url: url)
+            restored.applyHealthSnapshot(snapshot + [sample(.weight, 77)], at: syncDate.addingTimeInterval(1))
+            XCTAssertEqual(restored.logStatus(day), .fasting)
+            XCTAssertEqual(restored.dailyCalories[day], 0)
+            XCTAssertEqual(restored.effectiveFoods(day), entries)
+            restored.setLogStatus(nil, day: day)
+            XCTAssertEqual(restored.logStatus(day), .recorded)
+            XCTAssertEqual(restored.dailyCalories[day], 3338)
+            XCTAssertTrue(restored.healthPendingWrites.isEmpty)
+        }
+    }
+
     func testFastingCreatesNoHealthWritesAndNewImportsClearIt() async {
         withDiary { diary, url in
             enable(diary)

@@ -976,7 +976,7 @@ struct WeeklyReview: View {
             if !emptyDays.isEmpty {
                 DisclosureGroup("Days without entries") {
                     ForEach(emptyDays, id: \.self) { day in
-                        EmptyDayStatusActions(status: store.logStatus(day), prefix: "weekly.status",
+                        DayStatusActions(status: store.logStatus(day), prefix: "weekly.status",
                                               daySuffix: "." + day, prompt: "Mark " + reviewDate(day) + " as") { status in
                             store.setLogStatus(status, day: day)
                             refresh()

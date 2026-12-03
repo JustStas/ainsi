@@ -168,7 +168,8 @@ enum LabelNutrient: String, CaseIterable {
 struct NutritionWeek {
     let days: [DayNutrition]
     let today: Date
-    var recordedDays: Int { days.filter(\.qualifiesForAverage).count }
+    var analysisDays: [DayNutrition] { days.filter(\.qualifiesForAverage) }
+    var recordedDays: Int { analysisDays.count }
     var emptyDays: [DayNutrition] { days.filter { $0.date <= today && $0.foods.isEmpty } }
     var unresolvedDays: [DayNutrition] { emptyDays.filter { $0.status == .unresolved } }
 
@@ -184,20 +185,16 @@ struct NutritionWeek {
     }
 
     func amount(_ field: KeyPath<Food, Double?>) -> (total: NutrientAmount, average: NutrientAmount, coveredDays: Int) {
-        let intake = days.filter { $0.qualifiesForAverage || $0.status == .incomplete }
-        let totals = intake.map { $0.amount(field) }
+        let totals = analysisDays.map { $0.amount(field) }
         let knownTotals = totals.compactMap(\.value)
         let sum = knownTotals.reduce(0, +)
         guard !knownTotals.isEmpty, sum.isFinite else { return (.unknown, .unknown, 0) }
         let total: NutrientAmount = totals.contains(where: \.isPartial) || knownTotals.count < totals.count
             ? .partial(sum) : .complete(sum)
 
-        let averageAmounts = intake.filter(\.qualifiesForAverage).map { $0.amount(field) }
-        let averageValues = averageAmounts.compactMap(\.value)
-        guard !averageValues.isEmpty else { return (total, .unknown, 0) }
-        let mean = averageValues.reduce(0, +) / Double(averageValues.count)
-        let average: NutrientAmount = averageAmounts.contains(where: \.isPartial) ? .partial(mean) : .complete(mean)
-        return (total, average, averageValues.count)
+        let mean = sum / Double(knownTotals.count)
+        let average: NutrientAmount = totals.contains(where: \.isPartial) ? .partial(mean) : .complete(mean)
+        return (total, average, knownTotals.count)
     }
 }
 
@@ -232,11 +229,9 @@ struct OverviewScreen: View {
                 }
                 DayNutritionCard(nutrition: nutrition, target: targets?.calories,
                                  macroTargets: targets?.macros, isToday: isToday, onDiary: onDiary, onAdd: onAdd)
-                if nutrition.foods.isEmpty {
-                    EmptyDayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + selectedKey) {
-                        store.setLogStatus($0, day: selectedKey)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                DayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + selectedKey,
+                                 hasFood: !nutrition.foods.isEmpty) { status in
+                    store.setLogStatus(status, day: selectedKey, overridingFood: status == .fasting)
                 }
                 if isToday { ProgrammeCard(today: todayKey) }
                 if !isToday || !store.weights.isEmpty || store.settings.goalWeight != nil {
@@ -280,7 +275,7 @@ struct OverviewScreen: View {
             ForEach(week.emptyDays.filter { $0.id != Day.key(selectedDate) }) { day in
                 let date = day.id == todayKey ? "today" : day.date.formatted(.dateTime
                     .day().month(.abbreviated).locale(journalLocale))
-                EmptyDayStatusActions(status: day.status, prefix: "overview.status", daySuffix: ".\(day.id)",
+                DayStatusActions(status: day.status, prefix: "overview.status", daySuffix: ".\(day.id)",
                                       prompt: "Mark \(date) as") {
                     store.setLogStatus($0, day: day.id)
                 }.padding(.top, 8)
@@ -563,10 +558,10 @@ private struct DayNutritionCard: View {
 
     private var statusCopy: String {
         switch nutrition.status {
-        case .fasting: return "Fasting"
+        case .fasting: return nutrition.foods.isEmpty ? "Fasting" : "Fasting · Entries saved, counted as zero"
         case .notLogged: return "Incomplete"
         case .unresolved: return "No entries"
-        case .incomplete: return "Incomplete day · Excluded from averages"
+        case .incomplete: return "Incomplete · Excluded from analysis"
         case .recorded: return ""
         }
     }
@@ -578,7 +573,7 @@ private struct WeekNutritionCard: View {
 
     private var todayKey: String { Day.key(week.today) }
     private var containsToday: Bool { week.days.contains { $0.id == todayKey } }
-    private var hasEnergy: Bool { week.days.contains { $0.amount(\.kcal).value != nil } }
+    private var hasEnergy: Bool { week.analysisDays.contains { $0.amount(\.kcal).value != nil } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -597,14 +592,18 @@ private struct WeekNutritionCard: View {
             }
             if !hasEnergy {
                 Text("No calorie data this week.").font(.subheadline).foregroundStyle(Theme.muted)
-            } else if week.days.contains(where: { $0.amount(\.kcal).isPartial }) {
+            } else if week.analysisDays.contains(where: { $0.amount(\.kcal).isPartial }) {
                 Text("Lighter bars show partial calorie totals.").font(.caption).foregroundStyle(Theme.muted)
             }
-            if week.days.contains(where: { !$0.foods.isEmpty || $0.status == .fasting }) {
+            if week.days.contains(where: { $0.status == .incomplete }) {
+                Text("Incomplete days are excluded from this week’s chart, totals and averages.")
+                    .font(.caption).foregroundStyle(Theme.muted)
+            }
+            if !week.analysisDays.isEmpty {
                 Divider()
                 DisclosureGroup("Calories & macros") {
                     weeklyTotals.padding(.top, 8)
-                    Text("Averages include recorded days and fasting days. ≥ Partial data  ·  — No data")
+                    Text("Totals and averages include recorded days and fasting days. ≥ Partial data  ·  — No data")
                         .font(.caption).foregroundStyle(Theme.muted).padding(.top, 6)
                 }
                 .font(.subheadline.weight(.semibold))
@@ -622,7 +621,7 @@ private struct WeekNutritionCard: View {
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     .accessibilityLabel("Today")
             }
-            ForEach(week.days) { day in
+            ForEach(week.analysisDays) { day in
                 let amount = day.amount(\.kcal)
                 let base = day.id == todayKey ? Theme.accent : Theme.muted
                 let tint = amount.isPartial ? base.opacity(0.55) : base

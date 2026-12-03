@@ -409,6 +409,33 @@ final class ProteinTargetInputTests: XCTestCase {
         }
     }
 
+    func testIncompleteSnackDayIsExcludedFromIntakeAndExpenditureUntilCleared() throws {
+        try withDiary { diary, _ in
+            seedEvidence(diary, intake: 2400)
+            let yesterday = "2026-12-01"
+            var snack = try XCTUnwrap(diary.foods(yesterday).first)
+            snack.name = "Snack"
+            snack.kcal = 160
+            diary.save([snack], day: yesterday)
+            diary.setLogStatus(.incomplete, day: yesterday)
+
+            let excluded = diary.weeklyProposal(today: today)
+            XCTAssertEqual(diary.foods(yesterday).first?.kcal, 160)
+            XCTAssertNil(diary.dailyCalories[yesterday])
+            XCTAssertEqual(excluded.nutritionDays, 6)
+            XCTAssertEqual(excluded.coach.intakeDays, 27)
+            XCTAssertEqual(excluded.coach.averageIntake, 2400)
+            XCTAssertEqual(excluded.coach.expenditure, 2400)
+
+            diary.setLogStatus(nil, day: yesterday)
+            let restored = diary.weeklyProposal(today: today)
+            XCTAssertEqual(restored.nutritionDays, 7)
+            XCTAssertEqual(restored.coach.intakeDays, 28)
+            XCTAssertEqual(restored.coach.averageIntake, 2320)
+            XCTAssertEqual(restored.coach.expenditure, 2320)
+        }
+    }
+
     func testReviewCoverageIsOnlyThePreviousSevenCompletedDays() throws {
         try withDiary { diary, _ in
             seedEvidence(diary, intake: 2600)

@@ -146,7 +146,7 @@ final class OverviewTests: XCTestCase {
         }
     }
 
-    func testIncompleteAmountsArePartialAndExcludedFromWeeklyAverages() {
+    func testIncompleteAmountsStayVisibleButAreExcludedFromWeeklyAnalysis() {
         let foods = [
             "2026-11-30": [Food(kcal: 250, protein: 20)],
             "2026-12-01": [Food(kcal: 50, protein: 8)]
@@ -156,9 +156,9 @@ final class OverviewTests: XCTestCase {
                                  statusForDay: { statuses[$0] }) { foods[$0] ?? [] }
 
         XCTAssertEqual(week.days.first { $0.id == "2026-12-01" }?.amount(\.kcal), .partial(50))
-        XCTAssertEqual(week.amount(\.kcal).total, .partial(300))
+        XCTAssertEqual(week.amount(\.kcal).total, .complete(250))
         XCTAssertEqual(week.amount(\.kcal).average, .complete(125))
-        XCTAssertEqual(week.amount(\.protein).total, .partial(28))
+        XCTAssertEqual(week.amount(\.protein).total, .complete(20))
         XCTAssertEqual(week.amount(\.protein).average, .complete(10))
     }
 

@@ -149,6 +149,35 @@ final class DiaryStripTests: XCTestCase {
         XCTAssertNil(fasting.dailyCalories[day])
     }
 
+    func testConfirmedFastWithMealsIsReversibleAndAddingFoodRestoresTheTotal() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let day = "2026-12-02"
+        let diary = Diary(url: url)
+        diary.setHealthSettings(HealthSettings(enabled: true))
+        let item = Food(name: "Lunch", kcal: 600)
+        diary.save([item], day: day)
+        let writes = diary.healthPendingWrites
+        let revision = diary.localRevision
+        diary.setLogStatus(.fasting, day: day, overridingFood: true)
+        XCTAssertEqual(diary.localRevision, revision)
+        let restored = Diary(url: url)
+        XCTAssertEqual(restored.logStatus(day), .fasting)
+        XCTAssertEqual(restored.effectiveFoods(day), [item])
+        XCTAssertEqual(restored.dailyCalories[day], 0)
+        restored.setLogStatus(.incomplete, day: day)
+        XCTAssertEqual(restored.logStatus(day), .incomplete)
+        XCTAssertNil(restored.dailyCalories[day])
+        restored.setLogStatus(nil, day: day)
+        XCTAssertEqual(restored.dailyCalories[day], 600)
+        XCTAssertEqual(restored.healthPendingWrites, writes)
+
+        restored.setLogStatus(.fasting, day: day, overridingFood: true)
+        restored.save([Food(name: "Snack", kcal: 100)], day: day)
+        XCTAssertEqual(restored.logStatus(day), .recorded)
+        XCTAssertEqual(restored.dailyCalories[day], 700)
+    }
+
     func testSavingFoodClearsEmptyDayDecisions() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
