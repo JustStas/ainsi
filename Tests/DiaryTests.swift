@@ -276,3 +276,52 @@ final class DiaryStripTests: XCTestCase {
         return object["estimatedFields"] as? [String]
     }
 }
+
+@MainActor final class TargetSaveTests: XCTestCase {
+    func testGoalEditKeepsConfirmedProteinUntilAReviewUpdatesIt() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let first = "2026-12-03", later = "2026-12-11"
+        diary.setWeight(80, day: first)
+        let original = DailyTargets(macros: MacroTargets(protein: 128), proteinBasis: ProteinBasis(rate: 1.6, usedKg: 80))
+        XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: original, today: first))
+        diary.setWeight(78, day: later)
+        var edited = original
+        edited.macros?.fiber = 30
+        XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: edited, today: later, recordReview: false))
+        XCTAssertEqual(Diary(url: url).targets(on: later), edited)
+        XCTAssertEqual(diary.weeklyPlan?.reviews.count, 1)
+
+        let stale = DailyTargets(macros: MacroTargets(protein: 144), proteinBasis: ProteinBasis(rate: 1.8, usedKg: 80))
+        XCTAssertFalse(diary.finishWeeklyReview(.apply, targets: stale, today: later, recordReview: false))
+        XCTAssertFalse(diary.finishWeeklyReview(.apply, targets: edited, today: later))
+        XCTAssertTrue(diary.finishWeeklyReview(.apply, today: later))
+        XCTAssertEqual(diary.targets(on: later)?.macros?.protein, 124.8)
+        XCTAssertEqual(diary.targets(on: later)?.macros?.fiber, 30)
+        XCTAssertEqual(diary.targets(on: first), original)
+    }
+
+    func testGoalEditIsAtomicAndDoesNotCountAsReview() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let today = "2026-12-03"
+        var settings = CoachSettings(goal: .lose, baseline: 2500, goalWeight: 72, reviewWeekday: 3)
+        let target = DailyTargets(calories: 2150, macros: MacroTargets(protein: 134, fat: 70, carbs: 246))
+        XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: target, today: today, configuration: settings, recordReview: false))
+        let loaded = Diary(url: url)
+        XCTAssertEqual(loaded.settings.goalWeight, 72)
+        XCTAssertEqual(loaded.settings.macroTargets, target.macros)
+        XCTAssertEqual(loaded.targets(on: today), target)
+        XCTAssertTrue(loaded.weeklyPlan?.reviews.isEmpty == true)
+        XCTAssertNil(loaded.targets(on: "2026-12-02"))
+        settings.baseline = 900
+        XCTAssertFalse(loaded.finishWeeklyReview(.apply, targets: target, today: today, configuration: settings))
+        XCTAssertEqual(loaded.settings.baseline, 2500)
+        settings.baseline = 2200
+        XCTAssertTrue(loaded.finishWeeklyReview(.keep, today: today, configuration: settings))
+        XCTAssertEqual(loaded.settings.baseline, 2500)
+        XCTAssertEqual(loaded.weeklyPlan?.reviews.count, 1)
+    }
+}

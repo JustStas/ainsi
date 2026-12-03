@@ -452,15 +452,24 @@ enum DayLogStatus: String, Codable {
     }
 
     @discardableResult
-    func finishWeeklyReview(_ decision: WeeklyReviewDecision, targets: DailyTargets? = nil, today: String) -> Bool {
+    func finishWeeklyReview(_ decision: WeeklyReviewDecision, targets: DailyTargets? = nil, today: String,
+                            configuration: CoachSettings? = nil, recordReview: Bool = true) -> Bool {
         guard validPlanDate(today) else { return false }
         guard targets?.isValid ?? true else {
             error = "Enter calories from 1,500 to 5,000 and macro targets from 0 to 1,000 g, or leave a field empty."
             return false
         }
+        let chosen = decision == .apply ? configuration ?? settings : settings
+        guard validConfiguration(chosen) else {
+            error = "Check your weight goal, pace, maintenance calories and review day."
+            return false
+        }
         let proposal = weeklyProposal(today: today)
         let applied = decision == .keep ? proposal.current : targets ?? proposal.suggested
+        // An unrelated goal edit may retain the exact basis confirmed earlier.
+        // Reviews and newly chosen rates must still use the latest weight.
         if decision == .apply, let basis = applied.proteinBasis,
+           recordReview || basis != proposal.current.proteinBasis,
            proposal.proteinBasis(rate: basis.rate) != basis {
             error = "Check the latest weight and protein target in Weekly review before applying."
             return false
@@ -472,13 +481,16 @@ enum DayLogStatus: String, Codable {
                                         weightDays: proposal.weightDays, unresolvedDays: proposal.unresolvedDays,
                                         incompleteDays: proposal.incompleteDays, canAdapt: proposal.canAdapt,
                                         macroMessage: proposal.macroMessage)
-        let weekday = resolvedWeekday(settings, today: today)
-        var plan = weeklyPlan ?? initialPlan(today: today, settings: settings)
+        let weekday = resolvedWeekday(chosen, today: today)
+        var plan = weeklyPlan ?? initialPlan(today: today, settings: chosen)
         plan.setTargets(applied, on: today)
-        plan.reviews.append(record)
-        plan.nextReviewDay = WeeklyPlan.nextReviewDay(after: today, weekday: weekday)
+        if recordReview { plan.reviews.append(record) }
+        if recordReview || weekday != settings.reviewWeekday {
+            plan.nextReviewDay = WeeklyPlan.nextReviewDay(after: today, weekday: weekday)
+        }
         return update { next in
             next.weeklyPlan = plan
+            next.settings = chosen
             next.settings.reviewWeekday = weekday
             if decision == .apply { next.settings.macroTargets = applied.macros }
         }
@@ -492,13 +504,17 @@ enum DayLogStatus: String, Codable {
         return initialTargets(today: today, settings: value).calories ?? current
     }
 
+    private func validConfiguration(_ value: CoachSettings) -> Bool {
+        DailyTargets(calories: value.baseline, macros: value.macroTargets).isValid &&
+        value.rate.isFinite && (value.goal == .maintain || (0.1...0.4).contains(value.rate)) &&
+        (value.goalWeight.map { Coach.weightRange.contains($0) } ?? true) &&
+        (value.reviewWeekday.map { (1...7).contains($0) } ?? true)
+    }
+
     @discardableResult
     func setSettings(_ value: CoachSettings, today: String = Day.key(.now), suggestion: MacroSuggestion? = nil) -> Bool {
         guard validPlanDate(today) else { return false }
-        guard DailyTargets(calories: value.baseline, macros: value.macroTargets).isValid,
-              value.rate.isFinite, value.goal == .maintain || (0.1...0.4).contains(value.rate),
-              value.goalWeight.map({ Coach.weightRange.contains($0) }) ?? true,
-              value.reviewWeekday.map({ (1...7).contains($0) }) ?? true else {
+        guard validConfiguration(value) else {
             error = "Check the calorie, macro, weight, pace and review day values before saving."
             return false
         }

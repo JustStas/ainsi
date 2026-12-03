@@ -175,3 +175,67 @@ struct MacroSuggestion: Equatable {
         carbs = ((remaining - fatEnergy) / 4 * 10).rounded() / 10
     }
 }
+
+enum MacroLever {
+    case protein, fat, carbs
+}
+
+enum MacroPreset: String, CaseIterable, Identifiable {
+    case balanced, highProtein, highCarb
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .balanced: "Balanced"
+        case .highProtein: "High protein"
+        case .highCarb: "High carb"
+        }
+    }
+
+    func split(calories: Int, kg: Double?) -> DailyTargets {
+        guard Coach.energyRange.contains(calories) else { return DailyTargets() }
+        if self == .balanced, let suggestion = MacroSuggestion(calories: calories, kg: kg) {
+            let macros = MacroTargets(protein: suggestion.protein, fat: suggestion.fat, carbs: suggestion.carbs)
+            return DailyTargets(calories: calories, macros: macros, proteinBasis: suggestion.basis)
+        }
+
+        // Percentage presets save fixed grams. The weight cap can take priority
+        // over the 30% protein share, even below 10% for a very high budget.
+        let energy = Double(calories)
+        var protein = (energy * (self == .highProtein ? 0.30 : 0.20) / 4 * 10).rounded() / 10
+        if self == .highProtein, let kg, Coach.weightRange.contains(kg) {
+            protein = min(protein, (kg * 20).rounded(.down) / 10)
+        }
+        // Keep the chosen fat share unless carbohydrate would exceed 65%.
+        let remaining = energy - protein * 4
+        let fatEnergy = max(energy * (self == .highProtein ? 0.25 : 0.20), remaining - energy * 0.65)
+        let macros = MacroTargets(protein: protein, fat: (fatEnergy / 9 * 10).rounded() / 10,
+                                  carbs: ((remaining - fatEnergy) / 4 * 10).rounded() / 10)
+        return DailyTargets(calories: calories, macros: macros)
+    }
+
+    static func adjust(_ field: MacroLever, grams: Double, current: MacroTargets, calories: Int) -> MacroTargets? {
+        guard grams.isFinite, grams >= 0, DailyTargets(calories: calories, macros: current).isValid,
+              let protein = current.protein, let fat = current.fat, current.carbs != nil else { return nil }
+
+        // Protein stays fixed when editing either fat or carbs. A protein edit keeps fat fixed.
+        let available = Double(calories) - (field == .protein ? fat * 9 : protein * 4)
+        guard available >= 0 else { return nil }
+        let cost = field == .fat ? 9.0 : 4.0
+        let otherCost = field == .carbs ? 9.0 : 4.0
+        // Round both bounds inward so the balancing macro stays within 0...1000 g.
+        let lower = max(0, ((available - 1000 * otherCost) * 10 / cost).rounded(.up) / 10)
+        let upper = min(1000, (available * 10 / cost).rounded(.down) / 10)
+        let selected = min(upper, max(lower, (grams * 10).rounded() / 10))
+        let other = ((available - selected * cost) * 10 / otherCost).rounded() / 10
+        var result = current
+        switch field {
+        case .protein: result.protein = selected
+        case .fat: result.fat = selected
+        case .carbs: result.carbs = selected
+        }
+        if field == .carbs { result.fat = other } else { result.carbs = other }
+        return result
+    }
+}

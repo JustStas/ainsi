@@ -47,3 +47,196 @@ struct WeightHistory {
         }
     }
 }
+
+// Hall's linearised energy balance model for a sustained change in intake.
+// https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/
+struct WeightForecast {
+    enum Outcome: Equatable {
+        case crossing(Int), reached, steady, away, plateau, later, open
+    }
+
+    let start: Double
+    let goal: Double?
+    let outcome: Outcome
+    private let asymptoticChange: Double
+    private static let timeConstant = 9100.0 / 22
+    private static let limit = 730
+
+    var horizon: Int {
+        switch outcome {
+        case .crossing(let day): return max(84, day)
+        case .later: return Self.limit
+        default: return 84
+        }
+    }
+
+    func kg(at day: Int) -> Double {
+        start - asymptoticChange * expm1(-Double(day) / Self.timeConstant)
+    }
+
+    init?(weight: Double?, maintenance: Double?, calories: Int?, goal: Double?, direction: CoachGoal) {
+        guard let weight, Coach.weightRange.contains(weight),
+              let maintenance, (Double(Coach.energyRange.lowerBound)...Double(Coach.energyRange.upperBound)).contains(maintenance),
+              let calories, Coach.energyRange.contains(calories) else { return nil }
+
+        start = weight
+        self.goal = direction == .maintain ? nil : goal
+        let difference = Double(calories) - maintenance
+        // Use the same upper bound on weekly change as Coach.
+        guard abs(difference) * 7 / 9100 <= weight * 0.01 else { return nil }
+        asymptoticChange = difference / 22
+        if let target = self.goal {
+            guard Coach.weightRange.contains(target) else { return nil }
+            let delta = target - weight
+            if direction == .lose ? delta >= 0 : delta <= 0 {
+                outcome = .reached
+            } else if difference == 0 {
+                outcome = .steady
+            } else if delta * difference < 0 {
+                outcome = .away
+            } else if abs(delta) >= abs(asymptoticChange) {
+                outcome = .plateau
+            } else {
+                let days = -Self.timeConstant * log1p(-delta / asymptoticChange)
+                outcome = days > Double(Self.limit) ? .later : .crossing(max(1, Int(ceil(days))))
+            }
+        } else {
+            outcome = difference == 0 ? .steady : .open
+        }
+        guard Coach.weightRange.contains(kg(at: horizon)) else { return nil }
+    }
+}
+
+import Charts
+import SwiftUI
+
+struct WeightForecastView: View {
+    let today: String
+    let weight: Double?
+    let maintenance: Double?
+    let calories: Int?
+    let goal: Double?
+    let direction: CoachGoal
+
+    @State private var showDetails = false
+
+    var body: some View {
+        let forecast = WeightForecast(weight: weight, maintenance: maintenance, calories: calories,
+                                      goal: goal, direction: direction)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Weight forecast").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    showDetails.toggle()
+                } label: {
+                    Image(systemName: showDetails ? "info.circle.fill" : "info.circle")
+                        .frame(width: 36, height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                .accessibilityLabel("How the forecast works")
+                .accessibilityValue(showDetails ? "Expanded" : "Collapsed")
+            }
+            if showDetails {
+                Text("This estimate uses [Chow and Hall’s model](https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/). It assumes you keep eating the selected calories and your activity stays the same. As your weight changes, so do your energy needs. Actual results may vary.")
+                    .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            if let forecast {
+                Text(headline(forecast.outcome))
+                    .font(.headline).foregroundStyle(Theme.accent)
+                    .accessibilityIdentifier("forecast.summary")
+                graph(forecast)
+                HStack(alignment: .top) {
+                    reading("Today", forecast.start)
+                    Spacer()
+                    if let goal = forecast.goal {
+                        reading("Goal", goal, alignment: .center)
+                        Spacer()
+                    }
+                    reading("Forecast · " + date(after: forecast.horizon), forecast.kg(at: forecast.horizon),
+                            alignment: .trailing)
+                }
+            } else {
+                Text(missingMessage).font(.footnote).foregroundStyle(Theme.muted)
+            }
+        }
+        .foregroundStyle(Theme.ink)
+    }
+
+    private var missingMessage: String {
+        if weight == nil { return "Add a recent weigh-in to see your forecast." }
+        if maintenance == nil { return "Add your maintenance calories to see your forecast." }
+        if calories == nil { return "Choose a daily calorie target to see your forecast." }
+        return "This change is outside the forecast range. Check your weight and calorie settings."
+    }
+
+    private func date(after days: Int) -> String {
+        let start = Day.date(today)
+        let end = Day.calendar.date(byAdding: .day, value: days, to: start) ?? start
+        let style = Date.FormatStyle().day().month(.abbreviated).locale(journalLocale)
+        return end.formatted(Day.calendar.isDate(start, equalTo: end, toGranularity: .year) ? style : style.year())
+    }
+
+    private func headline(_ outcome: WeightForecast.Outcome) -> String {
+        switch outcome {
+        case .crossing(let day): return "Goal around " + date(after: day)
+        case .later: return "Goal more than 2 years away"
+        case .reached: return "Goal already reached"
+        case .steady: return "Weight likely to stay steady"
+        case .away: return "Moving away from your goal"
+        case .plateau: return "Weight levels off before your goal"
+        case .open: return "Estimated change over 12 weeks"
+        }
+    }
+
+    private func reading(_ label: String, _ value: Double, alignment: HorizontalAlignment = .leading) -> some View {
+        VStack(alignment: alignment, spacing: 3) {
+            Text(label).font(.caption2).foregroundStyle(Theme.muted)
+            Text(value.formatted(.number.precision(.fractionLength(1)).locale(journalLocale)) + " kg")
+                .font(.subheadline.weight(.semibold)).monospacedDigit()
+        }.accessibilityElement(children: .combine)
+    }
+
+    private func graph(_ forecast: WeightForecast) -> some View {
+        let end = forecast.kg(at: forecast.horizon)
+        let values = [forecast.start, end, forecast.goal ?? end]
+        let low = values.min() ?? end
+        let high = values.max() ?? end
+        let padding = max(0.3, (high - low) * 0.15)
+        let floor = low - padding
+        let days = (0...24).map { $0 * forecast.horizon / 24 }
+        return Chart {
+            ForEach(days, id: \.self) { day in
+                AreaMark(x: .value("Day", day), yStart: .value("Base", floor),
+                         yEnd: .value("Weight", forecast.kg(at: day)))
+                    .foregroundStyle(LinearGradient(colors: [Theme.lime.opacity(0.65), Theme.lime.opacity(0.04)],
+                                                    startPoint: .top, endPoint: .bottom))
+            }
+            if let goal = forecast.goal {
+                RuleMark(y: .value("Goal", goal))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+                    .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+            }
+            ForEach(days, id: \.self) { day in
+                LineMark(x: .value("Day", day), y: .value("Weight", forecast.kg(at: day)))
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(Theme.accent)
+            }
+            PointMark(x: .value("Day", 0), y: .value("Today", forecast.start))
+                .symbolSize(44).foregroundStyle(Theme.accent)
+            PointMark(x: .value("Day", forecast.horizon), y: .value("Forecast", end))
+                .symbolSize(66).foregroundStyle(Theme.accent)
+            if case .crossing(let day) = forecast.outcome, let target = forecast.goal {
+                PointMark(x: .value("Day", day), y: .value("Goal", target))
+                    .symbolSize(92).foregroundStyle(Theme.accent)
+                PointMark(x: .value("Day", day), y: .value("Goal", target))
+                    .symbolSize(32).foregroundStyle(Theme.lime)
+            }
+        }
+        .chartXScale(domain: 0...forecast.horizon, range: .plotDimension(padding: 6))
+        .chartYScale(domain: floor...(high + padding))
+        .chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden)
+        .frame(height: 100)
+        .accessibilityHidden(true)
+    }
+}

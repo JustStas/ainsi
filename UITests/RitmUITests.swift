@@ -288,6 +288,55 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
     }
 
+    func testInteractiveTargetsForecastPresetsAndFibre() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        let summary = app.staticTexts["forecast.summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 6))
+        capture("Forecast")
+        XCTAssertTrue(summary.label.contains("Goal around"), summary.label)
+        let original = summary.label
+        let energy = app.sliders["targets.energySlider"]
+        energy.adjust(toNormalizedSliderPosition: 0.40)
+        XCTAssertTrue(summary.label.contains("Moving away"), summary.label)
+        tap(app.buttons["targets.suggested"])
+        XCTAssertEqual(summary.label, original)
+        let carb = app.buttons["weekly.highCarb"]
+        reveal(carb, in: app)
+        tap(carb)
+        XCTAssertTrue(app.staticTexts["weekly.carbs.reference"].label.contains("60%"))
+        tap(app.buttons["weekly.highProtein"])
+        let slider = app.sliders["weekly.protein.slider"]
+        app.swipeUp()
+        reveal(slider, in: app)
+        capture("Macro sliders")
+        let protein = app.staticTexts["weekly.protein.reference"]
+        let previous = protein.label
+        slider.adjust(toNormalizedSliderPosition: 0.34)
+        XCTAssertNotEqual(protein.label, previous)
+        let fibre = app.sliders["weekly.fiber.slider"]
+        reveal(fibre, in: app)
+        fibre.adjust(toNormalizedSliderPosition: 0.5)
+        capture("Custom sliders")
+        let grams = app.textFields["weekly.fiber"].value as? String
+        XCTAssertNotNil(Double(grams ?? ""))
+        tap(app.buttons["weekly.apply"])
+        XCTAssertTrue(app.staticTexts["weekly.last"].waitForExistence(timeout: 5))
+        tap(app.buttons["goal.edit"])
+        XCTAssertTrue(app.textFields["goal.fiber"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["goal.fiber"].value as? String, grams)
+    }
+
     func testWeightAndGoal() {
         let app = launch()
         let reminder = app.otherElements["overview.weight.reminder"]
@@ -418,6 +467,7 @@ final class RitmUITests: XCTestCase {
         for (field, value) in [("protein", "160"), ("fat", "80"), ("carbs", "260"), ("fiber", "30")] {
             let input = app.textFields["weekly." + field]
             tap(app.buttons["weekly.nextField"])
+            tap(app.buttons["weekly.clearValue"])
             input.typeText(value)
         }
         tap(app.buttons["weekly.keyboard.done"])

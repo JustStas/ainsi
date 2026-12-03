@@ -93,3 +93,57 @@ final class WeightHistoryTests: XCTestCase {
         XCTAssertEqual(history.days.last?.average, 78)
     }
 }
+
+final class WeightForecastTests: XCTestCase {
+    private func forecast(_ calories: Int, goal: Double? = 75, direction: CoachGoal = .lose) throws -> WeightForecast {
+        try XCTUnwrap(WeightForecast(weight: 80, maintenance: 3000, calories: calories, goal: goal, direction: direction))
+    }
+
+    func testLossSlowsAndDateUsesFirstWholeDayAcrossGoal() throws {
+        let loss = try forecast(2560)
+        XCTAssertEqual(loss.kg(at: 0), 80)
+        XCTAssertEqual(loss.kg(at: 84), 76.3243, accuracy: 0.0001)
+        XCTAssertEqual(loss.outcome, .crossing(119))
+        XCTAssertGreaterThan(loss.kg(at: 118), 75)
+        XCTAssertLessThanOrEqual(loss.kg(at: 119), 75)
+        XCTAssertGreaterThanOrEqual(loss.horizon, 119)
+    }
+
+    func testSurplusMirrorsLossAndNearbyGoalKeepsContext() throws {
+        let gain = try forecast(3440, goal: 85, direction: .gain)
+        XCTAssertEqual(gain.outcome, .crossing(119))
+        XCTAssertEqual(gain.kg(at: 84), 83.6757, accuracy: 0.0001)
+        let nearby = try forecast(3440, goal: 80.1, direction: .gain)
+        XCTAssertEqual(nearby.outcome, .crossing(3))
+        XCTAssertEqual(nearby.horizon, 84)
+    }
+
+    func testNoFalseDatesForFlatWrongDirectionOrCompletedGoals() throws {
+        XCTAssertEqual(try forecast(3000).outcome, .steady)
+        XCTAssertEqual(try forecast(3200).outcome, .away)
+        XCTAssertEqual(try forecast(2700, goal: 81).outcome, .reached)
+        XCTAssertEqual(try forecast(3100, goal: 80, direction: .gain).outcome, .reached)
+        XCTAssertEqual(try forecast(2700, goal: nil).outcome, .open)
+        XCTAssertNil(try forecast(3000, direction: .maintain).goal)
+        XCTAssertEqual(try forecast(3000, direction: .maintain).kg(at: 84), 80)
+    }
+
+    func testPlateauDiffersFromAReachableGoalBeyondTwoYears() throws {
+        XCTAssertEqual(try forecast(2890).outcome, .plateau)
+        XCTAssertEqual(try forecast(2900).outcome, .plateau)
+        let slow = try forecast(2870)
+        XCTAssertEqual(slow.outcome, .later)
+        XCTAssertEqual(slow.horizon, 730)
+    }
+
+    func testMissingInvalidOrImplausibleInputsDoNotProduceProjections() {
+        for weight in [nil, .nan, 351, 35] as [Double?] {
+            XCTAssertNil(WeightForecast(weight: weight, maintenance: 3000, calories: 2700, goal: 70, direction: .lose))
+        }
+        for maintenance in [nil, .infinity, 100, 5000] as [Double?] {
+            XCTAssertNil(WeightForecast(weight: 80, maintenance: maintenance, calories: 2000, goal: 70, direction: .lose))
+        }
+        XCTAssertNil(WeightForecast(weight: 80, maintenance: 3000, calories: nil, goal: 70, direction: .lose))
+        XCTAssertNil(WeightForecast(weight: 80, maintenance: 3000, calories: 2700, goal: .nan, direction: .lose))
+    }
+}

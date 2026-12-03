@@ -544,3 +544,76 @@ final class MacroSuggestionTests: XCTestCase {
         }
     }
 }
+
+final class MacroPresetTests: XCTestCase {
+    func testBalancedRetainsWeightBasisAndUsesGramsWithoutWeight() {
+        XCTAssertEqual(MacroPreset.balanced.split(calories: 2200, kg: 80),
+                       DailyTargets(calories: 2200, macros: MacroTargets(protein: 128, fat: 73.3, carbs: 257),
+                                    proteinBasis: ProteinBasis(rate: 1.6, usedKg: 80)))
+        XCTAssertEqual(MacroPreset.balanced.split(calories: 1800, kg: nil).macros,
+                       MacroTargets(protein: 90, fat: 60, carbs: 225))
+    }
+
+    func testPercentagePresetsUseEnergySharesAndRespectProteinCap() {
+        for kg: Double? in [nil, .nan, 0, 80] {
+            XCTAssertEqual(MacroPreset.highProtein.split(calories: 1800, kg: kg).macros,
+                           MacroTargets(protein: 135, fat: 50, carbs: 202.5))
+        }
+        XCTAssertEqual(MacroPreset.highCarb.split(calories: 1800, kg: 80).macros,
+                       MacroTargets(protein: 90, fat: 40, carbs: 270))
+        XCTAssertEqual(MacroPreset.highProtein.split(calories: 1800, kg: 60.03),
+                       DailyTargets(calories: 1800, macros: MacroTargets(protein: 120, fat: 50, carbs: 217.5)))
+    }
+
+    func testPresetsFitSupportedBudgetsAfterRounding() throws {
+        for preset in MacroPreset.allCases {
+            XCTAssertNil(preset.split(calories: 1499, kg: 80).macros)
+            for calories in [1500, 1981, 2500, 5000] {
+                for kg in [35.0, 70.99, 350.0] {
+                    let target = preset.split(calories: calories, kg: kg)
+                    XCTAssertTrue(target.isValid)
+                    let protein = try XCTUnwrap(target.macros?.protein)
+                    let fat = try XCTUnwrap(target.macros?.fat)
+                    let carbs = try XCTUnwrap(target.macros?.carbs)
+                    XCTAssertEqual(protein * 4 + fat * 9 + carbs * 4, Double(calories), accuracy: 0.7)
+                    if preset == .highProtein {
+                        XCTAssertLessThanOrEqual(protein, kg * 2)
+                        XCTAssertLessThanOrEqual(carbs * 4, Double(calories) * 0.65 + 0.2)
+                    }
+                }
+            }
+        }
+    }
+
+    private let current = MacroTargets(protein: 100, fat: 60, carbs: 265, fiber: 31)
+
+    func testAdjustingOneMacroSpendsRemainingCaloriesAndPreservesFibre() {
+        XCTAssertEqual(MacroPreset.adjust(.protein, grams: 120, current: current, calories: 2000),
+                       MacroTargets(protein: 120, fat: 60, carbs: 245, fiber: 31))
+        XCTAssertEqual(MacroPreset.adjust(.fat, grams: 80, current: current, calories: 2000),
+                       MacroTargets(protein: 100, fat: 80, carbs: 220, fiber: 31))
+        XCTAssertEqual(MacroPreset.adjust(.carbs, grams: 220, current: current, calories: 2000),
+                       MacroTargets(protein: 100, fat: 80, carbs: 220, fiber: 31))
+    }
+
+    func testSlidersStopAtFeasibleLimitsWithoutChangingFixedMacro() throws {
+        XCTAssertEqual(MacroPreset.adjust(.protein, grams: 500, current: current, calories: 2000),
+                       MacroTargets(protein: 365, fat: 60, carbs: 0, fiber: 31))
+        XCTAssertEqual(MacroPreset.adjust(.carbs, grams: 500, current: current, calories: 2000),
+                       MacroTargets(protein: 100, fat: 0, carbs: 400, fiber: 31))
+        let limit = try XCTUnwrap(MacroPreset.adjust(.fat, grams: 500, current: current, calories: 2000))
+        XCTAssertEqual(limit, MacroTargets(protein: 100, fat: 177.7, carbs: 0.2, fiber: 31))
+        let large = try XCTUnwrap(MacroPreset.adjust(.fat, grams: 0, current: current, calories: 5000))
+        XCTAssertEqual(large, MacroTargets(protein: 100, fat: 66.7, carbs: 999.9, fiber: 31))
+    }
+
+    func testSliderRejectsInvalidOrIncompleteInputsAndImpossibleFixedMacro() {
+        for grams: Double in [.nan, .infinity, -1] {
+            XCTAssertNil(MacroPreset.adjust(.fat, grams: grams, current: current, calories: 2000))
+        }
+        XCTAssertNil(MacroPreset.adjust(.fat, grams: 60, current: current, calories: 5001))
+        XCTAssertNil(MacroPreset.adjust(.fat, grams: 60, current: MacroTargets(protein: 100), calories: 2000))
+        let impossible = MacroTargets(protein: 600, fat: 50, carbs: 20)
+        XCTAssertNil(MacroPreset.adjust(.carbs, grams: 90, current: impossible, calories: 2000))
+    }
+}

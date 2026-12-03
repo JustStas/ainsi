@@ -38,6 +38,11 @@ extension View {
         if let id = UserDefaults.standard.string(forKey:"testDiary"), UUID(uuidString:id) != nil {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(id)
             let diary = Diary(url: url)
+            if UserDefaults.standard.bool(forKey: "testForecast"), !FileManager.default.fileExists(atPath: url.path) {
+                let today = Day.key(.now)
+                diary.setWeight(80, day: today)
+                _ = diary.setSettings(CoachSettings(goal: .lose, rate: 0.2, baseline: 2500, goalWeight: 75, macroTargets: nil), today: today)
+            }
             if UserDefaults.standard.bool(forKey: "testOrder"),
                !FileManager.default.fileExists(atPath: url.path),
                !FileManager.default.fileExists(atPath: diary.captureDraftStore.directory.path) {
