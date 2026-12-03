@@ -247,6 +247,50 @@ final class RitmUITests: XCTestCase {
         XCTAssertFalse(app.buttons["diary.date.next"].isEnabled)
     }
 
+    func testOverviewConsumedRemaining() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testSummary", "YES"]
+        app.launch()
+
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        let mode = app.segmentedControls["overview.mode"]
+        let consumed = app.staticTexts["overview.today.energy"]
+        let remaining = app.staticTexts["overview.remaining.energy"]
+        let values = app.descendants(matching: .any)
+        XCTAssertTrue(consumed.waitForExistence(timeout: 8))
+        XCTAssertTrue(mode.buttons["Consumed"].isSelected)
+        XCTAssertEqual(consumed.label, "1,300 kcal")
+        XCTAssertTrue(values["overview.today.protein"].label.contains("40 of 160 g"))
+        XCTAssertFalse(remaining.exists)
+        XCTAssertFalse(values["overview.remaining.protein"].exists)
+        capture("Consumed summary")
+
+        tap(mode.buttons["Remaining"])
+        XCTAssertTrue(remaining.waitForExistence(timeout: 5))
+        XCTAssertEqual(remaining.label, "1,100 kcal")
+        XCTAssertTrue(values["overview.remaining.protein"].label.contains("120 g"))
+        XCTAssertTrue(values["overview.remaining.fat"].label.contains("10 g over"))
+        XCTAssertFalse(consumed.exists)
+        XCTAssertFalse(values["overview.today.protein"].exists)
+        capture("Remaining summary")
+
+        tap(app.buttons["overview.date.previous"])
+        XCTAssertEqual(remaining.label, "No calorie target")
+        tap(app.buttons["overview.date.today"])
+        XCTAssertTrue(mode.buttons["Remaining"].isSelected)
+        XCTAssertEqual(remaining.label, "1,100 kcal")
+        tap(mode.buttons["Consumed"])
+        XCTAssertEqual(consumed.label, "1,300 kcal")
+        XCTAssertFalse(remaining.exists)
+    }
+
     func testRecordedDayStatusOnOverview() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -860,9 +904,12 @@ final class RitmUITests: XCTestCase {
         tap(app.buttons["food.save"])
         tab("Overview", in: app)
         returnToTop(app)
+        let mode = app.segmentedControls["overview.mode"]
+        tap(mode.buttons["Remaining"])
         let remaining = app.descendants(matching: .any)["overview.remaining.energy"]
         XCTAssertTrue(remaining.waitForExistence(timeout: 8))
         XCTAssertTrue(remaining.label.contains("1,600"))
+        tap(mode.buttons["Consumed"])
         reveal(app.buttons["weekly.open"], in: app)
         let openedAt = Date()
         tap(app.buttons["weekly.open"])

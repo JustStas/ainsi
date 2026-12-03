@@ -76,11 +76,9 @@ enum NutritionBudget: Equatable {
         self = value > target ? .over(value - target) : .remaining(target - value)
     }
 
-    var label: String {
-        switch self {
-        case .unknown, .remaining: return "Remaining"
-        case .over: return "Over target"
-        }
+    var isOver: Bool {
+        if case .over = self { return true }
+        return false
     }
 
     func formatted(unit: String, fractionDigits: Int = 0) -> String {
@@ -394,6 +392,8 @@ private struct DayNutritionCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var review: ReviewDay?
 
+    @State private var showRemaining = false
+
     private struct ReviewDay: Identifiable {
         let id: String
     }
@@ -410,35 +410,38 @@ private struct DayNutritionCard: View {
         let showMacros = (isToday && nutrition.status == .unresolved) || nutrition.status == .fasting
             || !nutrition.foods.isEmpty || macroTargets?.isEmpty == false
         VStack(alignment: .leading, spacing: 14) {
-            let summary = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            Picker("Nutrition view", selection: $showRemaining) {
+                Text("Consumed").tag(false)
+                Text("Remaining").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .environment(\.colorScheme, .dark)
+            .accessibilityIdentifier("overview.mode")
+
+            let summary = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
             summary {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Consumed").font(.subheadline).foregroundStyle(Theme.lime)
+                if showRemaining && target == nil {
+                    Text("No calorie target").font(.title3.bold())
+                        .accessibilityIdentifier("overview.remaining.energy")
+                } else {
+                    let value = showRemaining ? budget.formatted(unit: "") : energy.formatted()
+                    let unit = showRemaining && budget.isOver ? "kcal over" : "kcal"
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(energy.formatted()).font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        Text(value).font(.system(.largeTitle, design: .rounded, weight: .bold))
                             .monospacedDigit()
                             .contentTransition(.numericText())
-                            .animation(budgetChange, value: energy)
-                            .accessibilityLabel(energy.value == nil ? "No calorie data" : energy.formatted(unit: "kcal"))
-                            .accessibilityIdentifier("overview.today.energy")
-                        Text("kcal").font(.caption).accessibilityHidden(true)
+                            .animation(budgetChange, value: value)
+                            .accessibilityLabel(value == "—" ? "No calorie data" : "\(value) \(unit)")
+                            .accessibilityIdentifier(showRemaining ? "overview.remaining.energy" : "overview.today.energy")
+                        Text(unit).font(.subheadline).accessibilityHidden(true)
                     }
                 }
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if let target {
-                    VStack(alignment: .trailing, spacing: 5) {
-                        Text(budget.label).font(.subheadline).foregroundStyle(Theme.lime)
-                        Text(budget.formatted(unit: "kcal"))
-                            .font(.system(.title3, design: .rounded, weight: .semibold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .animation(budgetChange, value: budget)
-                            .accessibilityIdentifier("overview.remaining.energy")
-                        Text("Target \(target.formatted(.number.locale(journalLocale)))")
-                            .font(.subheadline).foregroundStyle(.white.opacity(0.9))
-                            .accessibilityLabel("\(String(target)) kcal")
-                            .accessibilityIdentifier("goal.target")
-                    }
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    Text("Target \(target.formatted(.number.locale(journalLocale))) kcal")
+                        .font(.subheadline).foregroundStyle(Theme.lime)
+                        .accessibilityLabel("\(String(target)) kcal")
+                        .accessibilityIdentifier("goal.target")
                 }
             }
             if showMacros {
@@ -459,7 +462,7 @@ private struct DayNutritionCard: View {
                 .accessibilityHint("Opens the weekly review of calories and macros.")
                 .accessibilityIdentifier("overview.setMacroTargets")
             }
-            if nutrition.foods.contains(where: { $0.sugars != nil || $0.saturatedFat != nil || $0.sodium != nil }) {
+            if !showRemaining && nutrition.foods.contains(where: { $0.sugars != nil || $0.saturatedFat != nil || $0.sodium != nil }) {
                 DisclosureGroup {
                     VStack(spacing: 12) {
                         ForEach(LabelNutrient.allCases, id: \.self) { nutrient in
@@ -515,30 +518,26 @@ private struct DayNutritionCard: View {
             let text = metric.field == \.fiber ? PortionUnit.format(value) : PortionUnit.macroGrams(value)
             return " of \(text) g"
         } ?? ""
+        let budget = NutritionBudget(intake: amount, target: grams)
+        let remaining = grams == nil ? "No target" : budget.caption(unit: metric.unit, fractionDigits: metric.fractionDigits)
         return VStack(alignment: .leading, spacing: 5) {
             Text(metric.name).font(.subheadline.weight(.medium))
-            Text(consumed + goal)
+            Text(showRemaining ? remaining : consumed + goal)
                 .font(.system(.body, design: .rounded, weight: .semibold))
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .fixedSize(horizontal: false, vertical: true)
-            if let grams, let value = amount.value {
-                if grams > 0 {
-                    ProgressView(value: min(1, max(0, value / grams)))
-                        .tint(metric.color).accessibilityHidden(true)
-                }
-                if !amount.isPartial {
-                    Text(NutritionBudget(intake: amount, target: grams).caption(unit: metric.unit, fractionDigits: metric.fractionDigits))
-                        .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.9))
-                        .contentTransition(.numericText())
-                }
+            if let grams, grams > 0, let value = amount.value, !showRemaining || !amount.isPartial {
+                let progress = min(1, max(0, value / grams))
+                ProgressView(value: showRemaining ? 1 - progress : progress)
+                    .tint(metric.color).accessibilityHidden(true)
             }
         }
         .animation(budgetChange, value: amount)
         .animation(budgetChange, value: grams)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("overview.today.\(metric.id)")
+        .accessibilityIdentifier((showRemaining ? "overview.remaining." : "overview.today.") + metric.id)
     }
 
     @ViewBuilder

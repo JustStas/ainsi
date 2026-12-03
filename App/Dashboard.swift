@@ -38,6 +38,12 @@ extension View {
         if let id = UserDefaults.standard.string(forKey:"testDiary"), UUID(uuidString:id) != nil {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(id)
             let diary = Diary(url: url)
+            if UserDefaults.standard.bool(forKey: "testSummary"), !FileManager.default.fileExists(atPath: url.path) {
+                let today = Day.key(.now)
+                let macros = MacroTargets(protein: 160, fat: 80, carbs: 260, fiber: 30)
+                _ = diary.setSettings(CoachSettings(goal: .maintain, rate: 0.2, baseline: 2400, goalWeight: nil, macroTargets: macros), today: today)
+                diary.save([Food(name: "Lunch", kcal: 1300, protein: 40, fat: 90, carbs: 40, fiber: 5)], day: today)
+            }
             if UserDefaults.standard.bool(forKey: "testRecordedYesterday"), !FileManager.default.fileExists(atPath: url.path),
                let yesterday = Day.calendar.date(byAdding: .day, value: -1, to: Date()) {
                 diary.save([Food(name: "Yesterday’s meals", kcal: 3338, protein: 128, fat: 175, carbs: 322, fiber: 26.4)],
