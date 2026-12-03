@@ -51,7 +51,7 @@ struct WeightHistory {
 struct WeightEquation {
     static let paceRange = 0.1...0.4
 
-    private static func distance(start: Double?, goal: Double?, direction: CoachGoal) -> Double? {
+    fileprivate static func distance(start: Double?, goal: Double?, direction: CoachGoal) -> Double? {
         guard let start, let goal, Coach.weightRange.contains(start), Coach.weightRange.contains(goal),
               direction != .maintain, direction == .lose ? start > goal : start < goal else { return nil }
         return abs(goal - start)
@@ -76,6 +76,47 @@ struct WeightEquation {
     static func weekBounds(start: Double?, goal: Double?, direction: CoachGoal) -> ClosedRange<Double>? {
         guard let kg = distance(start: start, goal: goal, direction: direction) else { return nil }
         return (kg / paceRange.upperBound)...(kg / paceRange.lowerBound)
+    }
+}
+
+/// The starting pace implied by the selected daily intake. A manual intake
+/// can be previewed even when it is outside the coach's adjustment limits.
+struct IntakePace {
+    private static let energy = Double(Coach.energyRange.lowerBound)...Double(Coach.energyRange.upperBound)
+    private static let kcalPerKg = 7700.0
+    private let maintenance: Double
+    private let adjustment: Double
+    let direction: CoachGoal
+    let rate: Double
+
+    init?(maintenance: Double, calories: Int) {
+        guard Self.energy.contains(maintenance), Coach.energyRange.contains(calories) else { return nil }
+        self.maintenance = maintenance
+        let delta = Double(calories) == maintenance.rounded() ? 0 : Double(calories) - maintenance
+        direction = delta == 0 ? .maintain : (delta < 0 ? .lose : .gain)
+        adjustment = abs(delta)
+        rate = adjustment * 7 / Self.kcalPerKg
+    }
+
+    func weeks(start: Double?, goal: Double?) -> Double? {
+        guard let start, rate > 0, rate <= start * 0.01,
+              let kg = WeightEquation.distance(start: start, goal: goal, direction: direction) else { return nil }
+        return kg / rate
+    }
+
+    func planRate(for goal: CoachGoal) -> Double? {
+        guard goal == direction, WeightEquation.paceRange.contains(rate),
+              adjustment <= 0.15 * maintenance else { return nil }
+        return rate
+    }
+
+    static func calories(maintenance: Double, rate: Double, direction: CoachGoal) -> Int? {
+        guard energy.contains(maintenance), rate.isFinite,
+              direction == .maintain || WeightEquation.paceRange.contains(rate) else { return nil }
+        let adjustment = direction == .maintain ? 0 : min(rate * kcalPerKg / 7, 0.15 * maintenance)
+        let target = maintenance + (direction == .lose ? -adjustment : adjustment)
+        guard energy.contains(target) else { return nil }
+        return Int((target / 10).rounded()) * 10
     }
 }
 

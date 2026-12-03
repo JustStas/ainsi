@@ -306,3 +306,62 @@ final class ForecastDragTests: XCTestCase {
         XCTAssertEqual(drag.day, 90)
     }
 }
+
+final class IntakePaceTests: XCTestCase {
+    func testCalorieChangeSolvesRateAndDurationInBothDirections() throws {
+        let loss = try XCTUnwrap(IntakePace(maintenance: 2500, calories: 2280))
+        XCTAssertEqual(loss.direction, .lose)
+        XCTAssertEqual(loss.planRate(for: .lose), 0.2)
+        XCTAssertEqual(loss.weeks(start: 77, goal: 72), 25)
+        XCTAssertNil(loss.planRate(for: .gain))
+        XCTAssertNil(loss.weeks(start: 72, goal: 77))
+        let gain = try XCTUnwrap(IntakePace(maintenance: 2500, calories: 2775))
+        XCTAssertEqual(gain.direction, .gain)
+        XCTAssertEqual(gain.planRate(for: .gain), 0.25)
+        XCTAssertEqual(gain.weeks(start: 72, goal: 77), 20)
+        XCTAssertNil(gain.weeks(start: 77, goal: 72))
+    }
+
+    func testFractionalMaintenanceAndRounding() throws {
+        let steady = try XCTUnwrap(IntakePace(maintenance: 2228.4, calories: 2228))
+        XCTAssertEqual(steady.direction, .maintain)
+        XCTAssertEqual(steady.rate, 0)
+        XCTAssertNil(steady.weeks(start: 77, goal: 72))
+        XCTAssertNil(steady.planRate(for: .maintain))
+        let change = try XCTUnwrap(IntakePace(maintenance: 2228.4, calories: 2010))
+        XCTAssertEqual(change.rate, 218.4 * 7 / 7700, accuracy: 1e-12)
+        XCTAssertEqual(IntakePace.calories(maintenance: 2228.4, rate: change.rate, direction: .lose), 2010)
+        XCTAssertEqual(IntakePace.calories(maintenance: 2500, rate: 0.25, direction: .gain), 2780)
+        XCTAssertEqual(IntakePace.calories(maintenance: 2228.4, rate: 0, direction: .maintain), 2230)
+    }
+
+    func testManualPaceCanBeDisplayedWithoutBecomingAPlan() throws {
+        let slow = try XCTUnwrap(IntakePace(maintenance: 2500, calories: 2445))
+        XCTAssertEqual(slow.weeks(start: 77, goal: 72), 100)
+        XCTAssertNil(slow.planRate(for: .lose))
+        let fast = try XCTUnwrap(IntakePace(maintenance: 2500, calories: 3050))
+        XCTAssertEqual(fast.weeks(start: 50, goal: 55), 10)
+        XCTAssertNil(fast.weeks(start: 49, goal: 55))
+        XCTAssertNil(fast.planRate(for: .gain))
+        let capped = try XCTUnwrap(IntakePace(maintenance: 2000, calories: 1670))
+        XCTAssertNil(capped.planRate(for: .lose))
+        XCTAssertEqual(IntakePace.calories(maintenance: 2000, rate: 0.3, direction: .lose), 1700)
+    }
+
+    func testInvalidEnergyWeightAndRateInputs() throws {
+        for maintenance in [1499, 5001, Double.infinity, Double.nan] {
+            XCTAssertNil(IntakePace(maintenance: maintenance, calories: 2000))
+            XCTAssertNil(IntakePace.calories(maintenance: maintenance, rate: 0.2, direction: .lose))
+        }
+        XCTAssertNil(IntakePace(maintenance: 2500, calories: 5001))
+        XCTAssertNil(IntakePace(maintenance: 2500, calories: 1499))
+        let change = try XCTUnwrap(IntakePace(maintenance: 2500, calories: 2280))
+        XCTAssertNil(change.weeks(start: nil, goal: 72))
+        XCTAssertNil(change.weeks(start: 77, goal: 77))
+        XCTAssertNil(change.weeks(start: 77, goal: .nan))
+        XCTAssertNil(change.weeks(start: .infinity, goal: 72))
+        XCTAssertNil(IntakePace.calories(maintenance: 1500, rate: 0.1, direction: .lose))
+        XCTAssertNil(IntakePace.calories(maintenance: 2500, rate: .nan, direction: .gain))
+        XCTAssertNil(IntakePace.calories(maintenance: 2500, rate: 0.5, direction: .gain))
+    }
+}

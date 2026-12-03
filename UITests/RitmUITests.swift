@@ -362,6 +362,62 @@ final class RitmUITests: XCTestCase {
         add(fixed)
     }
 
+    func testCalorieEquationLink() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        let energy = app.sliders["targets.energySlider"]
+        let plan = app.buttons["forecast.plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        let original = plan.label
+        let rate = app.textFields["goal.pace"]
+        let weeks = app.textFields["goal.weeks"]
+        let calories = app.textFields["weekly.calories"]
+        energy.adjust(toNormalizedSliderPosition: 0.60)
+        energy.adjust(toNormalizedSliderPosition: 0.20)
+        let intake = Double(calories.value as? String ?? "") ?? 0
+        XCTAssertNotEqual(intake, 2280)
+        let grams = (2500 - intake) * 7 / 7.7
+        XCTAssertEqual(Double(rate.value as? String ?? "") ?? -1, grams, accuracy: 0.01)
+        XCTAssertEqual(Double(weeks.value as? String ?? "") ?? -1, 5000 / grams, accuracy: 0.01)
+        // XCUI slider positions are approximate and can cross the 15% plan limit.
+        if (2125...2390).contains(intake) {
+            XCTAssertNotEqual(plan.label, original)
+        } else {
+            XCTAssertFalse(plan.exists)
+        }
+        func edit(_ field: XCUIElement, _ value: String) {
+            let before = rate.value as? String
+            tap(field)
+            XCTAssertEqual(rate.value as? String, before, "Focusing a rounded value must not change the pace")
+            tap(app.buttons["weekly.clearValue"])
+            field.typeText(value)
+            tap(app.buttons["weekly.keyboard.done"])
+        }
+        edit(calories, "2170")
+        XCTAssertNotEqual(plan.label, original)
+        XCTAssertEqual(rate.value as? String, "300")
+        edit(weeks, "20")
+        XCTAssertEqual(rate.value as? String, "250")
+        XCTAssertEqual(calories.value as? String, "2230")
+        edit(calories, "2500")
+        XCTAssertEqual(rate.value as? String, "0")
+        XCTAssertFalse(plan.exists)
+        edit(rate, "200")
+        XCTAssertEqual(calories.value as? String, "2280")
+        XCTAssertEqual(weeks.value as? String, "25")
+        edit(calories, "2170")
+        XCTAssertEqual(rate.value as? String, "300")
+        tap(app.buttons["weekly.apply"])
+        tap(app.buttons["goal.edit"])
+        XCTAssertTrue(rate.waitForExistence(timeout: 5))
+        XCTAssertEqual(rate.value as? String, "300")
+        XCTAssertEqual(weeks.value as? String, "16.67")
+    }
+
     func testEditableWeightEquation() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -554,9 +610,12 @@ final class RitmUITests: XCTestCase {
         let energy = app.sliders["targets.energySlider"]
         energy.adjust(toNormalizedSliderPosition: 0.40)
         XCTAssertTrue(summary.label.contains("Moving away"), summary.label)
-        XCTAssertEqual(plan.label, planDate)
+        XCTAssertFalse(plan.exists)
+        XCTAssertEqual(app.textFields["goal.weight"].value as? String, "75")
+        XCTAssertNotEqual(app.textFields["goal.pace"].value as? String, "200")
         tap(app.buttons["targets.suggested"])
         XCTAssertEqual(summary.label, original)
+        XCTAssertEqual(plan.label, planDate)
         let carb = app.buttons["weekly.highCarb"]
         reveal(carb, in: app)
         tap(carb)

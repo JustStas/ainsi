@@ -370,10 +370,10 @@ struct WeeklyReview: View {
         rateDraft = nil
         weeksDraft = nil
         showGoal = editingGoal && (settings.goalWeight == nil || settings.baseline == nil)
-        customEnergy = false
         recommendation = value.coach.target
         let start = editingGoal ? value.current : value.suggested
         calories = start.calories.map(String.init) ?? ""
+        customEnergy = start.calories != nil && start.calories != recommendation
         locked.removeAll()
         savedBasis = start.proteinBasis
         protein = ProteinTargetInput(grams: start.macros?.protein)
@@ -405,8 +405,11 @@ struct WeeklyReview: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 TextField("Set", text: Binding(get: { calories }, set: { input in
+                    guard input != calories else { return }
                     calories = input
                     customEnergy = true
+                    rateDraft = nil
+                    weeksDraft = nil
                     if let number = Int(input), Coach.energyRange.contains(number), selected != nil || !locked.isEmpty {
                         setEnergy(number, manual: true)
                     }
@@ -441,7 +444,7 @@ struct WeeklyReview: View {
             if !validCalories { Text("Enter 1,500–5,000 kcal or clear the field.").font(.footnote).foregroundStyle(.red) }
             WeightForecastView(today: today, weight: direction == .maintain ? proposal.referenceKg : startKg,
                                maintenance: maintenance, calories: daily, goal: targetWeight,
-                               direction: direction, pace: equationError == nil ? pace : 0, showPlan: $showGoal) {
+                               direction: direction, pace: forecastPace, showPlan: $showGoal) {
                 equation.id("weightEquation")
             }
             if showGoal {
@@ -483,18 +486,44 @@ struct WeeklyReview: View {
         PortionUnit.format((value * 100).rounded() / 100)
     }
 
+    // Manual calories drive a preview. Keep the original recommendation available for Reset.
+    private var intakePace: IntakePace? {
+        guard customEnergy, direction != .maintain, let daily, let maintenance else { return nil }
+        return IntakePace(maintenance: maintenance, calories: daily)
+    }
+
+    private var forecastPace: Double {
+        guard equationError == nil else { return 0 }
+        if let intakePace { return intakePace.planRate(for: direction) ?? 0 }
+        return pace
+    }
+
+    private func setEquationPace(_ newRate: Double) {
+        pace = newRate
+        customEnergy = false
+        guard let maintenance, let target = IntakePace.calories(maintenance: maintenance, rate: newRate, direction: direction) else { return }
+        recommendation = target
+        if daily != target { setEnergy(target, manual: false) }
+    }
+
     private var shownPace: String {
-        rateDraft ?? (weeksDraft != nil && equationError != nil ? "" : roundedText(pace * 1000))
+        if let rateDraft { return rateDraft }
+        if weeksDraft != nil && equationError != nil { return "" }
+        return roundedText((intakePace?.rate ?? pace) * 1000)
     }
 
     private var shownWeeks: String {
         if let weeksDraft { return weeksDraft }
-        guard equationError == nil,
-              let n = WeightEquation.weeks(start: startKg, goal: targetWeight, pace: pace, direction: direction) else { return "" }
-        return roundedText(n)
+        guard equationError == nil else { return "" }
+        if let intakePace {
+            return intakePace.weeks(start: startKg, goal: targetWeight).map(roundedText) ?? ""
+        }
+        return WeightEquation.weeks(start: startKg, goal: targetWeight, pace: pace, direction: direction)
+            .map(roundedText) ?? ""
     }
 
     private var equality: String {
+        if let intakePace, intakePace.direction != direction, rateDraft == nil && weeksDraft == nil { return "≠" }
         guard let startKg, let targetWeight, let g = decimal(shownPace), let n = decimal(shownWeeks) else { return "=" }
         return abs(abs(startKg - targetWeight) - g * n / 1000) < 1e-8 ? "=" : "≈"
     }
@@ -512,7 +541,10 @@ struct WeeklyReview: View {
         VStack(spacing: 2) {
             Text(label).font(.caption2.weight(.medium)).foregroundStyle(Theme.muted)
                 .lineLimit(1).minimumScaleFactor(0.75).accessibilityHidden(true)
-            TextField("Set", text: Binding(get: { text }, set: set))
+            TextField(field == .weeks && intakePace != nil ? "—" : "Set", text: Binding(get: { text }, set: { input in
+                // Focusing a rounded value can write the displayed string back to the binding.
+                if input != text { set(input) }
+            }))
                 .font(.system(.body, design: .rounded, weight: .bold)).monospacedDigit()
                 .minimumScaleFactor(0.7).multilineTextAlignment(.center).keyboardType(.decimalPad)
                 .focused($editingField, equals: field)
@@ -530,11 +562,11 @@ struct WeeklyReview: View {
             layout {
                 HStack(spacing: 4) {
                     equationField(.start, "Now · kg", "Starting weight in kilograms", startText) { updateEndpoint(.start, $0) }
-                    Text(direction == .gain ? "+" : "−")
+                    Text((intakePace?.direction ?? direction) == .gain ? "+" : "−")
                     equationField(.pace, "g/week", "Grams per week", shownPace) { text in
                         rateDraft = text
                         weeksDraft = nil
-                        if let grams = decimal(text), WeightEquation.paceRange.contains(grams / 1000) { pace = grams / 1000 }
+                        if let grams = decimal(text), WeightEquation.paceRange.contains(grams / 1000) { setEquationPace(grams / 1000) }
                     }
                 }
                 Text("×")
@@ -543,7 +575,7 @@ struct WeeklyReview: View {
                         weeksDraft = text
                         rateDraft = nil
                         if let n = decimal(text), let solved = WeightEquation.pace(start: startKg, goal: targetWeight, weeks: n, direction: direction) {
-                            pace = solved
+                            setEquationPace(solved)
                         }
                     }.disabled(bounds == nil)
                     Text(equality)
@@ -552,6 +584,10 @@ struct WeeklyReview: View {
             }.font(.subheadline.weight(.semibold))
             if let equationError {
                 Text(equationError).font(.footnote).foregroundStyle(.red)
+            }
+            if let intakePace, intakePace.direction == direction, intakePace.planRate(for: direction) == nil, equationError == nil {
+                Text("Estimated pace only. Your weekly plan stays unchanged.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
             }
             if planningWeight != nil {
                 HStack {
@@ -634,6 +670,10 @@ struct WeeklyReview: View {
 
     private func setEnergy(_ value: Int, manual: Bool) {
         customEnergy = manual
+        if manual {
+            rateDraft = nil
+            weeksDraft = nil
+        }
         calories = String(value)
         if let selected { apply(selected, at: value) }
         else if protein.value.isEmpty && fat.isEmpty && carbs.isEmpty { apply(.balanced, at: value) }
@@ -1047,8 +1087,10 @@ struct WeeklyReview: View {
                 "Your diary changed. Check the refreshed proposal before confirming."
             return
         }
+        var chosen = configuration
+        if let linkedRate = intakePace?.planRate(for: direction) { chosen.rate = linkedRate }
         if store.finishWeeklyReview(decision, targets: decision == .apply ? editedTargets : nil, today: today,
-                                    configuration: configuration, recordReview: !editingGoal) {
+                                    configuration: chosen, recordReview: !editingGoal) {
             dismiss()
         } else {
             saveError = store.error ?? "Your review could not be saved. Please try again."
