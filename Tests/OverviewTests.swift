@@ -17,6 +17,28 @@ final class EstimateDisplayTests: XCTestCase {
 }
 
 final class OverviewTests: XCTestCase {
+    func testEmptyTodayStartsAtZeroWithoutRecordingAFastingDay() {
+        let empty = DayNutrition(date: .now, foods: [])
+        for field: KeyPath<Food, Double?> in [\.kcal, \.protein, \.fat, \.carbs, \.fiber] {
+            XCTAssertEqual(empty.overviewAmount(field, isToday: true), .complete(0))
+            XCTAssertEqual(empty.overviewAmount(field, isToday: false), .unknown)
+            XCTAssertEqual(empty.amount(field), .unknown)
+        }
+        let energy = empty.overviewAmount(\.kcal, isToday: true)
+        XCTAssertEqual(NutritionBudget(intake: energy, target: 2200), .remaining(2200))
+        XCTAssertEqual(NutritionBudget(intake: energy, target: nil), .unknown)
+        XCTAssertFalse(empty.qualifiesForAverage)
+    }
+
+    func testOverviewPreservesMissingAndIncompleteDataToday() {
+        let skipped = DayNutrition(date: .now, foods: [], status: .notLogged)
+        XCTAssertEqual(skipped.overviewAmount(\.kcal, isToday: true), .unknown)
+        let logged = DayNutrition(date: .now, foods: [Food(kcal: 100)])
+        XCTAssertEqual(logged.overviewAmount(\.protein, isToday: true), .unknown)
+        let incomplete = DayNutrition(date: .now, foods: [Food(kcal: 0)], status: .incomplete)
+        XCTAssertEqual(incomplete.overviewAmount(\.kcal, isToday: true), .partial(0))
+    }
+
     func testPreviewReplacesEditedFoodOrHealthTotalAndKeepsPartialDay() {
         let food = Food(kcal: 400)
         var half = food

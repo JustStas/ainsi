@@ -140,3 +140,38 @@ struct WeeklyPlan: Codable, Equatable {
         return (updated, "After protein, fat and carbs share the remaining calories in their existing ratio. The fibre target stays the same.")
     }
 }
+
+/// Editable starting point for adults.
+struct MacroSuggestion: Equatable {
+    let calories: Int?
+    let basis: ProteinBasis?
+    let protein: Double
+    let fat: Double?
+    let carbs: Double?
+    let hasWeight: Bool
+
+    init?(calories: Int?, kg: Double?) {
+        let candidate = kg.map { ProteinBasis(rate: 1.6, usedKg: $0) }.flatMap { $0.isValid ? $0 : nil }
+        hasWeight = candidate != nil
+        self.calories = calories
+        guard let calories else {
+            guard let candidate else { return nil }
+            basis = candidate
+            protein = candidate.grams
+            fat = nil
+            carbs = nil
+            return
+        }
+        guard Coach.energyRange.contains(calories) else { return nil }
+        let energy = Double(calories)
+        basis = candidate.flatMap { (0.10...0.35).contains($0.grams * 4 / energy) ? $0 : nil }
+        protein = basis?.grams ?? (energy * 0.2 / 4 * 10).rounded() / 10
+        let remaining = energy - protein * 4
+        // Closest to 30% fat that leaves 45–65% for carbohydrate.
+        let lower = max(energy * 0.20, remaining - energy * 0.65)
+        let upper = min(energy * 0.35, remaining - energy * 0.45)
+        let fatEnergy = min(upper, max(lower, energy * 0.30))
+        fat = (fatEnergy / 9 * 10).rounded() / 10
+        carbs = ((remaining - fatEnergy) / 4 * 10).rounded() / 10
+    }
+}

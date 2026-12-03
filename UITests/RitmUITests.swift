@@ -380,7 +380,7 @@ final class RitmUITests: XCTestCase {
         for (field, value) in [("protein", "160"), ("fat", "60.5"), ("carbs", "220"), ("fiber", "30")] {
             let nutrient = app.descendants(matching: .any)["overview.today." + field]
             XCTAssertTrue(nutrient.label.contains("of " + value + " g"))
-            XCTAssertTrue(nutrient.label.contains("—"), "A target must not turn unknown intake into zero")
+            XCTAssertTrue(nutrient.label.contains("0 of "), "An empty day starts at zero")
         }
         tap(app.buttons["overview.date.previous"])
         XCTAssertFalse(app.descendants(matching: .any)["overview.today.protein"].exists)
@@ -766,5 +766,69 @@ extension RitmUITests {
         daily.name = "Optional nutrient totals and salt equivalent"
         daily.lifetime = .keepAlways
         add(daily)
+    }
+}
+
+extension RitmUITests {
+    func testStartWithZeroAndUseWeeklySuggestion() {
+        let app = launch()
+        let energy = app.staticTexts["overview.today.energy"]
+        XCTAssertTrue(energy.waitForExistence(timeout: 8))
+        XCTAssertEqual(energy.label, "0 kcal")
+        let protein = app.descendants(matching: .any)["overview.today.protein"]
+        XCTAssertTrue(protein.label.contains("0 g"))
+        tap(app.buttons["overview.weight.log"])
+        enter("80", into: app.textFields["weight.value"])
+        tap(app.buttons["weight.save"])
+        reveal(app.buttons["overview.setMacroTargets"], in: app)
+        tap(app.buttons["overview.setMacroTargets"])
+        enter("2200", into: app.textFields["weekly.calories"])
+        tap(app.buttons["weekly.keyboard.done"])
+        let use = app.buttons["weekly.useMacros"]
+        reveal(use, in: app)
+        tap(use)
+        XCTAssertEqual(app.textFields["weekly.protein.rate"].value as? String, "1.6")
+        XCTAssertEqual(app.textFields["weekly.fat"].value as? String, "73.3")
+        let carbs = app.textFields["weekly.carbs"]
+        if !carbs.exists { reveal(carbs, in: app) }
+        XCTAssertEqual(carbs.value as? String, "257")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Suggested macros"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(app.buttons["weekly.apply"])
+        XCTAssertTrue(energy.waitForExistence(timeout: 8))
+        XCTAssertTrue(protein.label.contains("0 of 128 g"))
+        XCTAssertTrue(app.descendants(matching: .any)["overview.today.fat"].label.contains("0 of 73.3 g"))
+        XCTAssertTrue(app.descendants(matching: .any)["overview.today.carbs"].label.contains("0 of 257 g"))
+        let zero = XCTAttachment(screenshot: app.screenshot())
+        zero.name = "Zero today"
+        zero.lifetime = .keepAlways
+        add(zero)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(protein.waitForExistence(timeout: 8))
+        XCTAssertTrue(protein.label.contains("0 of 128 g"))
+    }
+
+    func testGoalSuggestionUsesCalorieGoalWithNoWeight() {
+        let app = launch()
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
+        tap(app.buttons["Lose"])
+        enter("2200", into: app.textFields["goal.baseline"])
+        tap(app.buttons["goal.keyboard.done"])
+        let use = app.buttons["goal.useMacros"]
+        reveal(use, in: app)
+        tap(use)
+        XCTAssertEqual(app.textFields["goal.protein"].value as? String, "99")
+        XCTAssertEqual(app.textFields["goal.fat"].value as? String, "66")
+        let carbs = app.textFields["goal.carbs"]
+        reveal(carbs, in: app)
+        XCTAssertEqual(carbs.value as? String, "247.5")
+        tap(app.buttons["goal.save"])
+        let protein = app.descendants(matching: .any)["overview.today.protein"]
+        XCTAssertTrue(protein.waitForExistence(timeout: 8))
+        XCTAssertTrue(protein.label.contains("0 of 99 g"))
     }
 }

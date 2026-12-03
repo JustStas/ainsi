@@ -307,6 +307,7 @@ struct GoalEditor: View {
     @State private var carbs: String
     @State private var fiber: String
     @State private var reviewWeekday: Int
+    @State private var selectedSplit: MacroSuggestion?
     @State private var saveError: String?
     @FocusState private var editingField: Field?
 
@@ -331,6 +332,23 @@ struct GoalEditor: View {
         let targets = MacroTargets(protein: MacroTargets.parse(protein), fat: MacroTargets.parse(fat),
                                    carbs: MacroTargets.parse(carbs), fiber: MacroTargets.parse(fiber))
         return targets.isEmpty ? nil : targets
+    }
+
+    private var draftSettings: CoachSettings {
+        var settings = store.settings
+        settings.goal = goal
+        settings.rate = rate
+        settings.baseline = Int(baseline)
+        settings.goalWeight = goal == .maintain ? nil : parseWeight(weight)
+        settings.macroTargets = macroTargets
+        settings.reviewWeekday = reviewWeekday
+        return settings
+    }
+
+    private var split: MacroSuggestion? {
+        let day = Day.key(.now)
+        return MacroSuggestion(calories: store.goalCalories(for: draftSettings, today: day),
+                               kg: ProteinBasis.referenceKg(weights: store.weights, today: day))
     }
 
     private var validBaseline: Bool { baseline.isEmpty || Coach.energyRange.contains(Int(baseline) ?? 0) }
@@ -379,8 +397,20 @@ struct GoalEditor: View {
                      : "Enter a whole number between 1,500 and 5,000 or leave it blank.")
             }
             Section {
+                if validWeight && validBaseline {
+                    MacroSuggestionRow(suggestion: split, prefix: "goal") { value in
+                        editingField = nil
+                        selectedSplit = value
+                        protein = PortionUnit.format(value.protein)
+                        if let f = value.fat, let c = value.carbs {
+                            fat = PortionUnit.format(f)
+                            carbs = PortionUnit.format(c)
+                        }
+                    }
+                }
                 macroField("Protein, g", text: $protein, field: .protein)
-                if let basis = store.targets(on: Day.key(.now))?.proteinBasis {
+                if let basis = selectedSplit == nil ? store.targets(on: Day.key(.now))?.proteinBasis : selectedSplit?.basis,
+                   basis.grams == macroTargets?.protein {
                     Text("Protein uses \(PortionUnit.format(basis.rate)) g/kg. Saving a different gram value turns off g/kg. To change the rate, open Weekly review.")
                         .font(.footnote).foregroundStyle(Theme.muted)
                         .accessibilityIdentifier("goal.protein.basis")
@@ -432,14 +462,8 @@ struct GoalEditor: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    var settings = store.settings
-                    settings.goal = goal
-                    settings.rate = rate
-                    settings.baseline = Int(baseline)
-                    settings.goalWeight = goal == .maintain ? nil : parseWeight(weight)
-                    settings.macroTargets = macroTargets
-                    settings.reviewWeekday = reviewWeekday
-                    if store.setSettings(settings) {
+                    let suggestion = selectedSplit.flatMap { $0.protein == macroTargets?.protein ? $0 : nil }
+                    if store.setSettings(draftSettings, suggestion: suggestion) {
                         dismiss()
                     } else {
                         saveError = store.error ?? "Your goal could not be saved. Please try again."

@@ -126,6 +126,12 @@ struct DayNutrition: Identifiable {
         return total.complete && status != .incomplete ? .complete(total.value) : .partial(total.value)
     }
 
+    // Today's running count starts at zero without recording a fast in the weekly history.
+    func overviewAmount(_ field: KeyPath<Food, Double?>, isToday: Bool) -> NutrientAmount {
+        if isToday && status == .unresolved && foods.isEmpty { return .complete(0) }
+        return amount(field)
+    }
+
     func reportingCount(_ field: KeyPath<Food, Double?>) -> Int {
         foods.reduce(0) { $0 + ($1[keyPath: field] == nil ? 0 : 1) }
     }
@@ -406,9 +412,10 @@ private struct DayNutritionCard: View {
     private var budgetChange: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.25) }
 
     var body: some View {
-        let energy = nutrition.amount(\.kcal)
+        let energy = nutrition.overviewAmount(\.kcal, isToday: isToday)
         let budget = NutritionBudget(intake: energy, target: target.map(Double.init))
-        let showMacros = nutrition.status == .fasting || !nutrition.foods.isEmpty || macroTargets?.isEmpty == false
+        let showMacros = (isToday && nutrition.status == .unresolved) || nutrition.status == .fasting
+            || !nutrition.foods.isEmpty || macroTargets?.isEmpty == false
         VStack(alignment: .leading, spacing: 14) {
             let summary = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
             summary {
@@ -508,7 +515,7 @@ private struct DayNutritionCard: View {
     }
 
     private func macro(_ metric: NutritionMetric) -> some View {
-        let amount = nutrition.amount(metric.field)
+        let amount = nutrition.overviewAmount(metric.field, isToday: isToday)
         let grams = metric.targetField.flatMap { macroTargets?[keyPath: $0] }
         let consumed = amount.formatted(unit: grams == nil ? "g" : "", fractionDigits: 1)
         let goal = grams.map { " of \(PortionUnit.format($0)) g" } ?? ""

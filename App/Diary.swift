@@ -484,8 +484,16 @@ enum DayLogStatus: String, Codable {
         }
     }
 
+    func goalCalories(for value: CoachSettings, today: String) -> Int? {
+        let current = targets(on: today)?.calories
+        let changed = value.goal != settings.goal || value.rate != settings.rate ||
+            value.baseline != settings.baseline || value.goalWeight != settings.goalWeight
+        guard changed || weeklyPlan == nil else { return current }
+        return initialTargets(today: today, settings: value).calories ?? current
+    }
+
     @discardableResult
-    func setSettings(_ value: CoachSettings, today: String = Day.key(.now)) -> Bool {
+    func setSettings(_ value: CoachSettings, today: String = Day.key(.now), suggestion: MacroSuggestion? = nil) -> Bool {
         guard validPlanDate(today) else { return false }
         guard DailyTargets(calories: value.baseline, macros: value.macroTargets).isValid,
               value.rate.isFinite, value.goal == .maintain || (0.1...0.4).contains(value.rate),
@@ -498,15 +506,19 @@ enum DayLogStatus: String, Codable {
         value.reviewWeekday = resolvedWeekday(value, today: today)
         var plan = weeklyPlan ?? initialPlan(today: today, settings: value)
         var targets = plan.targets(on: today) ?? DailyTargets()
-        let calorieSettingsChanged = value.goal != settings.goal || value.rate != settings.rate ||
-            value.baseline != settings.baseline || value.goalWeight != settings.goalWeight
-        if calorieSettingsChanged {
-            // An unavailable estimate must not clear a previously accepted calorie target.
-            targets.calories = initialTargets(today: today, settings: value).calories ?? targets.calories
-        }
+        targets.calories = goalCalories(for: value, today: today)
         if value.macroTargets != settings.macroTargets {
             if value.macroTargets?.protein != targets.macros?.protein { targets.proteinBasis = nil }
             targets.macros = value.macroTargets
+        }
+        if let suggestion {
+            guard suggestion.protein == targets.macros?.protein,
+                  suggestion.basis == nil || suggestion.basis?.usedKg == ProteinBasis.referenceKg(weights: weights, today: today) else {
+                error = "Your weight or protein target changed. Check the suggestion again."
+                return false
+            }
+            // An explicit fixed split also replaces a rate that yields the same grams.
+            targets.proteinBasis = suggestion.basis
         }
         plan.setTargets(targets, on: today)
         if value.reviewWeekday != settings.reviewWeekday {

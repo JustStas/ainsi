@@ -277,6 +277,17 @@ struct WeeklyReview: View {
         Section {
             targetField("Calories, kcal", current: proposal.current.calories.map(String.init),
                         text: $calories, field: .calories)
+            if validCalories {
+                MacroSuggestionRow(suggestion: MacroSuggestion(calories: Int(calorieInput), kg: proposal.referenceKg),
+                                   prefix: "weekly") { split in
+                    editingField = nil
+                    protein = ProteinTargetInput(grams: split.protein, rate: split.basis?.rate)
+                    if let f = split.fat, let c = split.carbs {
+                        fat = PortionUnit.format(f)
+                        carbs = PortionUnit.format(c)
+                    }
+                }
+            }
             VStack(alignment: .leading, spacing: 6) {
                 targetField(perKg ? "Protein, g/kg" : "Protein, g/day",
                             current: grams(perKg ? proposal.current.proteinBasis?.rate : proposal.current.macros?.protein),
@@ -519,6 +530,93 @@ struct WeeklyReview: View {
             dismiss()
         } else {
             saveError = store.error ?? "Your review could not be saved. Please try again."
+        }
+    }
+}
+
+struct MacroSuggestionRow: View {
+    let suggestion: MacroSuggestion?
+    let prefix: String
+    let use: (MacroSuggestion) -> Void
+    @State private var explaining = false
+
+    var body: some View {
+        if let suggestion {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(suggestion.calories.map { "Suggested split · \($0) kcal" } ?? "Suggested protein")
+                        .font(.subheadline.bold())
+                    Spacer()
+                    Button { explaining = true } label: {
+                        Image(systemName: "info.circle").frame(minWidth: 36, minHeight: 36)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("How macro suggestions work")
+                }
+                .sheet(isPresented: $explaining) { explanation }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) { numbers(suggestion) }.fixedSize()
+                    VStack(alignment: .leading, spacing: 10) { numbers(suggestion) }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(prefix + ".suggestedMacros")
+                Text(detail(suggestion)).font(.footnote).foregroundStyle(Theme.muted)
+                Button(suggestion.calories == nil ? "Use protein target" : "Use suggested split") { use(suggestion) }
+                    .font(.subheadline.bold())
+                    .ritmActionStyle()
+                    .accessibilityIdentifier(prefix + ".useMacros")
+            }
+            .padding(.bottom, 4)
+            .listRowBackground(Theme.accent.opacity(0.07))
+        } else {
+            Text("Set daily calories for a suggested split, or log a weight for a protein target.")
+                .font(.footnote).foregroundStyle(Theme.muted)
+        }
+    }
+
+    @ViewBuilder private func numbers(_ value: MacroSuggestion) -> some View {
+        metric("Protein", value.protein)
+        if let fat = value.fat, let carbs = value.carbs {
+            metric("Fat", fat)
+            metric("Carbs", carbs)
+        }
+    }
+
+    private func metric(_ title: String, _ amount: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(Theme.muted)
+            Text(PortionUnit.format(amount) + " g").font(.headline).monospacedDigit()
+        }
+    }
+
+    private func detail(_ value: MacroSuggestion) -> String {
+        if let basis = value.basis {
+            let description = "1.6 g/kg × " + PortionUnit.format(basis.usedKg) + " kg (7-day average)."
+            return value.calories == nil ? description + " Set calories for fat and carbs." : description
+        }
+        return value.hasWeight
+            ? "1.6 g/kg falls outside 10–35% of calories. This option uses 20% for protein."
+            : "No weight in the past 7 days. This option uses 20% of calories for protein."
+    }
+
+    private var explanation: some View {
+        NavigationStack {
+            List {
+                Section("Protein") {
+                    Text("1.6 g/kg is a starting point for healthy adults who train for strength. We use the mean of your recorded weights over the last 7 days, including today.")
+                    Text("Without a recent weight, or if that amount falls outside 10–35% of your calories, we suggest 20% as a fixed target in grams.")
+                    Link("Morton et al. · Resistance training review", destination: URL(string: "https://pubmed.ncbi.nlm.nih.gov/28698222/")!)
+                }
+                Section("Fat and carbs") {
+                    Text("We start with 30% of calories from fat and adjust within 20–35% so carbs supply 45–65%. We use about 4 kcal per gram of protein or carbs and 9 per gram of fat. Fibre stays unchanged.")
+                    Link("Health Canada · Adult reference ranges", destination: URL(string: "https://www.canada.ca/en/health-canada/services/food-nutrition/healthy-eating/dietary-reference-intakes/tables/reference-values-macronutrients.html")!)
+                }
+                Text("These are editable starting points for adults aged 19 and over. Follow your clinician’s advice if you have specific dietary needs.")
+                    .font(.footnote)
+            }
+            .navigationTitle("Macro suggestions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { explaining = false } }
         }
     }
 }

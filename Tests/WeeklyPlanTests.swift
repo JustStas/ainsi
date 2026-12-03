@@ -41,6 +41,44 @@ final class ProteinTargetInputTests: XCTestCase {
 @MainActor final class WeeklyPlanTests: XCTestCase {
     private let today = "2026-12-02"
 
+    func testPreviewUsesActualGoalAndSavesConfirmedRateOnly() throws {
+        try withDiary { diary, url in
+            diary.setWeight(80, day: today)
+            var settings = diary.settings
+            settings.baseline = 2200
+            settings.goal = .lose
+            settings.rate = 0.2
+            XCTAssertEqual(diary.goalCalories(for: settings, today: today), 1980)
+            XCTAssertNil(diary.targets(on: today)?.macros)
+            let basis = ProteinBasis(rate: 1.6, usedKg: 80)
+            settings.macroTargets = MacroTargets(protein: 128, fat: 66, carbs: 218.5)
+            XCTAssertTrue(diary.setSettings(settings, today: today, suggestion: MacroSuggestion(calories: 1980, kg: 80)))
+            let loaded = Diary(url: url)
+            XCTAssertEqual(loaded.targets(on: today)?.proteinBasis, basis)
+            XCTAssertEqual(loaded.targets(on: today)?.calories, 1980)
+            diary.setWeight(81, day: today)
+            XCTAssertFalse(diary.setSettings(settings, today: today, suggestion: MacroSuggestion(calories: 1980, kg: 80)))
+            XCTAssertEqual(diary.targets(on: today)?.proteinBasis, basis)
+        }
+    }
+
+    func testFixedSuggestionReplacesAnEqualFrozenRate() throws {
+        try withDiary { diary, url in
+            diary.setWeight(75, day: today)
+            let targets = DailyTargets(calories: 2400, macros: MacroTargets(protein: 120, fat: 80, carbs: 300),
+                                       proteinBasis: ProteinBasis(rate: 1.6, usedKg: 75))
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: targets, today: today))
+            let later = "2026-12-10"
+            let fixed = try XCTUnwrap(MacroSuggestion(calories: 2400, kg: nil))
+            XCTAssertEqual(fixed.protein, 120)
+            XCTAssertTrue(diary.setSettings(diary.settings, today: later, suggestion: fixed))
+            let loaded = Diary(url: url)
+            XCTAssertNil(loaded.targets(on: later)?.proteinBasis)
+            XCTAssertEqual(loaded.targets(on: later)?.macros?.protein, 120)
+            XCTAssertEqual(loaded.targets(on: today)?.proteinBasis, targets.proteinBasis)
+        }
+    }
+
     func testChangingAbsoluteProteinInGoalEditorDisablesOnlyFutureRateTargets() throws {
         try withDiary { diary, url in
             diary.setWeight(80, day: today)
@@ -463,5 +501,46 @@ final class ProteinTargetInputTests: XCTestCase {
             try Data(json.utf8).write(to: url)
         }
         try run(Diary(url: url), url)
+    }
+}
+
+final class MacroSuggestionTests: XCTestCase {
+    func testUsesWeightAndBalancesCalories() throws {
+        let value = try XCTUnwrap(MacroSuggestion(calories: 2200, kg: 80))
+        XCTAssertEqual(value.basis, ProteinBasis(rate: 1.6, usedKg: 80))
+        XCTAssertEqual(value.protein, 128)
+        XCTAssertEqual(value.fat, 73.3)
+        XCTAssertEqual(value.carbs, 257)
+        XCTAssertNil(MacroSuggestion(calories: nil, kg: nil))
+        XCTAssertNil(MacroSuggestion(calories: 1499, kg: 80))
+        let only = try XCTUnwrap(MacroSuggestion(calories: nil, kg: 75))
+        XCTAssertEqual(only.protein, 120)
+        XCTAssertNil(only.fat)
+        XCTAssertNil(only.carbs)
+    }
+
+    func testUsesExplicitGramAlternativeForMissingOrOutlyingWeights() throws {
+        for kg: Double? in [nil, 350, 35, .nan] {
+            let result = try XCTUnwrap(MacroSuggestion(calories: 2500, kg: kg))
+            XCTAssertNil(result.basis)
+            XCTAssertEqual(result.protein, 125)
+            XCTAssertEqual(result.carbs, 312.5)
+        }
+    }
+
+    func testSuggestedSplitStaysWithinAdultRangesAllowingRounding() throws {
+        for kcal in stride(from: 1500, through: 5000, by: 25) {
+            for kg in stride(from: 35, through: 350, by: 3) {
+                let value = try XCTUnwrap(MacroSuggestion(calories: kcal, kg: Double(kg)))
+                let p = value.protein * 4
+                let f = try XCTUnwrap(value.fat) * 9
+                let c = try XCTUnwrap(value.carbs) * 4
+                let total = Double(kcal)
+                XCTAssertEqual(p + f + c, total, accuracy: 0.7)
+                XCTAssertTrue((0.099...0.351).contains(p / total))
+                XCTAssertTrue((0.199...0.351).contains(f / total))
+                XCTAssertTrue((0.449...0.651).contains(c / total))
+            }
+        }
     }
 }
