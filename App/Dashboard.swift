@@ -65,6 +65,7 @@ extension View {
 }
 
 struct Home: View {
+    @EnvironmentObject private var store: Diary
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var auth = Auth.shared
     @State private var tab = HomeTab.overview
@@ -77,7 +78,7 @@ struct Home: View {
     }
 
     private enum Sheet: Identifiable {
-        case login, calendar, health, edit(Food, day: String)
+        case login, calendar, health, edit(Food, day: String), repeatFood(Food, day: String)
 
         var id: String {
             switch self {
@@ -85,15 +86,20 @@ struct Home: View {
             case .login: return "login"
             case .health: return "health"
             case .edit(let food, _): return food.id.uuidString
+            case .repeatFood(let food, _): return "repeat-" + food.id.uuidString
             }
         }
     }
 
     var body: some View {
         tabs
+        .task(id: Day.key(today)) { store.preparePlan(today: Day.key(today)) }
         .sheet(item: $screen) { sheet in
             switch sheet {
-            case .edit(let food, let day): Capture(day: day, manual: true, editing: food)
+            case .edit(let food, let day):
+                Capture(day: day, manual: true, editing: food, onLoggedDay: { date = Day.date($0) })
+            case .repeatFood(let food, let day):
+                Capture(day: day, manual: false, reusing: food, onLoggedDay: { date = Day.date($0) })
             case .login: LoginScreen()
             case .health: HealthScreen()
             case .calendar:
@@ -147,7 +153,8 @@ struct Home: View {
 
     private var overviewPage: some View {
         NavigationStack {
-            OverviewScreen(today: today, selectedDate: $date, onCalendar: { screen = .calendar })
+            OverviewScreen(today: today, selectedDate: $date, onCalendar: { screen = .calendar },
+                           onDiary: { tab = .diary }, onAdd: { tab = .add })
                 .navigationTitle("Overview")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { integrations }
@@ -157,7 +164,8 @@ struct Home: View {
     private var diaryPage: some View {
         NavigationStack {
             DiaryScreen(date: $date, today: today, onCalendar: { screen = .calendar },
-                        onAdd: { tab = .add }, onEdit: { screen = .edit($0, day: Day.key(date)) })
+                        onAdd: { tab = .add }, onEdit: { screen = .edit($0, day: Day.key(date)) },
+                        onRepeat: { screen = .repeatFood($0, day: Day.key(today)) })
                 .navigationTitle("Diary")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { integrations }
@@ -165,7 +173,8 @@ struct Home: View {
     }
 
     private var addPage: some View {
-        Capture(day: Day.key(date), manual: false, embedded: true, onSaved: { tab = .diary })
+        Capture(day: Day.key(date), manual: false, embedded: true,
+                onLoggedDay: { date = Day.date($0) }, onSaved: { tab = .diary })
     }
 
     @ToolbarContentBuilder
@@ -310,6 +319,7 @@ private struct DiaryScreen: View {
     let onCalendar: () -> Void
     let onAdd: () -> Void
     let onEdit: (Food) -> Void
+    let onRepeat: (Food) -> Void
 
     private var day: String { Day.key(date) }
 
@@ -362,13 +372,11 @@ private struct DiaryScreen: View {
         return Button {
             moveWeek(direction)
         } label: {
-            Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
-                .font(.subheadline.bold())
-                .frame(minWidth: 20, minHeight: 24)
+            Image(systemName: direction < 0 ? "chevron.left.2" : "chevron.right.2")
+                .font(.caption.bold()).frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
-        .ritmActionStyle()
+        .buttonStyle(.plain)
         .disabled(candidate == nil)
         .accessibilityLabel(direction < 0 ? "Previous week" : "Next week")
         .accessibilityIdentifier(direction < 0 ? "diary.week.previous" : "diary.week.next")
@@ -385,6 +393,7 @@ private struct DiaryScreen: View {
         let selected = calendar.isDate(day, inSameDayAs: date)
         let future = day > today
         let current = calendar.isDate(day, inSameDayAs: today)
+        let status = store.logStatus(Day.key(day))
         return Button { date = day } label: {
             VStack(spacing: 5) {
                 Text(day.formatted(.dateTime.weekday(.abbreviated).locale(journalLocale)))
@@ -392,6 +401,9 @@ private struct DiaryScreen: View {
                     .foregroundStyle(selected ? .white.opacity(0.85) : Theme.muted)
                 Text(day.formatted(.dateTime.day().locale(journalLocale)))
                     .font(.system(.headline, design: .rounded))
+                Circle().fill(selected ? Theme.lime : Theme.accent)
+                    .frame(width: 5, height: 5)
+                    .opacity(status == .recorded || status == .incomplete ? 1 : 0)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(selected ? .white : Theme.ink)
@@ -401,6 +413,7 @@ private struct DiaryScreen: View {
         .buttonStyle(.plain)
         .disabled(future)
         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(journalLocale)))
+        .accessibilityValue(status == .recorded ? "Food logged" : status == .incomplete ? "Incomplete" : status == .fasting ? "Fasting" : "No entries")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("diary.day.\(Day.key(day))")
     }
@@ -500,6 +513,11 @@ private struct DiaryScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("diary.food")
+        .contextMenu {
+            Button("Edit entry", systemImage: "pencil") { onEdit(food) }
+            Button("Repeat today", systemImage: "plus.square.on.square") { onRepeat(food) }
+            FavouriteButton(food: food)
+        }
     }
 
     private var incompleteToggle: some View {

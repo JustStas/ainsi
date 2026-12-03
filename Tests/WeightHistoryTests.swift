@@ -2,6 +2,17 @@ import XCTest
 @testable import Ritm
 
 final class WeightHistoryTests: XCTestCase {
+    func testLongerChartKeepsTheSameRecentAverageAndWeekComparison() {
+        let measurements = ["2026-10-02": 82.0, "2026-11-22": 80.0, "2026-11-30": 79.5]
+        let short = WeightHistory(weights: measurements, through: "2026-12-02")
+        let long = WeightHistory(weights: measurements, through: "2026-12-02", range: .quarter)
+        XCTAssertEqual(long.days.count, 90)
+        XCTAssertEqual(long.days.last?.average, short.days.last?.average)
+        XCTAssertEqual(short.weeklyDifference, -0.5)
+        XCTAssertEqual(long.weeklyDifference, -0.5)
+        XCTAssertNil(WeightHistory(weights: ["2026-12-02": 80], through: "2026-12-02").weeklyDifference)
+        XCTAssertNil(WeightHistory(weights: ["2026-11-22": 80], through: "2026-12-02").weeklyDifference)
+    }
     func testAverageFollowsChangesInTheMeasurements() {
         let history = WeightHistory(weights: [
             "2026-03-23": 80, "2026-03-24": 90, "2026-03-25": 76, "2026-03-26": 98

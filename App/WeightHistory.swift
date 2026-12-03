@@ -1,6 +1,7 @@
 import Foundation
 
 struct WeightHistory {
+    enum Range: Int { case month = 29, quarter = 90 }
     struct DayValue: Identifiable {
         let day: String
         let weight: Double?
@@ -18,10 +19,15 @@ struct WeightHistory {
     let days: [DayValue]
     let segments: [Segment]
 
-    init(weights: [String: Double], through: String) {
+    var weeklyDifference: Double? {
+        guard let current = days.last?.average, let previous = days.dropLast(7).last?.average else { return nil }
+        return current - previous
+    }
+
+    init(weights: [String: Double], through: String, range: Range = .month) {
         let calendar = Day.calendar
         let last = Day.date(through)
-        let visibleDays = 29
+        let visibleDays = range.rawValue
         let previousDaysInAverage = 6
         let firstOffset = -(visibleDays - 1 + previousDaysInAverage)
         let keys = (firstOffset...0).compactMap { offset in

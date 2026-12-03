@@ -1,6 +1,6 @@
 import Foundation
 
-struct FoodDraft: Identifiable {
+struct FoodDraft: Identifiable, Codable, Equatable {
     let original: Food
     var id: UUID { original.id }
     var name: String
@@ -20,7 +20,11 @@ struct FoodDraft: Identifiable {
     }
 
     // The editor rounds display text. Keep its exact value until the user edits it.
-    private var convertedAmount: (multiplier: Double, baseline: Double)?
+    private struct Amount: Codable, Equatable {
+        let multiplier: Double
+        let baseline: Double
+    }
+    private var convertedAmount: Amount?
 
     var percent: String {
         get { unit == .percent ? quantity : Self.format(consumedMultiplier.map { $0 * 100 }) }
@@ -52,7 +56,7 @@ struct FoodDraft: Identifiable {
         }.first ?? (.percent, 100)
         unit = selection.0
         quantity = Self.format(selection.1 * item.multiplier)
-        convertedAmount = (item.multiplier, selection.1)
+        convertedAmount = Amount(multiplier: item.multiplier, baseline: selection.1)
     }
 
     static func format(_ value: Double?) -> String {
@@ -122,7 +126,7 @@ struct FoodDraft: Identifiable {
         guard amount.isFinite, amount > 0 else { return false }
         unit = next
         quantity = Self.format(amount)
-        convertedAmount = (multiplier, baseline)
+        convertedAmount = Amount(multiplier: multiplier, baseline: baseline)
         return true
     }
 

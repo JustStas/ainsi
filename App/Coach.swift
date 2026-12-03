@@ -38,16 +38,17 @@ struct CoachSettings: Codable, Equatable {
     var baseline: Int?
     var goalWeight: Double?
     var macroTargets: MacroTargets?
+    var reviewWeekday: Int?
 }
 
-struct WeightPoint: Identifiable {
+struct WeightPoint: Identifiable, Codable, Equatable {
     let day: String
     let offset: Int
     let kg: Double
     var id: String { day }
 }
 
-struct CoachResult {
+struct CoachResult: Codable, Equatable {
     var target: Int?
     var isAdaptive = false
     var points: [WeightPoint] = []

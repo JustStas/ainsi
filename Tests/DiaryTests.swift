@@ -2,6 +2,27 @@ import XCTest
 @testable import Ritm
 
 @MainActor final class DiaryTests: XCTestCase {
+    func testMoveUpdatesTheSameHealthIdentityAndClearsDestinationFast() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = Diary(url: url)
+        store.setHealthSettings(HealthSettings(enabled: true))
+        var item = Food(name: "Lunch", kcal: 600)
+        store.save([item], day: "2026-12-01")
+        let first = try XCTUnwrap(store.healthPendingWrites.first)
+        store.setLogStatus(.fasting, day: "2026-12-02")
+        item.multiplier = 0.5
+        store.save([item], day: "2026-12-02", movingFrom: "2026-12-01")
+        let restored = Diary(url: url)
+        XCTAssertEqual(restored.logStatus("2026-12-01"), .unresolved)
+        XCTAssertEqual(restored.logStatus("2026-12-02"), .recorded)
+        XCTAssertEqual(restored.foods("2026-12-02"), [item])
+        let pending = try XCTUnwrap(restored.healthPendingWrites.first)
+        XCTAssertEqual(pending.id, first.id)
+        XCTAssertGreaterThan(pending.version, first.version)
+        XCTAssertEqual(pending.date, Day.date("2026-12-02"))
+        XCTAssertEqual(pending.value, 300)
+    }
     func testMacroTargetsPersistThroughRelaunchUnrelatedGoalEditsAndClearing() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

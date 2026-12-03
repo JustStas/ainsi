@@ -8,19 +8,18 @@ struct Capture: View {
     let day: String
     let manual: Bool
     let editing: Food?
+    let reusing: Food?
     let embedded: Bool
+    let onLoggedDay: ((String) -> Void)?
     let onSaved: (() -> Void)?
 
     @EnvironmentObject private var store: Diary
     @ObservedObject private var auth = Auth.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var drafts: [FoodDraft]
     @State private var summary = ""
-    private struct Photo: Identifiable {
-        let id = UUID()
-        let image: UIImage
-    }
-    @State private var photos: [Photo] = []
+    @State private var photos: [CapturePhoto] = []
     @State private var cameraImage: UIImage?
     @State private var selected: [PhotosPickerItem] = []
     @State private var loadingPhotos = false
@@ -36,61 +35,99 @@ struct Capture: View {
     @State private var showingCamera = false
     @State private var showingLogin = false
     @State private var showingManual = false
+    @State private var showingRecents = false
+    @State private var showingPrivacy = false
     @State private var showingRestaurant = false
     @State private var confirmingDelete = false
     @State private var error: String?
     @State private var task: Task<Void, Never>?
 
-    init(day: String, manual: Bool, editing: Food? = nil, embedded: Bool = false, onSaved: (() -> Void)? = nil) {
+    private enum Recovery { case unchecked, ready, offered, unreadable }
+    @State private var recovery = Recovery.unchecked
+    @State private var lastStored: CaptureDraft?
+    @State private var draftDay: String?
+    @State private var pickingDay = false
+    @State private var confirmingDiscard = false
+    @State private var confirmingBack = false
+    @State private var confirmingClose = false
+    @State private var pendingWrite: Task<Void, Never>?
+    @State private var draftWriteFailed = false
+
+    init(day: String, manual: Bool, editing: Food? = nil, reusing: Food? = nil, embedded: Bool = false,
+         onLoggedDay: ((String) -> Void)? = nil, onSaved: (() -> Void)? = nil) {
         self.day = day
         self.manual = manual
         self.editing = editing
+        self.reusing = reusing
         self.embedded = embedded
+        self.onLoggedDay = onLoggedDay
         self.onSaved = onSaved
-        _drafts = State(initialValue: manual || editing != nil ? [FoodDraft(editing ?? Food())] : [])
+        let initialFood = editing ?? reusing.map(RecentFoods.repeatFood)
+        let draft = manual || initialFood != nil ? FoodDraft(initialFood ?? Food()) : nil
+        _initialDraft = State(initialValue: draft)
+        _drafts = State(initialValue: draft.map { [$0] } ?? [])
     }
 
     private var reviewing: Bool { !drafts.isEmpty }
+    private var loggingDay: String { draftDay ?? day }
+    private var hasSheetChanges: Bool {
+        guard !embedded, let first = drafts.first else { return false }
+        return loggingDay != day || drafts.count > 1 || first != initialDraft
+    }
+    @State private var initialDraft: FoodDraft?
+    private var needsRecovery: Bool { embedded && recovery != .ready }
     private var title: String {
         if editing != nil { return "Edit food" }
+        if drafts.count > 1 { return "Review foods" }
+        if reusing != nil { return "Review food" }
         if manual { return "New food" }
         return reviewing ? "Review foods" : "Add food"
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    if embedded {
-                        Label("Logging for " + Day.date(day).formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "en_GB"))), systemImage: "calendar")
-                            .font(.subheadline).foregroundStyle(Theme.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("scan.day")
-                    }
-                    if reviewing { review } else { choosePhoto }
-                }.padding()
-            }
-            .id(reviewing)
+            content
             .scrollDismissesKeyboard(.interactively)
             .disabled(task != nil)
             .background(Theme.bg)
             .foregroundStyle(Theme.ink)
-            .captureActionBar { footer }
+            .captureActionBar { if !needsRecovery { footer } }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if !embedded { Button("Close") { dismiss() } }
+                    if !embedded {
+                        Button("Close") {
+                            if hasSheetChanges { confirmingClose = true } else { dismiss() }
+                        }
+                        .accessibilityIdentifier("food.close")
+                        .alert("Discard unsaved changes?", isPresented: $confirmingClose) {
+                            Button("Discard changes", role: .destructive) { dismiss() }
+                            Button("Keep editing", role: .cancel) {}
+                        }
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    if embedded && (!photos.isEmpty || !note.isEmpty || reviewing) {
-                        Button("Clear", action: resetDraft).accessibilityIdentifier("scan.clear")
+                    if embedded && !needsRecovery && !snapshot.isEmpty {
+                        Button("Clear") { confirmingDiscard = true }
+                            .accessibilityIdentifier("scan.clear")
+                            .confirmationDialog("Discard the entire draft?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+                                Button("Discard draft", role: .destructive, action: resetDraft)
+                            }
                     }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done", action: hideKeyboard)
+                    Button("Done") { hideKeyboard(); checkpoint() }
                 }
+            }
+            .sheet(isPresented: $pickingDay) {
+                JournalCalendarPicker(date: Binding(get: { Day.date(reviewing ? loggingDay : day) }, set: { date in
+                    let key = Day.key(date)
+                    draftDay = snapshot.isEmpty ? nil : key
+                    if embedded { onLoggedDay?(key) }
+                }), today: Day.calendar.startOfDay(for: Date()), identifier: "scan.picker",
+                   onClose: { pickingDay = false })
             }
             .sheet(isPresented: $pickingPlace) {
                 Nearby { place in
@@ -111,20 +148,23 @@ struct Capture: View {
             }
             .sheet(isPresented: $showingLogin) { LoginScreen() }
             .sheet(isPresented: $showingManual) {
-                Capture(day: day, manual: true, onSaved: {
+                Capture(day: day, manual: true, onLoggedDay: onLoggedDay, onSaved: {
                     showingManual = false
+                    onSaved?()
+                })
+            }
+            .sheet(isPresented: $showingRecents) {
+                RecentFoodsSheet(day: day, onLoggedDay: onLoggedDay, onSaved: {
+                    showingRecents = false
                     onSaved?()
                 })
             }
             .fullScreenCover(isPresented: $showingCamera) { CameraView(image: $cameraImage).ignoresSafeArea() }
             .onChange(of: cameraImage) { _, image in
-                if let image, photos.count < Analyzer.maximumImages { photos.append(Photo(image: image)) }
+                if let image, photos.count < Analyzer.maximumImages { photos.append(CapturePhoto(image: image)) }
                 cameraImage = nil
             }
             .task(id: selected) { await loadPhotos() }
-            .onDisappear {
-                if !embedded { stopAnalysis() }
-            }
             .alert("Unable to continue", isPresented: Binding(
                 get: { error != nil }, set: { if !$0 { error = nil } }
             )) {
@@ -132,10 +172,83 @@ struct Capture: View {
             } message: { Text(error ?? "") }
         }
         .tint(Theme.accent)
+        .interactiveDismissDisabled(hasSheetChanges)
+        .onAppear {
+            if embedded && recovery == .unchecked { checkForDraft() }
+            if draftWriteFailed { checkpoint() }
+        }
+        .onChange(of: snapshot) { _, draft in scheduleWrite(draft) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active || draftWriteFailed { checkpoint() }
+        }
+        .onDisappear {
+            if embedded { checkpoint() } else { stopAnalysis() }
+        }
+    }
+
+    private var content: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 14) {
+                    if !needsRecovery || recovery == .offered { dateField }
+                    if needsRecovery { recoveryPanel }
+                    else if reviewing { review }
+                    else { choosePhoto }
+                }.padding()
+            }
+            .id(reviewing)
+            .onChange(of: drafts.count) { previous, count in
+                if previous > 0, count > previous, let id = drafts.last?.id {
+                    reader.scrollTo(id, anchor: .top)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var dateField: some View {
+        let key = recovery == .offered ? lastStored?.day ?? day : reviewing ? loggingDay : day
+        let date = Day.date(key).formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "en_GB")))
+        let label = Label("Logging for " + date, systemImage: "calendar")
+            .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+        Button { pickingDay = true } label: {
+            HStack {
+                label
+                if !needsRecovery { Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true) }
+            }.frame(minHeight: 44)
+        }
+        .disabled(needsRecovery)
+        .accessibilityIdentifier(embedded || editing != nil ? "scan.day" : "food.day")
+        if embedded, !needsRecovery, reviewing, loggingDay != day { draftDateNotice }
+    }
+
+    private var draftDateNotice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("This draft is for " + Day.date(loggingDay).formatted(.dateTime.day().month(.abbreviated).year().locale(journalLocale)))
+                .font(.subheadline.weight(.medium))
+            Button("Move draft to " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(journalLocale))) {
+                draftDay = day
+                checkpoint()
+            }
+            .ritmActionStyle().accessibilityIdentifier("scan.useSelectedDay")
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var choosePhoto: some View {
+        HStack(spacing: 10) {
+            Button { showingManual = true } label: {
+                Label("Enter manually", systemImage: "square.and.pencil")
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }.accessibilityIdentifier("scan.manual")
+            Button { showingRecents = true } label: {
+                Label("Recent foods", systemImage: "clock.arrow.circlepath")
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }.accessibilityIdentifier("scan.recent")
+        }.font(.subheadline.bold()).ritmActionStyle().controlSize(.large)
+
+        QuickRepeats(day: day, onLoggedDay: onLoggedDay) { onSaved?() }
+
         VStack(alignment: .leading, spacing: 12) {
+            if loggingDay != day { draftDateNotice }
             Label("What did you eat?", systemImage: "text.bubble").font(.headline)
             TextField("Two eggs, toast and coffee with milk", text: $note, axis: .vertical)
                 .lineLimit(3...7).accessibilityIdentifier("scan.note")
@@ -190,7 +303,7 @@ struct Capture: View {
             if loadingPhotos { ProgressView("Loading photos…").font(.subheadline) }
             #if targetEnvironment(simulator)
             Button("Sample McDonald’s order") {
-                if let image = UIImage(named: "order") { photos = [Photo(image: image)] }
+                if let image = UIImage(named: "order") { photos = [CapturePhoto(image: image)] }
                 restaurant = "McDonald's"
                 country = "GB"
                 website = "https://www.mcdonalds.com/gb/en-gb.html"
@@ -226,13 +339,6 @@ struct Capture: View {
             Label(restaurant.isEmpty ? "Restaurant and country" : restaurant, systemImage: "mappin.and.ellipse").font(.headline)
                 .accessibilityIdentifier("scan.restaurantOptions")
         }.panel()
-        Button { showingManual = true } label: {
-            Label("Enter manually", systemImage: "square.and.pencil").font(.headline)
-                .frame(maxWidth: .infinity)
-        }.ritmActionStyle().controlSize(.large).accessibilityIdentifier("scan.manual")
-        Text("OpenAI receives your description, selected photos, country and restaurant details. Apple Maps uses your location to find places nearby.")
-            .font(.footnote).foregroundStyle(Theme.muted)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
     }
 
     private func placeField(_ field: Binding<String>) -> Binding<String> {
@@ -251,14 +357,25 @@ struct Capture: View {
             VStack(spacing: 12) {
                 FoodEditor(draft: $draft)
                 if drafts.count > 1 {
-                    Button("Remove from order", role: .destructive) {
+                    Button("Remove food", role: .destructive) {
                         let id = draft.id
                         drafts.removeAll { $0.id == id }
                     }.font(.subheadline)
+                        .accessibilityLabel(draft.name.isEmpty ? "Remove food" : "Remove " + draft.name)
+                        .accessibilityIdentifier("food.remove")
                 }
-            }.panel()
+            }.panel().id(draft.id)
         }
-        if let editing {
+        if editing == nil {
+            Button {
+                hideKeyboard()
+                drafts.append(FoodDraft(Food()))
+            } label: {
+                Label("Add another food", systemImage: "plus")
+                    .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 28)
+            }.ritmActionStyle().accessibilityIdentifier("food.addAnother")
+        }
+        if let editing, loggingDay == day {
             Button("Delete entry", role: .destructive) { confirmingDelete = true }
                 .accessibilityIdentifier("food.delete")
                 .confirmationDialog("Delete this food?", isPresented: $confirmingDelete, titleVisibility: .visible) {
@@ -267,27 +384,43 @@ struct Capture: View {
                         finishWrite()
                     }.accessibilityIdentifier("food.confirmDelete")
                 }
-        } else if !manual {
-            Button("Back to description and photos") {
-                drafts.removeAll()
-                summary = ""
-            }.font(.subheadline)
+        } else if !manual && reusing == nil {
+            Button("Back to description and photos") { confirmingBack = true }
+                .font(.subheadline)
+                .confirmationDialog("Discard these results and edits? Your description and photos will stay.",
+                                    isPresented: $confirmingBack, titleVisibility: .visible) {
+                    Button("Discard results", role: .destructive) {
+                        drafts.removeAll()
+                        summary = ""
+                        checkpoint()
+                    }
+                }
         }
     }
 
     private var footer: some View {
         VStack(spacing: 8) {
+            if draftWriteFailed {
+                Text("Your latest changes may be lost if the app closes. Check your available storage.")
+                    .font(.footnote).foregroundStyle(Theme.ink)
+            }
             if reviewing {
                 let foods = drafts.compactMap(\.food)
                 let total = foods.reduce(0.0) { $0 + ($1.kcal ?? 0) * $1.multiplier }
                 if let problem = drafts.compactMap(\.problem).first {
                     Text(problem).foregroundStyle(Theme.muted).font(.footnote)
+                } else {
+                    MealBudgetPreview(day: loggingDay, foods: foods)
                 }
-                let action = editing == nil ? "Add to diary" : "Save"
+                let moving = editing != nil && loggingDay != day
+                let action = moving ? "Move to " + Day.date(loggingDay).formatted(.dateTime.day().month(.abbreviated).locale(journalLocale)) :
+                    editing == nil ? "Add to diary" : "Save"
                 let approximation = foods.contains { $0.isEstimated("kcal") } ? "≈" : ""
                 primaryButton(foods.count == drafts.count ? "\(action) · \(approximation)\(Int(total.rounded())) kcal" : action,
                               enabled: foods.count == drafts.count) {
-                    store.save(foods, day: day)
+                    checkpoint()
+                    store.save(foods, day: loggingDay, movingFrom: moving ? day : nil)
+                    if !embedded && store.error == nil { onLoggedDay?(loggingDay) }
                     finishWrite()
                 }.accessibilityIdentifier("food.save")
             } else if task != nil {
@@ -300,15 +433,26 @@ struct Capture: View {
                     } label: { Image(systemName: "stop.circle").font(.title2) }
                         .accessibilityLabel("Stop")
                 }.padding(.vertical, 12)
-            } else if !auth.connected {
-                primaryButton("Sign in with ChatGPT") { showingLogin = true }
-                    .accessibilityIdentifier("scan.login")
             } else {
+                DisclosureGroup(isExpanded: $showingPrivacy) {
+                    Text("Ritm keeps this draft and resized photos on this device until you save or clear it. When you analyse, OpenAI receives your description, photos and restaurant details, including country. Apple Maps uses your location when you search nearby.")
+                        .font(.caption).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    Label("How analysis uses your data", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(Theme.muted)
+                }.accessibilityIdentifier("scan.privacy")
                 primaryButton("Analyse with ChatGPT", enabled: (!photos.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && !loadingPhotos) {
                     hideKeyboard()
+                    guard auth.connected else {
+                        checkpoint()
+                        showingLogin = true
+                        return
+                    }
                     let id = UUID()
                     analysisID = id
                     task = Task { await analyze(id: id) }
+                    checkpoint()
                 }.accessibilityIdentifier("scan.analyze")
             }
         }
@@ -327,7 +471,10 @@ struct Capture: View {
             store.error = nil
             error = problem
         } else {
-            if embedded { resetDraft() } else { dismiss() }
+            if embedded {
+                onLoggedDay?(loggingDay)
+                resetDraft()
+            } else { dismiss() }
             onSaved?()
         }
     }
@@ -340,6 +487,8 @@ struct Capture: View {
 
     private func resetDraft() {
         stopAnalysis()
+        pendingWrite?.cancel()
+        pendingWrite = nil
         photoLoadID = UUID()
         loadingPhotos = false
         selected = []
@@ -351,6 +500,16 @@ struct Capture: View {
         city = ""
         website = ""
         showingRestaurant = false
+        draftDay = nil
+        do {
+            try store.captureDraftStore.clear()
+            lastStored = nil
+            recovery = .ready
+            draftWriteFailed = false
+        } catch {
+            recovery = .unreadable
+            self.error = "The local draft couldn't be removed. Try again."
+        }
     }
 
     private func hideKeyboard() {
@@ -374,37 +533,29 @@ struct Capture: View {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 2048
         ]
-        var loaded = [Photo]()
+        var loaded = [CapturePhoto]()
         var failed = false
         for selection in selection.prefix(Analyzer.maximumImages - photos.count) {
             let data = try? await selection.loadTransferable(type: Data.self)
             guard !Task.isCancelled, photoLoadID == id else { return }
             if let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
                let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-                loaded.append(Photo(image: UIImage(cgImage: thumb)))
+                loaded.append(CapturePhoto(image: UIImage(cgImage: thumb)))
             } else { failed = true }
         }
         photos.append(contentsOf: loaded.prefix(max(0, Analyzer.maximumImages - photos.count)))
         if failed { error = "Some photos could not be opened. The others are ready. Try adding the missing photos again." }
     }
 
-    private func jpeg(_ image: UIImage) -> Data {
-        // Render only pixels so EXIF and GPS metadata never reach the analyzer.
-        let scale = min(image.scale, 2048 / max(image.size.width, image.size.height))
-        let rect = CGRect(origin: .zero, size: CGSize(width: image.size.width * scale, height: image.size.height * scale))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: rect.size, format: format).jpegData(withCompressionQuality: 0.86) {
-            UIColor.white.setFill()
-            $0.fill(rect)
-            image.draw(in: rect)
-        }
-    }
-
     private func analyze(id: UUID) async {
-        defer { if analysisID == id { task = nil } }
-        let images = photos.map { jpeg($0.image) }
+        guard !Task.isCancelled, analysisID == id else { return }
+        defer {
+            if analysisID == id {
+                task = nil
+                checkpoint()
+            }
+        }
+        let images = photos.map(\.jpeg)
         do {
             let result = try await Analyzer.analyze(images: images, note: note, restaurant: restaurant,
                                                     country: country, city: city, website: website)
@@ -421,6 +572,128 @@ struct Capture: View {
             }
         } catch {
             if !Task.isCancelled, analysisID == id { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private extension Capture {
+    var snapshot: CaptureDraft {
+        CaptureDraft(day: loggingDay, note: note, restaurant: restaurant, city: city, website: website,
+                     country: country, summary: summary, foods: drafts, photoIDs: photos.map(\.id),
+                     analysing: task != nil)
+    }
+
+    @ViewBuilder var recoveryPanel: some View {
+        if recovery == .unchecked {
+            ProgressView()
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                Label("Unfinished meal", systemImage: "square.and.pencil").font(.headline)
+                if recovery == .offered, let draft = lastStored {
+                    if draft.analysing {
+                        Text("Analysis was interrupted. Resume to check your draft before sending it again.")
+                    } else if !draft.foods.isEmpty {
+                        Text("Your foods are ready to review. Nothing was added to your diary.")
+                    } else {
+                        Text("You can pick up where you left off. Nothing will be sent or added to your diary when you resume.")
+                    }
+                    primaryButton("Resume draft") { resume(draft) }
+                        .accessibilityIdentifier("scan.resume")
+                } else {
+                    Text("This draft couldn't be opened. Try again or discard it to start a new meal.")
+                    primaryButton("Try again", action: checkForDraft)
+                }
+                Button(role: .destructive) { confirmingDiscard = true } label: {
+                    Text("Discard draft").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .accessibilityIdentifier("scan.discard")
+                .confirmationDialog("Delete this draft and its local photos?", isPresented: $confirmingDiscard,
+                                    titleVisibility: .visible) {
+                    Button("Discard draft", role: .destructive, action: resetDraft)
+                        .accessibilityIdentifier("scan.confirmDiscard")
+                }
+            }.font(.subheadline).panel()
+        }
+    }
+
+    func checkForDraft() {
+        do {
+            lastStored = try store.captureDraftStore.load()
+            if let draft = lastStored {
+                if draft.alreadyLogged(store.foods(draft.day)) {
+                    resetDraft()
+                } else {
+                    recovery = .offered
+                }
+            } else {
+                recovery = .ready
+            }
+        } catch {
+            recovery = .unreadable
+        }
+    }
+
+    func resume(_ draft: CaptureDraft) {
+        do {
+            photos = try store.captureDraftStore.photos(for: draft)
+        } catch {
+            self.error = "The photos couldn't be opened. Your draft is still here. Try again."
+            return
+        }
+        draftDay = draft.day
+        onLoggedDay?(draft.day)
+        note = draft.note
+        restaurant = draft.restaurant
+        city = draft.city
+        website = draft.website
+        country = draft.country
+        summary = draft.summary
+        drafts = draft.foods
+        recovery = .ready
+        if photos.count != draft.photoIDs.count {
+            error = "Some photos are missing. Check your meal and add them again if needed."
+        }
+        checkpoint()
+    }
+
+    func scheduleWrite(_ draft: CaptureDraft) {
+        guard embedded, recovery == .ready else { return }
+        pendingWrite?.cancel()
+        draftDay = draft.isEmpty ? nil : draft.day
+        guard !draft.isEmpty || lastStored != nil || draftWriteFailed else { return }
+        guard draft != lastStored || draftWriteFailed else { return }
+        if draft.isEmpty || lastStored == nil || draft.photoIDs != lastStored?.photoIDs ||
+            draft.day != lastStored?.day || scenePhase != .active {
+            checkpoint()
+        } else {
+            pendingWrite = Task {
+                do { try await Task.sleep(for: .milliseconds(350)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                checkpoint()
+            }
+        }
+    }
+
+    func checkpoint() {
+        guard embedded, recovery == .ready else { return }
+        pendingWrite?.cancel()
+        pendingWrite = nil
+        let draft = snapshot
+        guard draft != lastStored || draftWriteFailed else { return }
+        do {
+            if draft.isEmpty {
+                if lastStored != nil || draftWriteFailed { try store.captureDraftStore.clear() }
+                lastStored = nil
+                draftDay = nil
+            } else {
+                draftDay = draft.day
+                try store.captureDraftStore.save(draft, photos: photos)
+                lastStored = draft
+            }
+            draftWriteFailed = false
+        } catch {
+            draftWriteFailed = true
         }
     }
 }
@@ -465,6 +738,7 @@ private struct FoodEditor: View {
                 .accessibilityIdentifier("food.source")
             TextField("Food name", text: $draft.name)
                 .font(.title3.bold()).accessibilityIdentifier("food.name")
+            if draft.original.kcal == nil { nutritionEditor }
             TextField("Serving description", text: $draft.portion)
                 .font(.subheadline).accessibilityIdentifier("food.portion")
             if !item.restaurant.isEmpty {
@@ -472,13 +746,15 @@ private struct FoodEditor: View {
             }
             Divider()
             portionControls
-            consumedNutrition
-            DisclosureGroup(isExpanded: $editingNutrition) {
-                nutritionEditor.padding(.top, 12)
-            } label: {
-                Text("Nutrition for " + PortionUnit.serving.display(draft.original.servingCount ?? 1))
-                    .font(.subheadline.bold())
-                    .accessibilityIdentifier("food.nutritionEditor")
+            if draft.original.kcal != nil || draft.consumedMultiplier != 1 { consumedNutrition }
+            if draft.original.kcal != nil {
+                DisclosureGroup(isExpanded: $editingNutrition) {
+                    nutritionEditor.padding(.top, 12)
+                } label: {
+                    Text("Edit original nutrition")
+                        .font(.subheadline.bold())
+                        .accessibilityIdentifier("food.nutritionEditor")
+                }
             }
             if item.hasEstimatedNutrition {
                 Text("≈ marks estimated values.")
@@ -507,7 +783,6 @@ private struct FoodEditor: View {
                 .font(.footnote)
             }
         }
-        .onAppear { if draft.original.kcal == nil { editingNutrition = true } }
     }
 
     private var portionControls: some View {
@@ -626,7 +901,7 @@ private struct FoodEditor: View {
                 grams("Carbs", "carbs", $draft.carbs)
                 grams("Fibre", "fiber", $draft.fiber)
             }
-            Text("These values are scaled to the selected quantity. Leave unknown values blank.")
+            Text("Values for " + PortionUnit.serving.display(draft.original.servingCount ?? 1) + ". Change the quantity to scale them. Leave unknown macros blank.")
                 .font(.footnote).foregroundStyle(Theme.muted)
         }
     }

@@ -1,0 +1,419 @@
+import SwiftUI
+
+private let weeklyLocale = Locale(identifier: "en_GB")
+
+private func reviewDate(_ day: String) -> String {
+    Day.date(day).formatted(.dateTime.day().month(.abbreviated).locale(weeklyLocale))
+}
+
+private func reviewDecision(_ decision: WeeklyReviewDecision) -> String {
+    switch decision {
+    case .apply: return "Targets applied"
+    case .keep: return "Targets kept"
+    }
+}
+
+struct ProgrammeCard: View {
+    @EnvironmentObject private var store: Diary
+    @State private var sheet: Sheet?
+    let today: String
+
+    private enum Sheet: String, Identifiable {
+        case review, goal
+        var id: String { rawValue }
+    }
+
+    private var goalDescription: String {
+        let settings = store.settings
+        if settings.goal == .maintain { return "Weight maintenance" }
+        let goal = settings.goal == .lose ? "Weight loss" : "Weight gain"
+        let weight = settings.goalWeight.map { " to \(PortionUnit.format($0)) kg" } ?? ""
+        return "\(goal)\(weight) · \(PortionUnit.format(settings.rate)) kg/week"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Weekly review", systemImage: "scope").font(.headline)
+                Spacer()
+                Button("Edit goal") { sheet = .goal }
+                    .font(.subheadline.weight(.semibold))
+                    .ritmActionStyle()
+                    .accessibilityIdentifier("goal.edit")
+            }
+            Text(goalDescription).font(.subheadline).foregroundStyle(Theme.muted)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let next = store.weeklyPlan?.nextReviewDay {
+                        Text(next == today ? "Due today" : next < today ? "Due \(reviewDate(next))" : "Next review \(reviewDate(next))")
+                            .font(.subheadline.weight(.semibold))
+                            .accessibilityIdentifier("weekly.next")
+                    } else {
+                        Text("Review your targets weekly").font(.subheadline.weight(.semibold))
+                    }
+                    if let last = store.weeklyPlan?.reviews.last {
+                        Text("\(reviewDecision(last.decision)) · \(reviewDate(last.day))")
+                            .font(.caption).foregroundStyle(Theme.muted)
+                            .accessibilityIdentifier("weekly.last")
+                    }
+                }
+                Spacer(minLength: 12)
+                Button(store.targets(on: today)?.calories == nil ? "Set targets" : "Review") { sheet = .review }
+                    .font(.subheadline.weight(.semibold))
+                    .ritmActionStyle(prominent: (store.weeklyPlan?.nextReviewDay ?? today) <= today)
+                    .accessibilityIdentifier("weekly.open")
+            }
+        }
+        .panel()
+        .sheet(item: $sheet) { item in
+            NavigationStack {
+                switch item {
+                case .review: WeeklyReview(today: today)
+                case .goal: GoalEditor(settings: store.settings)
+                }
+            }
+            .tint(Theme.accent)
+            .environment(\.locale, weeklyLocale)
+        }
+    }
+}
+
+struct WeeklyReview: View {
+    @EnvironmentObject private var store: Diary
+    @Environment(\.dismiss) private var dismiss
+    @State private var proposal: WeeklyProposal?
+    @State private var calories = ""
+    @State private var protein = ""
+    @State private var fat = ""
+    @State private var carbs = ""
+    @State private var fiber = ""
+    @State private var saveError: String?
+    @FocusState private var editingField: Field?
+    let today: String
+
+    private enum Field: String, CaseIterable {
+        case calories, protein, fat, carbs, fiber
+
+        var next: Field? { Self.allCases.drop(while: { $0 != self }).dropFirst().first }
+    }
+
+    private var calorieInput: String { calories.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validCalories: Bool {
+        calorieInput.isEmpty || Coach.energyRange.contains(Int(calorieInput) ?? 0)
+    }
+    private var validMacros: Bool { [protein, fat, carbs, fiber].allSatisfy(MacroTargets.isValid) }
+    private var editedTargets: DailyTargets {
+        let macros = MacroTargets(protein: MacroTargets.parse(protein), fat: MacroTargets.parse(fat),
+                                  carbs: MacroTargets.parse(carbs), fiber: MacroTargets.parse(fiber))
+        return DailyTargets(calories: Int(calorieInput), macros: macros.isEmpty ? nil : macros)
+    }
+
+    var body: some View {
+        Form {
+            if let proposal {
+                recommendation(proposal)
+                targetSection(proposal)
+                coverageSection(proposal)
+                coachSection(proposal)
+                scheduleSection
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollContentBackground(.hidden)
+        .background(Theme.bg)
+        .navigationTitle("Weekly review")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            ToolbarItemGroup(placement: .keyboard) {
+                Button("Clear value") {
+                    switch editingField {
+                    case .calories: calories = ""
+                    case .protein: protein = ""
+                    case .fat: fat = ""
+                    case .carbs: carbs = ""
+                    case .fiber: fiber = ""
+                    case nil: break
+                    }
+                }.accessibilityIdentifier("weekly.clearValue")
+                Spacer()
+                if let next = editingField?.next {
+                    Button("Next") { editingField = next }.accessibilityIdentifier("weekly.nextField")
+                }
+                Button("Done") { editingField = nil }
+                    .accessibilityIdentifier("weekly.keyboard.done")
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if editingField == nil { actions }
+        }
+        .onAppear {
+            guard proposal == nil else { return }
+            refresh()
+        }
+    }
+
+    private var actions: some View {
+        VStack(spacing: 10) {
+            if let saveError {
+                Text(saveError).font(.footnote).foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("weekly.error")
+            }
+            HStack(spacing: 12) {
+                Button { finish(.keep) } label: {
+                    Text("Keep current").frame(maxWidth: .infinity)
+                }
+                .ritmActionStyle()
+                .accessibilityIdentifier("weekly.keep")
+                Button { finish(.apply) } label: {
+                    Text("Apply targets").frame(maxWidth: .infinity)
+                }
+                .ritmActionStyle(prominent: true)
+                .disabled(!validCalories || !validMacros || proposal == nil || editedTargets == proposal?.current)
+                .accessibilityIdentifier("weekly.apply")
+            }
+            .controlSize(.large)
+            .font(.subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .background(.regularMaterial)
+    }
+
+    private func refresh() {
+        let value = store.weeklyProposal(today: today)
+        proposal = value
+        calories = value.suggested.calories.map(String.init) ?? ""
+        protein = PortionUnit.format(value.suggested.macros?.protein)
+        fat = PortionUnit.format(value.suggested.macros?.fat)
+        carbs = PortionUnit.format(value.suggested.macros?.carbs)
+        fiber = PortionUnit.format(value.suggested.macros?.fiber)
+    }
+
+    private func recommendation(_ proposal: WeeklyProposal) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                if proposal.canAdapt, let next = proposal.suggested.calories {
+                    let change = next - (proposal.current.calories ?? next)
+                    Text(proposal.current.calories == nil ? "Suggested: \(next) kcal/day" :
+                         change == 0 ? "Keep your current targets" : "Suggested: \(change > 0 ? "+" : "")\(change) kcal/day")
+                        .font(.headline)
+                    if let expenditure = proposal.coach.expenditure {
+                        let goal = proposal.coach.goalReached ? "Goal reached. Maintenance is suggested." :
+                            store.settings.goal == .maintain ? "Your goal is maintenance." :
+                            "Your goal is to \(store.settings.goal == .lose ? "lose" : "gain") \(PortionUnit.format(store.settings.rate)) kg/week."
+                        Text("Estimated maintenance is \(Int(expenditure.rounded())) kcal/day. " + goal)
+                            .font(.subheadline).foregroundStyle(Theme.muted)
+                    }
+                } else if proposal.current.calories == nil, let starting = proposal.suggested.calories {
+                    Text("Starting target · \(starting) kcal/day").font(.headline)
+                    Text("Based on your maintenance calories and weight goal. A diary-based estimate needs more records.")
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                } else {
+                    Text("No automatic adjustment").font(.headline)
+                    Text(proposal.coach.explanation.hasPrefix("There isn't enough data")
+                         ? "A suggestion needs at least two weeks of food and weight records. You can set your own targets now."
+                         : proposal.coach.explanation)
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                }
+            }
+            .accessibilityIdentifier("weekly.reason")
+        }
+    }
+
+    private func targetSection(_ proposal: WeeklyProposal) -> some View {
+        Section {
+            targetField("Calories, kcal", current: proposal.current.calories.map(String.init),
+                        text: $calories, field: .calories)
+            targetField("Protein, g", current: grams(proposal.current.macros?.protein),
+                        text: $protein, field: .protein)
+            targetField("Fat, g", current: grams(proposal.current.macros?.fat), text: $fat, field: .fat)
+            targetField("Carbs, g", current: grams(proposal.current.macros?.carbs), text: $carbs, field: .carbs)
+            targetField("Fibre, g", current: grams(proposal.current.macros?.fiber), text: $fiber, field: .fiber)
+            if validCalories, validMacros, let macros = editedTargets.macros,
+               let p = macros.protein, let f = macros.fat, let c = macros.carbs {
+                let energy = Int((4 * p + 9 * f + 4 * c).rounded())
+                LabeledContent("Energy from macros", value: "≈\(energy) kcal")
+                    .font(.subheadline).foregroundStyle(Theme.muted)
+                if let kcal = editedTargets.calories, abs(kcal - energy) > 1,
+                   let fit = WeeklyPlan.adaptingMacros(macros, to: kcal).macros, fit != macros {
+                    Button("Fit fat and carbs to \(kcal) kcal") {
+                        editingField = nil
+                        fat = PortionUnit.format(fit.fat)
+                        carbs = PortionUnit.format(fit.carbs)
+                    }.accessibilityIdentifier("weekly.fit")
+                }
+            }
+        } header: {
+            Text("Daily targets · Current → Proposed")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if !validCalories {
+                    Text("Enter whole calories from 1,500 to 5,000, or leave the field blank.")
+                        .foregroundStyle(.red)
+                }
+                if !validMacros {
+                    Text("Enter a number from 0 to 1,000 g for each nutrient, or leave the field blank.")
+                        .foregroundStyle(.red)
+                }
+                Text("Tap a value to edit it. A blank removes that target. Changes apply from today.")
+                if editedTargets != proposal.suggested {
+                    Text("Custom values stay independent. Fitting to calories preserves protein, fibre and the fat-to-carb ratio.")
+                } else if proposal.suggested != proposal.current { Text(proposal.macroMessage) }
+            }
+        }
+    }
+
+    private func targetField(_ label: String, current: String?, text: Binding<String>, field: Field) -> some View {
+        HStack(spacing: 10) {
+            Text(label).frame(maxWidth: .infinity, alignment: .leading)
+            Text(current ?? "—")
+                .foregroundStyle(Theme.muted)
+                .accessibilityLabel("Current \(label): \(current ?? "not set")")
+            Image(systemName: "arrow.right").font(.caption).foregroundStyle(Theme.muted)
+                .accessibilityHidden(true)
+            TextField("Optional", text: text)
+                .keyboardType(field == .calories ? .numberPad : .decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 85)
+                .focused($editingField, equals: field)
+                .accessibilityLabel("Proposed \(label)")
+                .accessibilityIdentifier("weekly.\(field.rawValue)")
+        }
+        .monospacedDigit()
+    }
+
+    private func coverageSection(_ proposal: WeeklyProposal) -> some View {
+        Section {
+            HStack(alignment: .top) {
+                coverageMetric("Nutrition", days: proposal.nutritionDays)
+                Spacer()
+                coverageMetric("Weight", days: proposal.weightDays)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("weekly.coverage")
+            if !proposal.unresolvedDays.isEmpty {
+                DisclosureGroup("Days without entries") {
+                    ForEach(proposal.unresolvedDays, id: \.self) { day in
+                        HStack {
+                            Text(reviewDate(day)).font(.subheadline)
+                            Spacer()
+                            EmptyDayStatusActions(status: .unresolved, prefix: "weekly.status", daySuffix: "." + day) { status in
+                                store.setLogStatus(status, day: day)
+                                refresh()
+                            }
+                            .disabled(!validCalories || !validMacros || editedTargets != proposal.suggested)
+                        }
+                    }
+                    Text("Decisions update your diary and refresh the proposal. Resolve these days before editing targets.")
+                        .font(.caption).foregroundStyle(Theme.muted)
+                }
+                .accessibilityIdentifier("weekly.unresolved")
+            }
+            if !proposal.incompleteDays.isEmpty {
+                LabeledContent("Incomplete", value: dateList(proposal.incompleteDays))
+                    .accessibilityIdentifier("weekly.incomplete")
+            }
+        } header: {
+            Text("Previous 7 completed days")
+        } footer: {
+            Text("Missing and incomplete intake are not counted as zero. Days marked as fasting count as known intake.")
+        }
+    }
+
+    private func coverageMetric(_ label: String, days: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("\(days) of 7 days").font(.headline)
+            Text(label).font(.caption).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func coachSection(_ proposal: WeeklyProposal) -> some View {
+        Section {
+            if proposal.coach.totalDays > 0 {
+                LabeledContent("Known intake", value: "\(proposal.coach.intakeDays) of \(proposal.coach.totalDays) days")
+            }
+            if let intake = proposal.coach.averageIntake {
+                LabeledContent("Average daily intake", value: "\(Int(intake.rounded())) kcal")
+            }
+            if let expenditure = proposal.coach.expenditure {
+                LabeledContent("Estimated expenditure", value: "\(Int(expenditure.rounded())) kcal")
+            }
+            if let trend = proposal.coach.weeklyChange {
+                LabeledContent("Weight trend", value: trend.formatted(.number.precision(.fractionLength(2)).sign(strategy: .always()).locale(weeklyLocale)) + " kg/week")
+            }
+            if proposal.coach.capped {
+                Text("The proposed adjustment is limited to 15% of expenditure, so your pace may be slower than selected.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            }
+            DisclosureGroup("How the estimate works") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("The model uses 2–4 weeks of data, not just the seven days above. It needs at least 6 weigh-ins spanning 14 days, gaps of no more than a week, and a weigh-in from the past 7 days.")
+                    Text("Intake must be known for at least 80% of the days between the first and last morning weigh-ins. Missing and incomplete days are excluded. Days marked Fasting count as zero.")
+                    Text("Estimated daily expenditure is average daily intake minus daily weight change in kg × 7,700. Your goal and pace determine the adjustment. The weight chart shows a separate 7-day moving average.")
+                    Text("Water, body composition and logging accuracy affect the estimate. The 7,700 factor is approximate. Targets change only when you apply a review or save a goal edit.")
+                }
+                .font(.footnote).foregroundStyle(Theme.muted).padding(.vertical, 8)
+            }
+        } header: {
+            Text("Estimate · 2–4 weeks")
+        }
+    }
+
+    private var scheduleSection: some View {
+        Section {
+            if let history = store.weeklyPlan?.reviews, !history.isEmpty {
+                DisclosureGroup("Previous reviews") {
+                    ForEach(history.indices.reversed(), id: \.self) { index in
+                        let entry = history[index]
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(Day.date(entry.day).formatted(.dateTime.day().month(.abbreviated).year().locale(weeklyLocale))
+                                 + " · " + (entry.manualOverride ? "Custom targets" : reviewDecision(entry.decision))).font(.subheadline.bold())
+                            Text(summary(entry.applied)).font(.footnote).foregroundStyle(Theme.muted)
+                        }
+                    }
+                }
+            }
+            if let next = store.weeklyPlan?.nextReviewDay {
+                LabeledContent("Scheduled review", value: "\(reviewDate(next))\(next <= today ? " · due" : "")")
+            }
+        } footer: {
+            Text("Keep current and Apply targets both record a check-in and schedule your next review. Applying changes starts today.")
+        }
+    }
+
+    private func summary(_ targets: DailyTargets) -> String {
+        var values: [String] = []
+        if let calories = targets.calories { values.append("\(calories) kcal") }
+        for (name, grams) in [("Protein", targets.macros?.protein), ("Fat", targets.macros?.fat),
+                              ("Carbs", targets.macros?.carbs), ("Fibre", targets.macros?.fiber)] {
+            if let grams { values.append("\(name) \(PortionUnit.format(grams)) g") }
+        }
+        return values.isEmpty ? "No targets set" : values.joined(separator: " · ")
+    }
+
+    private func grams(_ value: Double?) -> String? { value.map { PortionUnit.format($0) } }
+
+    private func dateList(_ days: [String]) -> String { days.map(reviewDate).joined(separator: ", ") }
+
+    private func finish(_ decision: WeeklyReviewDecision) {
+        editingField = nil
+        guard Day.key(.now) == today else {
+            saveError = "The date has changed. Close this review and reopen it for today."
+            return
+        }
+        if let proposal, proposal != store.weeklyProposal(today: today) {
+            let preserveEdits = editedTargets != proposal.suggested
+            if preserveEdits { self.proposal = store.weeklyProposal(today: today) }
+            else { refresh() }
+            saveError = preserveEdits ? "Your diary changed. Check the updated estimate and your edits before confirming." :
+                "Your diary changed. Check the refreshed proposal before confirming."
+            return
+        }
+        if store.finishWeeklyReview(decision, targets: decision == .apply ? editedTargets : nil, today: today) {
+            dismiss()
+        } else {
+            saveError = store.error ?? "Your review could not be saved. Please try again."
+        }
+    }
+}

@@ -97,6 +97,8 @@ enum DayLogStatus: String, Codable {
         var settings = CoachSettings()
         var health: HealthState?
         var dayExceptions: [String: DayLogStatus]?
+        var weeklyPlan: WeeklyPlan?
+        var favourites: [Food]?
 
         var nutritionImports: [String: HealthNutrition] {
             health?.nutritionByDay ?? [:]
@@ -125,16 +127,48 @@ enum DayLogStatus: String, Codable {
         }
     }
 
+    // Day.key uses the local time zone. Cache only imported data so local
+    // edits and Health write acknowledgements can reuse these aggregates.
+    private struct HealthDays {
+        let timeZone: TimeZone
+        let nutrition: [String: HealthNutrition]
+        let weights: [String: HealthSample]
+    }
+
+    private var cachedHealthDays: HealthDays?
+    private var healthDays: HealthDays? {
+        guard let health = state.health, health.settings.enabled else { return nil }
+        let timeZone = Day.calendar.timeZone
+        if let cachedHealthDays, cachedHealthDays.timeZone == timeZone { return cachedHealthDays }
+        let days = HealthDays(timeZone: timeZone, nutrition: health.nutritionByDay, weights: health.weightsByDay)
+        cachedHealthDays = days
+        return days
+    }
+
     private let url: URL
     private var readFailed = false
-    @Published private var state = State()
+    @Published private var state = State() {
+        didSet {
+            if state.health?.settings != oldValue.health?.settings || state.health?.samples != oldValue.health?.samples {
+                cachedHealthDays = nil
+            }
+        }
+    }
     @Published var error: String?
     @Published private(set) var localRevision = 0
     var localWeights: [String: Double] { state.weights }
     var weights: [String: Double] {
-        localWeights.merging(state.health?.weightsByDay.mapValues(\.value) ?? [:]) { local, _ in local }
+        localWeights.merging(healthDays?.weights.mapValues(\.value) ?? [:]) { local, _ in local }
     }
     var settings: CoachSettings { state.settings }
+    var captureDraftStore: CaptureDraftStore { CaptureDraftStore(diaryURL: url) }
+    var weeklyPlan: WeeklyPlan? { state.weeklyPlan }
+    var favourites: [Food] { state.favourites ?? [] }
+    var loggedFoods: [LoggedFood] {
+        state.meals.keys.sorted(by: >).flatMap { day in
+            (state.meals[day] ?? []).reversed().map { LoggedFood(day: day, food: $0) }
+        }
+    }
     var healthSettings: HealthSettings { state.health?.settings ?? HealthSettings() }
     var healthSources: [HealthSource] { state.health?.sources ?? [] }
     var healthSamples: [HealthSample] { state.health?.samples ?? [] }
@@ -144,7 +178,7 @@ enum DayLogStatus: String, Codable {
     var healthLastSync: Date? { state.health?.lastSync }
 
     var dailyCalories: [String: Double] {
-        let imports = state.nutritionImports
+        let imports = healthDays?.nutrition ?? [:]
         let days = Set(state.meals.keys).union(imports.keys).union((state.dayExceptions ?? [:]).keys)
         var calories = [String: Double]()
         for day in days {
@@ -168,6 +202,27 @@ enum DayLogStatus: String, Codable {
     }
 
     func foods(_ day: String) -> [Food] { state.meals[day] ?? [] }
+
+    func isFavourite(_ food: Food) -> Bool {
+        favouriteIndex(for: food) != nil
+    }
+
+    private func favouriteIndex(for food: Food) -> Int? {
+        let identity = RecentFoods.Identity(food)
+        return favourites.firstIndex { RecentFoods.Identity($0) == identity }
+    }
+
+    func toggleFavourite(_ food: Food) {
+        guard food.sourceType != "apple_health" else { return }
+        var foods = favourites
+        if let index = favouriteIndex(for: food) {
+            foods.remove(at: index)
+        } else {
+            foods.insert(RecentFoods.repeatFood(food), at: 0)
+        }
+        update { $0.favourites = foods.isEmpty ? nil : foods }
+    }
+
     func effectiveFoods(_ day: String) -> [Food] {
         let local = foods(day)
         if !local.isEmpty { return local }
@@ -175,16 +230,16 @@ enum DayLogStatus: String, Codable {
     }
     func healthFood(_ day: String) -> Food? {
         guard foods(day).isEmpty else { return nil }
-        return state.nutritionImports[day]?.food
+        return healthDays?.nutrition[day]?.food
     }
     func healthWeightSource(_ day: String) -> String? {
         guard localWeights[day] == nil else { return nil }
-        return state.health?.weightsByDay[day]?.sourceName
+        return healthDays?.weights[day]?.sourceName
     }
     func isHealthWeight(_ day: String) -> Bool { healthWeightSource(day) != nil }
 
     private func hasFood(_ day: String) -> Bool {
-        !foods(day).isEmpty || state.nutritionImports[day] != nil
+        !foods(day).isEmpty || healthDays?.nutrition[day] != nil
     }
 
     func logStatus(_ day: String) -> DayLogStatus { state.logStatus(day, hasFood: hasFood(day)) }
@@ -256,9 +311,20 @@ enum DayLogStatus: String, Codable {
         try path.setResourceValues(values)
     }
 
-    func save(_ items: [Food], day: String) {
+    func save(_ items: [Food], day: String, movingFrom source: String? = nil) {
         guard !items.isEmpty else { return }
+        if let source, source != day {
+            guard items.count == 1, let item = items.first,
+                  foods(source).contains(where: { $0.id == item.id }),
+                  !foods(day).contains(where: { $0.id == item.id }) else {
+                error = "This entry could not be moved. Reopen it in the diary."
+                return
+            }
+        }
         update { next in
+            if let source, source != day {
+                next.meals[source]?.removeAll { $0.id == items[0].id }
+            }
             var entries = next.meals[day] ?? []
             for item in items {
                 if let i = entries.firstIndex(where: { $0.id == item.id }) { entries[i] = item }
@@ -304,7 +370,149 @@ enum DayLogStatus: String, Codable {
             $0.health?.recordWeight(value, day: day)
         }
     }
-    func setSettings(_ value: CoachSettings) { update { $0.settings = value } }
+    @discardableResult
+    func preparePlan(today: String) -> Bool {
+        guard state.weeklyPlan == nil else { return true }
+        guard validPlanDate(today) else { return false }
+        let plan = initialPlan(today: today, settings: settings)
+        return update { next in
+            next.weeklyPlan = plan
+            next.settings.reviewWeekday = resolvedWeekday(settings, today: today)
+        }
+    }
+
+    func targets(on day: String) -> DailyTargets? {
+        guard WeeklyPlan.isValidDay(day) else { return nil }
+        return weeklyPlan?.targets(on: day)
+    }
+
+    func weeklyProposal(today: String) -> WeeklyProposal {
+        guard WeeklyPlan.isValidDay(today) else {
+            return WeeklyProposal(current: DailyTargets(), suggested: DailyTargets(),
+                                  coach: CoachResult(explanation: "Choose a valid review date."),
+                                  nutritionDays: 0, weightDays: 0, unresolvedDays: [], incompleteDays: [],
+                                  canAdapt: false, macroMessage: "Your existing macro targets are unchanged.")
+        }
+        let calories = dailyCalories
+        let weights = weights
+        let coach = Coach.result(weights: weights, calories: calories, settings: settings, today: today)
+        let current = weeklyPlan?.targets(on: today) ?? initialTargets(today: today, settings: settings)
+        var suggested = current
+        let canAdapt = coach.isAdaptive && coach.target != nil
+        var macroMessage = "Your existing macro targets are unchanged."
+        if canAdapt, let target = coach.target, current.calories != target {
+            suggested.calories = target
+            let adapted = WeeklyPlan.adaptingMacros(current.macros, to: target)
+            suggested.macros = adapted.macros
+            macroMessage = adapted.message
+        } else if !canAdapt, current.calories == nil, let starting = coach.target {
+            suggested.calories = starting
+        }
+        let days = (-7..<0).map { offset in
+            Day.key(Day.calendar.date(byAdding: .day, value: offset, to: Day.date(today))!)
+        }
+        let nutritionDays = days.filter { day in
+            calories[day].map { $0.isFinite && (0...20_000).contains($0) } ?? false
+        }.count
+        let weightDays = days.filter { day in
+            weights[day].map { Coach.weightRange.contains($0) } ?? false
+        }.count
+        return WeeklyProposal(current: current, suggested: suggested, coach: coach,
+                              nutritionDays: nutritionDays, weightDays: weightDays,
+                              unresolvedDays: days.filter { logStatus($0) == .unresolved },
+                              incompleteDays: days.filter { logStatus($0) == .incomplete || (logStatus($0) == .recorded && calories[$0] == nil) },
+                              canAdapt: canAdapt, macroMessage: macroMessage)
+    }
+
+    @discardableResult
+    func finishWeeklyReview(_ decision: WeeklyReviewDecision, targets: DailyTargets? = nil, today: String) -> Bool {
+        guard validPlanDate(today) else { return false }
+        guard targets?.isValid ?? true else {
+            error = "Enter calories from 1,500 to 5,000 and macro targets from 0 to 1,000 g, or leave a field empty."
+            return false
+        }
+        let proposal = weeklyProposal(today: today)
+        let applied = decision == .keep ? proposal.current : targets ?? proposal.suggested
+        let record = WeeklyReviewRecord(day: today, decision: decision, previous: proposal.current,
+                                        proposed: proposal.suggested, applied: applied,
+                                        manualOverride: decision == .apply && targets != nil && targets != proposal.suggested,
+                                        coach: proposal.coach, nutritionDays: proposal.nutritionDays,
+                                        weightDays: proposal.weightDays, unresolvedDays: proposal.unresolvedDays,
+                                        incompleteDays: proposal.incompleteDays, canAdapt: proposal.canAdapt,
+                                        macroMessage: proposal.macroMessage)
+        let weekday = resolvedWeekday(settings, today: today)
+        var plan = weeklyPlan ?? initialPlan(today: today, settings: settings)
+        plan.setTargets(applied, on: today)
+        plan.reviews.append(record)
+        plan.nextReviewDay = WeeklyPlan.nextReviewDay(after: today, weekday: weekday)
+        return update { next in
+            next.weeklyPlan = plan
+            next.settings.reviewWeekday = weekday
+            if decision == .apply { next.settings.macroTargets = applied.macros }
+        }
+    }
+
+    @discardableResult
+    func setSettings(_ value: CoachSettings, today: String = Day.key(.now)) -> Bool {
+        guard validPlanDate(today) else { return false }
+        guard DailyTargets(calories: value.baseline, macros: value.macroTargets).isValid,
+              value.rate.isFinite, value.goal == .maintain || (0.1...0.4).contains(value.rate),
+              value.goalWeight.map({ Coach.weightRange.contains($0) }) ?? true,
+              value.reviewWeekday.map({ (1...7).contains($0) }) ?? true else {
+            error = "Check the calorie, macro, weight, pace and review day values before saving."
+            return false
+        }
+        var value = value
+        value.reviewWeekday = resolvedWeekday(value, today: today)
+        var plan = weeklyPlan ?? initialPlan(today: today, settings: value)
+        var targets = plan.targets(on: today) ?? DailyTargets()
+        let calorieSettingsChanged = value.goal != settings.goal || value.rate != settings.rate ||
+            value.baseline != settings.baseline || value.goalWeight != settings.goalWeight
+        if calorieSettingsChanged {
+            // An unavailable estimate must not clear a previously accepted calorie target.
+            targets.calories = initialTargets(today: today, settings: value).calories ?? targets.calories
+        }
+        if value.macroTargets != settings.macroTargets { targets.macros = value.macroTargets }
+        plan.setTargets(targets, on: today)
+        if value.reviewWeekday != settings.reviewWeekday {
+            plan.nextReviewDay = WeeklyPlan.nextReviewDay(after: today, weekday: value.reviewWeekday!)
+        }
+        return update { next in
+            next.settings = value
+            next.weeklyPlan = plan
+        }
+    }
+
+    private func validPlanDate(_ today: String) -> Bool {
+        guard WeeklyPlan.isValidDay(today) else {
+            error = "Choose a valid date for your plan."
+            return false
+        }
+        let latestDecision = ((weeklyPlan?.snapshots.map(\.effectiveDay) ?? []) +
+                              (weeklyPlan?.reviews.map(\.day) ?? [])).max()
+        guard latestDecision.map({ today >= $0 }) ?? true else {
+            error = "Plan changes must be on or after your latest saved decision."
+            return false
+        }
+        return true
+    }
+
+    private func resolvedWeekday(_ settings: CoachSettings, today: String) -> Int {
+        if let weekday = settings.reviewWeekday, (1...7).contains(weekday) { return weekday }
+        if let weekday = state.settings.reviewWeekday, (1...7).contains(weekday) { return weekday }
+        return WeeklyPlan.weekday(on: today)
+    }
+
+    private func initialTargets(today: String, settings: CoachSettings) -> DailyTargets {
+        let coach = Coach.result(weights: weights, calories: dailyCalories, settings: settings, today: today)
+        let macros = DailyTargets(macros: settings.macroTargets).isValid ? settings.macroTargets : nil
+        return DailyTargets(calories: coach.target, macros: macros)
+    }
+
+    private func initialPlan(today: String, settings: CoachSettings) -> WeeklyPlan {
+        WeeklyPlan(snapshots: [TargetSnapshot(effectiveDay: today, targets: initialTargets(today: today, settings: settings))],
+                   reviews: [], nextReviewDay: WeeklyPlan.nextReviewDay(after: today, weekday: resolvedWeekday(settings, today: today)))
+    }
 
     func setHealthSettings(_ value: HealthSettings) {
         guard value != healthSettings else { return }

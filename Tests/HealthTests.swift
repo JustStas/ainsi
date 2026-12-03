@@ -116,6 +116,25 @@ import XCTest
         }
     }
 
+    func testHealthDayBoundariesFollowTimeZoneChanges() async {
+        let original = NSTimeZone.default
+        defer { NSTimeZone.default = original }
+        NSTimeZone.default = TimeZone(secondsFromGMT: 0)!
+        withDiary { diary, _ in
+            enable(diary)
+            diary.applyHealthSnapshot([sample(.energy, 240, hour: 23), sample(.weight, 75, hour: 23)], at: syncDate)
+            XCTAssertEqual(diary.effectiveFoods(day).first?.kcal, 240)
+            XCTAssertEqual(diary.weights[day], 75)
+
+            NSTimeZone.default = TimeZone(secondsFromGMT: 7200)!
+            XCTAssertEqual(diary.logStatus(day), .unresolved)
+            XCTAssertEqual(diary.logStatus(otherDay), .recorded)
+            XCTAssertEqual(diary.dailyCalories, [otherDay: 240])
+            XCTAssertEqual(diary.weights, [otherDay: 75])
+            XCTAssertEqual(diary.healthWeightSource(otherDay), "Tracker A")
+        }
+    }
+
     func testLatestHealthWeightFillsOnlyDaysWithoutManualWeights() async {
         withDiary { diary, _ in
             enable(diary)

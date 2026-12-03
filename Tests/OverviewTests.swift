@@ -2,6 +2,33 @@ import XCTest
 @testable import Ritm
 
 final class OverviewTests: XCTestCase {
+    func testPreviewReplacesEditedFoodOrHealthTotalAndKeepsPartialDay() {
+        let food = Food(kcal: 400)
+        var half = food
+        half.multiplier = 0.5
+        let day = DayNutrition(date: .now, foods: [food, Food(kcal: 100)])
+        XCTAssertEqual(day.afterSaving([half]).amount(\.kcal), .complete(300))
+        let health = DayNutrition(date: .now, foods: [Food(kcal: 2200, sourceType: "apple_health")])
+        XCTAssertEqual(health.afterSaving([half]).amount(\.kcal), .complete(200))
+        let incomplete = DayNutrition(date: .now, foods: [food], status: .incomplete)
+        XCTAssertEqual(incomplete.afterSaving([half]).amount(\.kcal), .partial(200))
+        let fast = DayNutrition(date: .now, foods: [], status: .fasting)
+        XCTAssertEqual(fast.afterSaving([half]).status, .recorded)
+    }
+    func testBudgetDistinguishesRemainingOverAndUnknownIntake() {
+        XCTAssertEqual(NutritionBudget(intake: .complete(800), target: 2200), .remaining(1400))
+        XCTAssertEqual(NutritionBudget(intake: .complete(2400), target: 2200), .over(200))
+        XCTAssertEqual(NutritionBudget(intake: .complete(2200), target: 2200), .remaining(0))
+        XCTAssertEqual(NutritionBudget(intake: .complete(0), target: 0), .remaining(0))
+        XCTAssertEqual(NutritionBudget(intake: .complete(5), target: 0), .over(5))
+        XCTAssertEqual(NutritionBudget(intake: .unknown, target: 2200), .unknown)
+        XCTAssertEqual(NutritionBudget(intake: .partial(800), target: 2200), .unknown)
+        XCTAssertEqual(NutritionBudget(intake: .partial(2400), target: 2200), .unknown)
+        XCTAssertEqual(NutritionBudget(intake: .complete(800), target: nil), .unknown)
+        XCTAssertEqual(NutritionBudget(intake: .complete(.infinity), target: 2200), .unknown)
+        XCTAssertEqual(NutritionBudget(intake: .complete(800), target: .nan), .unknown)
+    }
+
     func testWeekStartsOnMondayAndIncludesSevenDatesAcrossYearBoundary() {
         let week = DiaryWeek(containing: Day.date("2026-01-01"))
         XCTAssertEqual(week.days.map(Day.key), [
