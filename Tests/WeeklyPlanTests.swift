@@ -60,6 +60,55 @@ final class ProteinTargetInputTests: XCTestCase {
 @MainActor final class WeeklyPlanTests: XCTestCase {
     private let today = "2026-12-02"
 
+    func testGoalSummaryMatchesPlanAndUsesAcceptedCalories() throws {
+        try withDiary { diary, _ in
+            diary.setWeight(77, day: today)
+            let settings = CoachSettings(goal: .lose, rate: 0.2, baseline: 2228, goalWeight: 72)
+            XCTAssertTrue(diary.setSettings(settings, today: today))
+            var proposal = diary.weeklyProposal(today: today)
+            proposal.suggested.calories = 1800
+            let summary = GoalSummary(proposal: proposal, settings: settings, today: today)
+            XCTAssertEqual(summary.calories, 2010)
+            XCTAssertEqual(summary.balance, -218)
+            XCTAssertEqual(summary.goalDay, "2027-05-26")
+            proposal.current.calories = 2448
+            let reversed = GoalSummary(proposal: proposal, settings: settings, today: today)
+            XCTAssertEqual(reversed.balance, 220)
+            XCTAssertNil(reversed.goalDay)
+            proposal.current.calories = 2008
+            proposal.coach.expenditure = 1788
+            let gain = GoalSummary(proposal: proposal, settings: CoachSettings(goal: .gain, goalWeight: 82), today: today)
+            XCTAssertEqual(gain.balance, 220)
+            XCTAssertEqual(gain.goalDay, "2027-05-26")
+        }
+    }
+
+    func testGoalSummaryDoesNotInventDatesOrMaintenance() throws {
+        try withDiary { diary, _ in
+            var proposal = diary.weeklyProposal(today: today)
+            let settings = CoachSettings(goal: .lose, goalWeight: 72)
+            let empty = GoalSummary(proposal: proposal, settings: settings, today: today)
+            XCTAssertNil(empty.balance)
+            XCTAssertNil(empty.goalDay)
+            proposal.referenceKg = 71
+            XCTAssertTrue(GoalSummary(proposal: proposal, settings: settings, today: today).reached)
+            XCTAssertNil(GoalSummary(proposal: proposal, settings: CoachSettings(), today: today).goalDay)
+        }
+    }
+
+    func testReviewIsDueUntilADecisionEvenAfterOrdinaryEdit() throws {
+        try withDiary { diary, _ in
+            XCTAssertTrue(diary.preparePlan(today: today))
+            let day = try XCTUnwrap(diary.weeklyPlan?.nextReviewDay)
+            XCTAssertFalse(try XCTUnwrap(diary.weeklyPlan).isReviewDue(on: today))
+            XCTAssertTrue(try XCTUnwrap(diary.weeklyPlan).isReviewDue(on: day))
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: DailyTargets(calories: 2150), today: day, recordReview: false))
+            XCTAssertTrue(try XCTUnwrap(diary.weeklyPlan).isReviewDue(on: "2026-12-10"))
+            XCTAssertTrue(diary.finishWeeklyReview(.keep, today: "2026-12-10"))
+            XCTAssertFalse(try XCTUnwrap(diary.weeklyPlan).isReviewDue(on: "2026-12-10"))
+        }
+    }
+
     func testPreviewUsesActualGoalAndSavesConfirmedRateOnly() throws {
         try withDiary { diary, url in
             diary.setWeight(80, day: today)

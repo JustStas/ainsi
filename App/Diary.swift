@@ -414,6 +414,13 @@ enum DayLogStatus: String, Codable {
         }
     }
 
+    #if DEBUG
+    func makeReviewDueForTesting(today: String) {
+        guard preparePlan(today: today) else { return }
+        _ = update { $0.weeklyPlan?.nextReviewDay = today }
+    }
+    #endif
+
     func targets(on day: String) -> DailyTargets? {
         guard WeeklyPlan.isValidDay(day) else { return nil }
         return weeklyPlan?.targets(on: day)

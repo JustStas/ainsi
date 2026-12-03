@@ -13,66 +13,85 @@ private func reviewDecision(_ decision: WeeklyReviewDecision) -> String {
     }
 }
 
-struct ProgrammeCard: View {
-    @EnvironmentObject private var store: Diary
-    @State private var sheet: Sheet?
+struct ReviewReminder: View {
     let today: String
-
-    private enum Sheet: String, Identifiable {
-        case review, goal
-        var id: String { rawValue }
-    }
-
-    private var goalDescription: String {
-        let settings = store.settings
-        if settings.goal == .maintain { return "Weight maintenance" }
-        let goal = settings.goal == .lose ? "Weight loss" : "Weight gain"
-        return "\(goal) · \(PortionUnit.format((settings.rate * 100_000).rounded() / 100)) g/week"
-    }
+    @State private var reviewing = false
 
     var body: some View {
+        HStack {
+            Label("Weekly review due", systemImage: "calendar.badge.clock")
+                .font(.subheadline.weight(.medium))
+            Spacer(minLength: 4)
+            Button("Review") { reviewing = true }
+                .ritmActionStyle(prominent: true)
+                .accessibilityIdentifier("weekly.open")
+        }
+        .panel()
+        .sheet(isPresented: $reviewing) {
+            NavigationStack { WeeklyReview(today: today) }
+                .tint(Theme.accent)
+                .environment(\.locale, weeklyLocale)
+        }
+    }
+}
+
+struct ProgrammeCard: View {
+    @EnvironmentObject private var store: Diary
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var editing = false
+    let today: String
+
+    var body: some View {
+        let settings = store.settings
+        let summary = GoalSummary(proposal: store.weeklyProposal(today: today), settings: settings, today: today)
+        let row = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("Weekly review", systemImage: "scope").font(.headline)
+                Label("My goal", systemImage: "scope").font(.headline)
                 Spacer()
-                Button("Edit goal") { sheet = .goal }
+                Button("Edit") { editing = true }
                     .font(.subheadline.weight(.semibold))
                     .ritmActionStyle()
                     .accessibilityIdentifier("goal.edit")
             }
-            Text(goalDescription).font(.subheadline).foregroundStyle(Theme.muted)
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let next = store.weeklyPlan?.nextReviewDay {
-                        Text(next == today ? "Due today" : next < today ? "Due \(reviewDate(next))" : "Next review \(reviewDate(next))")
-                            .font(.subheadline.weight(.semibold))
-                            .accessibilityIdentifier("weekly.next")
-                    } else {
-                        Text("Review your targets weekly").font(.subheadline.weight(.semibold))
-                    }
-                    if let last = store.weeklyPlan?.reviews.last {
-                        Text("\(reviewDecision(last.decision)) · \(reviewDate(last.day))")
-                            .font(.caption).foregroundStyle(Theme.muted)
-                            .accessibilityIdentifier("weekly.last")
+            if let calories = summary.calories {
+                row {
+                    Text("\(calories.formatted(.number.locale(weeklyLocale))) kcal/day")
+                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .accessibilityIdentifier("goal.summary.calories")
+                    if let delta = summary.balance {
+                        if typeSize < .xxLarge { Spacer(minLength: 0) }
+                        Text(delta == 0 ? "Maintenance" : "\(abs(delta)) kcal " + (delta < 0 ? "deficit" : "surplus"))
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                            .accessibilityIdentifier("goal.summary.balance")
                     }
                 }
-                Spacer(minLength: 12)
-                Button(store.targets(on: today)?.calories == nil ? "Set targets" : "Review") { sheet = .review }
-                    .font(.subheadline.weight(.semibold))
-                    .ritmActionStyle(prominent: (store.weeklyPlan?.nextReviewDay ?? today) <= today)
-                    .accessibilityIdentifier("weekly.open")
+            } else {
+                Text("Set a daily calorie target").font(.subheadline).foregroundStyle(Theme.muted)
+            }
+            if settings.goal != .maintain, let goal = settings.goalWeight {
+                row {
+                    Text((summary.reached ? "Reached " : "Reach ") + PortionUnit.format(goal) + " kg")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("goal.summary.weight")
+                    if let day = summary.goalDay {
+                        if typeSize < .xxLarge { Spacer(minLength: 0) }
+                        Text("Plan · " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(weeklyLocale)))
+                            .font(.subheadline).foregroundStyle(Theme.muted)
+                            .accessibilityIdentifier("goal.summary.date")
+                    }
+                }
+            } else if settings.goal != .maintain || summary.balance != 0 {
+                Text(settings.goal == .maintain ? "Maintain weight" : settings.goal == .lose ? "Lose weight" : "Gain weight")
+                    .font(.subheadline).foregroundStyle(Theme.muted)
             }
         }
         .panel()
-        .sheet(item: $sheet) { item in
-            NavigationStack {
-                switch item {
-                case .review: WeeklyReview(today: today)
-                case .goal: WeeklyReview(today: today, editingGoal: true)
-                }
-            }
-            .tint(Theme.accent)
-            .environment(\.locale, weeklyLocale)
+        .sheet(isPresented: $editing) {
+            NavigationStack { WeeklyReview(today: today, editingGoal: true) }
+                .tint(Theme.accent)
+                .environment(\.locale, weeklyLocale)
         }
     }
 }

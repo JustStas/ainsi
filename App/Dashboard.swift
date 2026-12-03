@@ -71,6 +71,9 @@ extension View {
                 let order = CaptureDraft(day: Day.key(.now), foods: foods)
                 try? diary.captureDraftStore.save(order, photos: [])
             }
+            if UserDefaults.standard.bool(forKey: "testReviewDue") {
+                diary.makeReviewDueForTesting(today: Day.key(.now))
+            }
             return diary
         }
         #endif

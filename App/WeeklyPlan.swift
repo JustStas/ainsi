@@ -104,7 +104,43 @@ struct LoggedFood {
     var food: Food
 }
 
+struct GoalSummary {
+    let calories: Int?
+    let balance: Int?
+    let goalDay: String?
+    let reached: Bool
+
+    init(proposal: WeeklyProposal, settings: CoachSettings, today: String) {
+        calories = proposal.current.calories
+        let maintenance = proposal.coach.expenditure ?? settings.baseline.map(Double.init)
+        let intake = maintenance.flatMap { value in
+            proposal.current.calories.flatMap { IntakePace(maintenance: value, calories: $0) }
+        }
+        if let calories, let maintenance, intake != nil {
+            balance = calories - Int(maintenance.rounded())
+        } else {
+            balance = nil
+        }
+        let weight = settings.planningWeight?.value(on: today, reference: proposal.referenceKg) ?? proposal.referenceKg
+        guard settings.goal != .maintain, let weight, let goal = settings.goalWeight else {
+            reached = false
+            goalDay = nil
+            return
+        }
+        reached = settings.goal == .lose ? weight <= goal : weight >= goal
+        // Match the editor's Plan scenario, including an overridden calorie target.
+        let pace = calories != proposal.coach.target && intake != nil
+            ? intake?.planRate(for: settings.goal) ?? 0 : settings.rate
+        let timeline = GoalTimeline(weight: weight, goal: goal, direction: settings.goal, pace: pace)
+        goalDay = timeline.flatMap { Day.calendar.date(byAdding: .day, value: $0.days, to: Day.date(today)) }.map(Day.key)
+    }
+}
+
 struct WeeklyPlan: Codable, Equatable {
+    func isReviewDue(on today: String) -> Bool {
+        Self.isValidDay(nextReviewDay) && nextReviewDay <= today
+    }
+
     var snapshots: [TargetSnapshot]
     var reviews: [WeeklyReviewRecord]
     var nextReviewDay: String

@@ -222,6 +222,9 @@ struct OverviewScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 JournalDateField(date: $selectedDate, today: today, prefix: "overview.date",
                                  calendarIdentifier: "overview.date.calendar", onCalendar: onCalendar)
+                if isToday && store.weeklyPlan?.isReviewDue(on: todayKey) == true {
+                    ReviewReminder(today: todayKey)
+                }
                 if isToday && store.weights[todayKey] == nil {
                     weightReminder(day: todayKey)
                 }

@@ -401,13 +401,58 @@ final class RitmUITests: XCTestCase {
         start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.115)), withVelocity: .slow, thenHoldForDuration: 0.25)
     }
 
+    func testOverviewGoalSummary() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        let edit = app.buttons["goal.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["weekly.open"].exists)
+        XCTAssertEqual(edit.label, "Edit")
+        let expected = Calendar.current.date(byAdding: .day, value: 175, to: Date())!
+        let date = expected.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB")))
+        let balance = app.staticTexts["goal.summary.balance"].label
+        XCTAssertTrue(balance.contains("220") && balance.lowercased().contains("deficit"), balance)
+        XCTAssertTrue(app.staticTexts["goal.summary.weight"].label.contains("75 kg"))
+        XCTAssertTrue(app.staticTexts["goal.summary.date"].label.contains(date))
+        reveal(app.staticTexts["goal.summary.date"], in: app)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Goal summary"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(edit)
+        XCTAssertTrue(app.buttons["goal.save"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["goal.weight"].value as? String, "75")
+    }
+
+    func testOverviewReviewReminder() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
+        app.launch()
+        let review = app.buttons["weekly.open"]
+        XCTAssertTrue(review.waitForExistence(timeout: 8))
+        XCTAssertTrue(review.isHittable)
+        XCTAssertLessThan(review.frame.midY, app.segmentedControls["overview.mode"].frame.midY)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Review reminder"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(review)
+        tap(app.buttons["weekly.keep"])
+        XCTAssertTrue(app.buttons["goal.edit"].waitForExistence(timeout: 8))
+        XCTAssertFalse(review.exists)
+        XCTAssertTrue(app.staticTexts["goal.summary.weight"].label.contains("75 kg"))
+    }
+
     func testRapidForecastReversals() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
-        reveal(app.buttons["weekly.open"], in: app)
-        tap(app.buttons["weekly.open"])
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
         let plot = app.descendants(matching: .any)["forecast.plot"]
         XCTAssertTrue(plot.waitForExistence(timeout: 5))
         let reading = app.staticTexts["forecast.reading"]
@@ -435,8 +480,8 @@ final class RitmUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
-        reveal(app.buttons["weekly.open"], in: app)
-        tap(app.buttons["weekly.open"])
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
         let plot = app.descendants(matching: .any)["forecast.plot"]
         XCTAssertTrue(plot.waitForExistence(timeout: 5))
         let reading = app.staticTexts["forecast.reading"]
@@ -475,15 +520,15 @@ final class RitmUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
-        reveal(app.buttons["weekly.open"], in: app)
-        tap(app.buttons["weekly.open"])
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
         let energy = app.sliders["targets.energySlider"]
         let plan = app.buttons["forecast.plan"]
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
         let original = plan.label
         let rate = app.textFields["goal.pace"]
         let weeks = app.textFields["goal.weeks"]
-        let calories = app.textFields["weekly.calories"]
+        let calories = app.textFields["goal.calories"]
         energy.adjust(toNormalizedSliderPosition: 0.60)
         energy.adjust(toNormalizedSliderPosition: 0.20)
         let intake = Double(calories.value as? String ?? "") ?? 0
@@ -503,7 +548,7 @@ final class RitmUITests: XCTestCase {
             XCTAssertEqual(rate.value as? String, before, "Focusing a rounded value must not change the pace")
             tap(app.buttons["weekly.clearValue"])
             field.typeText(value)
-            tap(app.buttons["weekly.keyboard.done"])
+            tap(app.buttons["goal.keyboard.done"])
         }
         edit(calories, "2170")
         XCTAssertNotEqual(plan.label, original)
@@ -519,7 +564,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertEqual(weeks.value as? String, "25")
         edit(calories, "2170")
         XCTAssertEqual(rate.value as? String, "300")
-        tap(app.buttons["weekly.apply"])
+        tap(app.buttons["goal.save"])
         tap(app.buttons["goal.edit"])
         XCTAssertTrue(rate.waitForExistence(timeout: 5))
         XCTAssertEqual(rate.value as? String, "300")
@@ -531,15 +576,15 @@ final class RitmUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
-        reveal(app.buttons["weekly.open"], in: app)
-        tap(app.buttons["weekly.open"])
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
         func input(_ name: String) -> XCUIElement { app.textFields["goal." + name] }
         func change(_ name: String, _ value: String) {
             tap(input(name))
             tap(app.buttons["weekly.clearValue"])
             input(name).typeText(value)
             XCTAssertLessThan(input(name).frame.maxY, app.buttons["weekly.clearValue"].frame.minY)
-            tap(app.buttons["weekly.keyboard.done"])
+            tap(app.buttons["goal.keyboard.done"])
         }
         XCTAssertTrue(input("start").waitForExistence(timeout: 5))
         XCTAssertEqual(input("weeks").value as? String, "25")
@@ -556,7 +601,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertEqual(input("weight").value as? String, "72")
         change("pace", "125")
         XCTAssertEqual(input("weeks").value as? String, "40")
-        tap(app.buttons["weekly.apply"])
+        tap(app.buttons["goal.save"])
         tap(app.buttons["goal.edit"])
         XCTAssertTrue(input("start").waitForExistence(timeout: 5))
         XCTAssertEqual(input("start").value as? String, "77")
@@ -569,8 +614,8 @@ final class RitmUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
-        reveal(app.buttons["weekly.open"], in: app)
-        tap(app.buttons["weekly.open"])
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
         let goal = app.textFields["goal.weight"]
         XCTAssertTrue(goal.waitForExistence(timeout: 4))
         XCTAssertTrue(goal.isHittable)
@@ -586,12 +631,12 @@ final class RitmUITests: XCTestCase {
         XCTAssertNotEqual(summary.label, original)
         XCTAssertEqual(app.textFields["goal.weeks"].value as? String, "12.5")
         XCTAssertNotEqual(plan.label, originalDate)
-        tap(app.buttons["weekly.keyboard.done"])
+        tap(app.buttons["goal.keyboard.done"])
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Editable goal"
         shot.lifetime = .keepAlways
         add(shot)
-        tap(app.buttons["weekly.apply"])
+        tap(app.buttons["goal.save"])
         tap(app.buttons["goal.edit"])
         XCTAssertTrue(goal.waitForExistence(timeout: 5))
         XCTAssertEqual(goal.value as? String, "77.5")
@@ -601,7 +646,7 @@ final class RitmUITests: XCTestCase {
     func testNutrientGuidesFollowCaloriesAndWeight() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
         app.launch()
         reveal(app.buttons["weekly.open"], in: app)
         tap(app.buttons["weekly.open"])
@@ -639,7 +684,7 @@ final class RitmUITests: XCTestCase {
     func testMacroLocksAndExtremeIntake() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
         app.launch()
         func capture(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
@@ -697,7 +742,7 @@ final class RitmUITests: XCTestCase {
     func testInteractiveTargetsForecastPresetsAndFibre() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
         app.launch()
         func capture(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
@@ -744,7 +789,9 @@ final class RitmUITests: XCTestCase {
         let grams = app.textFields["weekly.fiber"].value as? String
         XCTAssertNotNil(Double(grams ?? ""))
         tap(app.buttons["weekly.apply"])
-        XCTAssertTrue(app.staticTexts["weekly.last"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["goal.edit"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["weekly.open"].exists)
+        reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         XCTAssertTrue(app.textFields["goal.fiber"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["goal.fiber"].value as? String, grams)
@@ -820,10 +867,10 @@ final class RitmUITests: XCTestCase {
         let protein = app.descendants(matching: .any)["overview.today.protein"]
         XCTAssertTrue(protein.waitForExistence(timeout: 8))
         XCTAssertTrue(protein.label.contains("of 144 g"))
-        reveal(app.buttons["weekly.open"], in: app)
-        tap(app.buttons["weekly.open"])
-        XCTAssertEqual(app.textFields["weekly.protein"].value as? String, "144")
-        XCTAssertTrue(app.staticTexts["weekly.protein.reference"].label.contains("1.80 g/kg"))
+        reveal(app.buttons["goal.edit"], in: app)
+        tap(app.buttons["goal.edit"])
+        XCTAssertEqual(app.textFields["goal.protein"].value as? String, "144")
+        XCTAssertTrue(app.staticTexts["goal.protein.reference"].label.contains("1.80 g/kg"))
     }
 
     func testDailyMacroTargetsPersistWithoutBackfillingEarlierDates() {
@@ -868,11 +915,20 @@ final class RitmUITests: XCTestCase {
 
     func testWeeklyReviewAppliesTargetsAndKeepPreservesThem() {
         let app = launch()
+        func startReviewDay() {
+            app.terminate()
+            let original = app.launchArguments
+            app.launchArguments = original + ["-testReviewDue", "YES"]
+            app.launch()
+            app.launchArguments = original
+            XCTAssertTrue(app.buttons["weekly.open"].waitForExistence(timeout: 8))
+        }
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         enter("2200", into: app.textFields["goal.baseline"])
         tap(app.buttons["goal.save"])
-        reveal(app.buttons["weekly.open"], in: app)
+        XCTAssertTrue(app.staticTexts["goal.target"].waitForExistence(timeout: 8))
+        startReviewDay()
         tap(app.buttons["weekly.open"])
         XCTAssertEqual(app.textFields["weekly.calories"].value as? String, "2200")
         tap(app.textFields["weekly.calories"])
@@ -893,7 +949,7 @@ final class RitmUITests: XCTestCase {
         tap(app.buttons["weekly.apply"])
         XCTAssertTrue(app.staticTexts["goal.target"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["goal.target"].label, "2400 kcal")
-        XCTAssertTrue(app.staticTexts["weekly.last"].label.contains("Targets applied"))
+        XCTAssertFalse(app.buttons["weekly.open"].exists)
 
         manualEntry(in: app)
         enter("Budget lunch", into: app.textFields["food.name"])
@@ -910,7 +966,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(remaining.waitForExistence(timeout: 8))
         XCTAssertTrue(remaining.label.contains("1,600"))
         tap(mode.buttons["Consumed"])
-        reveal(app.buttons["weekly.open"], in: app)
+        startReviewDay()
         let openedAt = Date()
         tap(app.buttons["weekly.open"])
         XCTAssertEqual(app.textFields["weekly.calories"].value as? String, "2400")
@@ -920,18 +976,19 @@ final class RitmUITests: XCTestCase {
         if !Calendar.current.isDateInToday(openedAt), app.staticTexts["weekly.error"].exists {
             // A review opened before midnight can require fresh confirmation.
             tap(app.buttons["Close"])
-            reveal(app.buttons["weekly.open"], in: app)
+            startReviewDay()
             tap(app.buttons["weekly.open"])
             XCTAssertEqual(app.textFields["weekly.calories"].value as? String, "2400")
             tap(app.buttons["weekly.keep"])
         }
-        XCTAssertTrue(app.buttons["weekly.open"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["goal.edit"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["weekly.open"].exists)
         XCTAssertFalse(app.buttons["weekly.keep"].exists)
         app.terminate()
         app.launch()
-        reveal(app.buttons["weekly.open"], in: app)
+        XCTAssertTrue(app.staticTexts["goal.target"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["goal.target"].label, "2400 kcal")
-        XCTAssertTrue(app.staticTexts["weekly.last"].label.contains("Targets kept"))
+        XCTAssertFalse(app.buttons["weekly.open"].exists)
         returnToTop(app)
         XCTAssertTrue(app.descendants(matching: .any)["overview.today.protein"].label.contains("of 160 g"))
     }
