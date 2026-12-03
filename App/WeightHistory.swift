@@ -151,7 +151,56 @@ struct WeightForecast {
     }
 }
 
-import Charts
+/// A fixed-intake simulation or a constant-pace plan with weekly calorie estimates.
+struct ForecastSeries {
+    let horizon: Int
+    private let forecast: WeightForecast
+    private let weeklyChange: Double?
+    private let targets: [Int]
+
+    init?(forecast: WeightForecast, plan: GoalTimeline?, maintenance: Double, calories: Int,
+          pace: Double, direction: CoachGoal, planned: Bool) {
+        let limits = Double(Coach.energyRange.lowerBound)...Double(Coach.energyRange.upperBound)
+        guard limits.contains(maintenance), Coach.energyRange.contains(calories) else { return nil }
+        self.forecast = forecast
+        guard planned else {
+            horizon = forecast.horizon
+            weeklyChange = nil
+            targets = [calories]
+            return
+        }
+
+        guard let plan, let goal = forecast.goal,
+              GoalTimeline(weight: forecast.start, goal: goal, direction: direction, pace: pace)?.days == plan.days
+        else { return nil }
+        horizon = plan.days
+        let change = direction == .lose ? -pace : pace
+        weeklyChange = change
+        let adjustment = change * 7700 / 7
+        var reviews = [Int]()
+        for week in 0...(plan.days / 7) {
+            let kg = min(Double(week) * pace, abs(goal - forecast.start))
+            let expenditure = maintenance + (direction == .lose ? -kg : kg) * 22
+            let target = expenditure + adjustment
+            // A capped target cannot support a straight line at the requested pace.
+            guard limits.contains(expenditure), limits.contains(target),
+                  abs(adjustment) <= 0.15 * expenditure else { return nil }
+            reviews.append(Int((target / 10).rounded()) * 10)
+        }
+        targets = reviews
+    }
+
+    func kg(at day: Int) -> Double {
+        let day = min(max(0, day), horizon)
+        guard let weeklyChange, let goal = forecast.goal else { return forecast.kg(at: day) }
+        return day == horizon ? goal : forecast.start + weeklyChange * Double(day) / 7
+    }
+
+    func kcal(at day: Int) -> Int {
+        targets[min(max(0, day) / 7, targets.count - 1)]
+    }
+}
+
 import SwiftUI
 
 struct WeightForecastView<GoalField: View>: View {
@@ -166,6 +215,8 @@ struct WeightForecastView<GoalField: View>: View {
     @Binding var showPlan: Bool
     @ViewBuilder let goalField: () -> GoalField
     @State private var showDetails = false
+    @State private var planned = false
+    @State private var inspectedDay: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -197,32 +248,35 @@ struct WeightForecastView<GoalField: View>: View {
                 .accessibilityValue(showDetails ? "Expanded" : "Collapsed")
             }
             if showDetails {
-                Text("The plan divides the weight left to change by your weekly pace. Keeping that pace may require adjustments at weekly reviews. The chart uses [Chow and Hall’s model](https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/) with fixed calories and activity. As your weight changes, so do your energy needs. Both dates are estimates.")
+                Text("The plan divides the weight left to change by your weekly pace. Keeping that pace may require adjustments at weekly reviews. Plan shows weekly calorie estimates for your chosen pace. The grey line uses a separate calorie scale. Fixed intake uses [Chow and Hall’s model](https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/) with fixed calories and activity. As your weight changes, so do your energy needs. Both dates are estimates.")
                     .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
+            let plan = GoalTimeline(weight: weight, goal: goal, direction: direction, pace: pace)
+            let weekly = series(forecast, plan: plan, planned: true)
+            let fixed = series(forecast, plan: plan, planned: false)
+            let isPlan = planned && weekly != nil
             let dates = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
             dates {
-                if let plan = GoalTimeline(weight: weight, goal: goal, direction: direction, pace: pace) {
-                    estimate("Plan", days: plan.days)
-                        .accessibilityIdentifier("forecast.plan")
+                if let plan {
+                    scenario(true, enabled: weekly != nil) { estimate("Plan", days: plan.days) }
                 }
                 if let forecast {
-                    headline(forecast.outcome)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("forecast.summary")
+                    scenario(false, enabled: true) { headline(forecast.outcome) }
                 }
             }
-            if let forecast {
-                if forecast.outcome == .shortTerm {
+            if let forecast, let display = isPlan ? weekly : fixed {
+                if !isPlan && forecast.outcome == .shortTerm {
                     Text("At this intake, the estimated rate of change exceeds 1% of your weight per week. Longer forecasts are unreliable at this rate.")
                         .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("forecast.warning")
                 }
-                graph(forecast)
+                graph(display, forecast: forecast, isPlan: isPlan)
+                if plan != nil && weekly == nil {
+                    Text("Weekly steps exceed the calorie or adjustment limits. Try a slower pace.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                }
             } else {
                 Text(missingMessage).font(.footnote).foregroundStyle(Theme.muted)
             }
@@ -239,6 +293,14 @@ struct WeightForecastView<GoalField: View>: View {
             }
         }
         .foregroundStyle(Theme.ink)
+        .onChange(of: calories) { _, _ in planned = false; inspectedDay = nil }
+        .onChange(of: [weight, goal, maintenance, pace]) { _, _ in inspectedDay = nil }
+    }
+
+    private func series(_ forecast: WeightForecast?, plan: GoalTimeline?, planned: Bool) -> ForecastSeries? {
+        guard let forecast, let maintenance, let calories else { return nil }
+        return ForecastSeries(forecast: forecast, plan: plan, maintenance: maintenance,
+                              calories: calories, pace: pace, direction: direction, planned: planned)
     }
 
     private var missingMessage: String {
@@ -289,47 +351,146 @@ struct WeightForecastView<GoalField: View>: View {
         }.accessibilityElement(children: .combine)
     }
 
-    private func graph(_ forecast: WeightForecast) -> some View {
-        let end = forecast.kg(at: forecast.horizon)
-        let values = [forecast.start, end, forecast.goal ?? end]
-        let low = values.min() ?? end
-        let high = values.max() ?? end
-        let padding = max(0.3, (high - low) * 0.15)
-        let floor = low - padding
-        let intervals = min(24, forecast.horizon)
-        let days = (0...intervals).map { $0 * forecast.horizon / intervals }
-        return Chart {
-            ForEach(days, id: \.self) { day in
-                AreaMark(x: .value("Day", day), yStart: .value("Base", floor),
-                         yEnd: .value("Weight", forecast.kg(at: day)))
-                    .foregroundStyle(LinearGradient(colors: [Theme.lime.opacity(0.65), Theme.lime.opacity(0.04)],
-                                                    startPoint: .top, endPoint: .bottom))
-            }
-            if let goal = forecast.goal {
-                RuleMark(y: .value("Goal", goal))
-                    .foregroundStyle(Theme.muted.opacity(0.8))
-                    .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
-            }
-            ForEach(days, id: \.self) { day in
-                LineMark(x: .value("Day", day), y: .value("Weight", forecast.kg(at: day)))
-                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(Theme.accent)
-            }
-            PointMark(x: .value("Day", 0), y: .value("Today", forecast.start))
-                .symbolSize(44).foregroundStyle(Theme.accent)
-            PointMark(x: .value("Day", forecast.horizon), y: .value("Forecast", end))
-                .symbolSize(66).foregroundStyle(Theme.accent)
-            if case .crossing(let day) = forecast.outcome, let target = forecast.goal {
-                PointMark(x: .value("Day", day), y: .value("Goal", target))
-                    .symbolSize(92).foregroundStyle(Theme.accent)
-                PointMark(x: .value("Day", day), y: .value("Goal", target))
-                    .symbolSize(32).foregroundStyle(Theme.lime)
+    private func scenario<Content: View>(_ plan: Bool, enabled: Bool, @ViewBuilder content: () -> Content) -> some View {
+        Button {
+            planned = plan
+            inspectedDay = nil
+        } label: {
+            content()
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(planned == plan && enabled ? Theme.accent : Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                .padding(.horizontal, 10).padding(.vertical, 2)
+                .background(Theme.accent.opacity(planned == plan && enabled ? 0.11 : 0.035),
+                            in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityAddTraits(planned == plan && enabled ? .isSelected : [])
+        .accessibilityIdentifier(plan ? "forecast.plan" : "forecast.summary")
+    }
+
+    private func graph(_ series: ForecastSeries, forecast: WeightForecast, isPlan: Bool) -> some View {
+        let day = min(series.horizon, max(0, inspectedDay ?? 0))
+        let kg = series.kg(at: day).formatted(.number.precision(.fractionLength(1)).locale(journalLocale))
+        let kcal = String(series.kcal(at: day))
+        let reading = date(after: day) + " · " + kg + " kg · " + kcal + " kcal"
+        return VStack(spacing: 4) {
+            GeometryReader { geo in
+                Canvas { context, size in
+                    drawPlot(&context, size: size, series: series, forecast: forecast, isPlan: isPlan, day: day)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { point in
+                    inspectedDay = plotDay(point.x, width: geo.size.width, horizon: series.horizon)
+                }
+                .simultaneousGesture(DragGesture(minimumDistance: 5).onChanged { drag in
+                    guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                    inspectedDay = plotDay(drag.location.x, width: geo.size.width, horizon: series.horizon)
+                })
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("forecast.plot")
+                .accessibilityLabel(isPlan ? "Planned weight and daily calories" : "Weight at fixed daily calories")
+                .accessibilityValue(reading)
+                .accessibilityAdjustableAction { adjustment in
+                    inspectedDay = min(series.horizon, max(0, day + (adjustment == .increment ? 1 : -1)))
+                }
+            }.frame(height: 118)
+            Group {
+                if inspectedDay != nil {
+                    Text(reading).fontWeight(.semibold).monospacedDigit().foregroundStyle(Theme.ink)
+                        .accessibilityIdentifier("forecast.reading")
+                } else {
+                    HStack(spacing: 5) {
+                        Capsule().fill(Theme.accent).frame(width: 14, height: 2)
+                        Text("Weight")
+                        Path { p in p.move(to: CGPoint(x: 0, y: 1)); p.addLine(to: CGPoint(x: 18, y: 1)) }
+                            .stroke(Theme.muted.opacity(0.7), style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                            .frame(width: 18, height: 2).padding(.leading, 5)
+                        Text("kcal/day")
+                        Spacer(minLength: 2)
+                        Text("Drag to explore")
+                    }.foregroundStyle(Theme.muted)
+                }
+            }.font(.caption).frame(minHeight: 22)
+        }
+    }
+
+    private func plotDay(_ x: CGFloat, width: CGFloat, horizon: Int) -> Int {
+        let fraction = min(1, max(0, (x - 6) / max(1, width - 12)))
+        return Int((fraction * CGFloat(horizon)).rounded())
+    }
+
+    private func drawPlot(_ context: inout GraphicsContext, size: CGSize, series: ForecastSeries,
+                          forecast: WeightForecast, isPlan: Bool, day: Int) {
+        let last = series.horizon
+        let end = series.kg(at: last)
+        let span = max(0.6, abs(forecast.start - end))
+        let mid = (forecast.start + end) / 2
+        let width = max(1, size.width - 12)
+        let height = max(1, size.height - 20)
+        func x(_ d: Int) -> CGFloat { 6 + width * CGFloat(d) / CGFloat(last) }
+        func weightPoint(_ d: Int) -> CGPoint {
+            CGPoint(x: x(d), y: 10 + height * (0.5 - (series.kg(at: d) - mid) / span))
+        }
+        // Separate vertical scale for energy. Fit the weekly range so small steps stay visible.
+        let firstKcal = Double(series.kcal(at: 0))
+        let lastKcal = Double(series.kcal(at: last))
+        let center = isPlan ? (firstKcal + lastKcal) / 2 : 3250
+        let range = isPlan ? max(100, abs(firstKcal - lastKcal) * 1.6) : 3500
+        func energyY(_ d: Int) -> CGFloat {
+            10 + height * (0.5 - (Double(series.kcal(at: d)) - center) / range)
+        }
+        func dot(_ point: CGPoint, _ radius: CGFloat, _ color: Color) {
+            let rect = CGRect(x: point.x - radius, y: point.y - radius, width: 2 * radius, height: 2 * radius)
+            context.fill(Path(ellipseIn: rect), with: .color(color))
+        }
+        var curve = Path()
+        curve.move(to: weightPoint(0))
+        let samples = min(100, last)
+        for index in 1...samples { curve.addLine(to: weightPoint(index * last / samples)) }
+        var fill = curve
+        fill.addLine(to: CGPoint(x: x(last), y: size.height))
+        fill.addLine(to: CGPoint(x: x(0), y: size.height))
+        fill.closeSubpath()
+        context.fill(fill, with: .linearGradient(Gradient(colors: [Theme.lime.opacity(0.62), Theme.lime.opacity(0.02)]),
+                                               startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+        var energy = Path()
+        var y = energyY(0)
+        energy.move(to: CGPoint(x: x(0), y: y))
+        if isPlan {
+            for d in stride(from: 7, through: last, by: 7) {
+                let next = energyY(d)
+                guard next != y else { continue }
+                energy.addLine(to: CGPoint(x: x(d), y: y))
+                energy.addLine(to: CGPoint(x: x(d), y: next))
+                y = next
             }
         }
-        .chartXScale(domain: 0...forecast.horizon, range: .plotDimension(padding: 6))
-        .chartYScale(domain: floor...(high + padding))
-        .chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden)
-        .frame(height: 100)
-        .accessibilityHidden(true)
+        energy.addLine(to: CGPoint(x: x(last), y: y))
+        context.stroke(energy, with: .color(.gray.opacity(0.72)),
+                       style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [4, 3.5]))
+        context.stroke(curve, with: .color(Theme.accent), lineWidth: 2.5)
+        dot(weightPoint(0), 3.5, Theme.accent)
+        let goalDay: Int?
+        if isPlan { goalDay = last } else if case .crossing(let d) = forecast.outcome { goalDay = d } else { goalDay = nil }
+        dot(weightPoint(last), 3.5, Theme.accent)
+        if let goalDay {
+            dot(weightPoint(goalDay), 5, Theme.accent)
+            dot(weightPoint(goalDay), 3, Theme.lime)
+        }
+        if inspectedDay != nil {
+            var cursor = Path()
+            cursor.move(to: CGPoint(x: x(day), y: 0))
+            cursor.addLine(to: CGPoint(x: x(day), y: size.height))
+            context.stroke(cursor, with: .color(Theme.ink.opacity(0.35)), lineWidth: 1)
+            let kcalPoint = CGPoint(x: x(day), y: energyY(day))
+            dot(kcalPoint, 5.5, .white)
+            dot(kcalPoint, 4, .gray)
+            dot(weightPoint(day), 6, .white)
+            dot(weightPoint(day), 4.5, Theme.accent)
+        }
     }
 }

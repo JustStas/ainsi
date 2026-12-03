@@ -293,6 +293,46 @@ final class RitmUITests: XCTestCase {
         start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.115)), withVelocity: .slow, thenHoldForDuration: 0.25)
     }
 
+    func testForecastScrubbingAndWeeklyIntake() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        let plot = app.descendants(matching: .any)["forecast.plot"]
+        XCTAssertTrue(plot.waitForExistence(timeout: 5))
+        let reading = app.staticTexts["forecast.reading"]
+        func scrub() {
+            plot.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+                .press(forDuration: 0.15, thenDragTo: plot.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)))
+        }
+        scrub()
+        XCTAssertTrue(reading.waitForExistence(timeout: 3))
+        XCTAssertTrue(reading.label.contains("2280 kcal"), reading.label)
+        XCTAssertTrue(reading.label.contains("kg"))
+        let original = reading.label
+        tap(app.buttons["forecast.plan"])
+        XCTAssertFalse(reading.exists)
+        scrub()
+        XCTAssertTrue(reading.waitForExistence(timeout: 3))
+        XCTAssertNotEqual(reading.label, original)
+        XCTAssertFalse(reading.label.contains("2280 kcal"), reading.label)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Weekly calorie steps"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(app.buttons["forecast.summary"])
+        XCTAssertFalse(reading.exists)
+        plot.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).tap()
+        XCTAssertTrue(reading.label.contains("80.0 kg"), reading.label)
+        XCTAssertTrue(reading.label.contains("2280 kcal"))
+        let fixed = XCTAttachment(screenshot: app.screenshot())
+        fixed.name = "Fixed calorie line"
+        fixed.lifetime = .keepAlways
+        add(fixed)
+    }
+
     func testEditableWeightEquation() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -341,7 +381,7 @@ final class RitmUITests: XCTestCase {
         let goal = app.textFields["goal.weight"]
         XCTAssertTrue(goal.waitForExistence(timeout: 4))
         XCTAssertTrue(goal.isHittable)
-        let summary = app.staticTexts["forecast.summary"]
+        let summary = app.descendants(matching: .any)["forecast.summary"]
         let original = summary.label
         let plan = app.descendants(matching: .any)["forecast.plan"]
         XCTAssertEqual(app.textFields["goal.weeks"].value as? String, "25")
@@ -422,7 +462,7 @@ final class RitmUITests: XCTestCase {
         let energy = app.sliders["targets.energySlider"]
         energy.adjust(toNormalizedSliderPosition: 1)
         XCTAssertEqual(app.textFields["weekly.calories"].value as? String, "5000")
-        XCTAssertEqual(app.staticTexts["forecast.summary"].label, "7-day scenario")
+        XCTAssertEqual(app.descendants(matching: .any)["forecast.summary"].label, "7-day scenario")
         XCTAssertTrue(app.staticTexts["forecast.warning"].exists)
         capture("Extreme intake")
         tap(app.buttons["targets.suggested"])
@@ -474,7 +514,7 @@ final class RitmUITests: XCTestCase {
         }
         reveal(app.buttons["weekly.open"], in: app)
         tap(app.buttons["weekly.open"])
-        let summary = app.staticTexts["forecast.summary"]
+        let summary = app.descendants(matching: .any)["forecast.summary"]
         XCTAssertTrue(summary.waitForExistence(timeout: 6))
         capture("Forecast")
         let plan = app.descendants(matching: .any)["forecast.plan"]

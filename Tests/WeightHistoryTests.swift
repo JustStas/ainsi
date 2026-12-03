@@ -131,6 +131,62 @@ final class WeightEquationTests: XCTestCase {
     }
 }
 
+final class ForecastSeriesTests: XCTestCase {
+    private func series(goal: Double = 72, maintenance: Double = 2228.4, calories: Int = 2100,
+                        pace: Double = 0.2, direction: CoachGoal = .lose, planned: Bool = true) throws -> ForecastSeries? {
+        let forecast = try XCTUnwrap(WeightForecast(weight: 77, maintenance: maintenance, calories: calories,
+                                                    goal: goal, direction: direction))
+        let plan = GoalTimeline(weight: 77, goal: goal, direction: direction, pace: pace)
+        return ForecastSeries(forecast: forecast, plan: plan, maintenance: maintenance, calories: calories,
+                              pace: pace, direction: direction, planned: planned)
+    }
+
+    func testFixedSeriesKeepsSelectedIntakeAndExistingCurve() throws {
+        let fixed = try XCTUnwrap(series(calories: 2010, planned: false))
+        let forecast = try XCTUnwrap(WeightForecast(weight: 77, maintenance: 2228.4, calories: 2010,
+                                                    goal: 72, direction: .lose))
+        XCTAssertEqual(fixed.horizon, 290)
+        for day in [0, 7, 84, 290] {
+            XCTAssertEqual(fixed.kg(at: day), forecast.kg(at: day))
+            XCTAssertEqual(fixed.kcal(at: day), 2010)
+        }
+        XCTAssertEqual(fixed.kg(at: .max), fixed.kg(at: 290))
+        XCTAssertEqual(fixed.kg(at: .min), 77)
+    }
+
+    func testPlannedLossUsesWeeklyReviewsAndStopsAtGoal() throws {
+        let plan = try XCTUnwrap(series())
+        XCTAssertEqual(plan.horizon, 175)
+        XCTAssertEqual(plan.kg(at: 70), 75)
+        XCTAssertEqual(plan.kg(at: 175), 72)
+        XCTAssertEqual(plan.kg(at: .max), 72)
+        XCTAssertEqual(plan.kcal(at: .min), 2010)
+        XCTAssertEqual(plan.kcal(at: 6), 2010)
+        XCTAssertEqual(plan.kcal(at: 7), 2000)
+        XCTAssertEqual(plan.kcal(at: 175), 1900)
+        XCTAssertEqual(plan.kcal(at: .max), 1900)
+    }
+
+    func testPlannedGainStopsPartwayThroughLastWeek() throws {
+        let plan = try XCTUnwrap(series(goal: 77.25, maintenance: 2232, direction: .gain))
+        XCTAssertEqual(plan.horizon, 9)
+        XCTAssertEqual(plan.kg(at: 7), 77.2, accuracy: 1e-10)
+        XCTAssertEqual(plan.kg(at: 9), 77.25)
+        XCTAssertEqual(plan.kcal(at: 6), 2450)
+        XCTAssertEqual(plan.kcal(at: 7), 2460)
+        XCTAssertEqual(plan.kcal(at: 9), 2460)
+    }
+
+    func testPlannedSeriesRejectsMissingPlanOrUnsafeLaterReviews() throws {
+        XCTAssertNil(try series(direction: .maintain))
+        XCTAssertNil(try series(pace: 0.4))
+        XCTAssertNil(try series(maintenance: 2250, pace: 0.3))
+        XCTAssertNil(try series(maintenance: 1800, calories: 1800))
+        XCTAssertNil(try series(goal: 82, maintenance: 4700, calories: 4700, direction: .gain))
+        XCTAssertNotNil(try series(pace: 0.4, planned: false))
+    }
+}
+
 final class WeightForecastTests: XCTestCase {
     private func forecast(_ calories: Int, goal: Double? = 75, direction: CoachGoal = .lose) throws -> WeightForecast {
         try XCTUnwrap(WeightForecast(weight: 80, maintenance: 3000, calories: calories, goal: goal, direction: direction))
