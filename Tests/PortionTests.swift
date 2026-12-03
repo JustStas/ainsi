@@ -91,6 +91,27 @@ final class PiecePortionTests: XCTestCase {
 }
 
 final class PortionTests: XCTestCase {
+    func testMacroDisplayRoundsAfterScalingAndPreservesSourceAndEdits() throws {
+        let food = Food(name: "Soup", kcal: 150, protein: 8.7, fat: 0.4, carbs: 12.5, fiber: 1.75)
+        var draft = FoodDraft(food)
+        XCTAssertEqual(draft.macroDisplay("protein"), "9")
+        XCTAssertEqual(draft.macroDisplay("fat"), "0")
+        XCTAssertEqual(draft.macroDisplay("carbs"), "13")
+        XCTAssertNil(draft.macroDisplay("fiber"))
+        XCTAssertEqual(draft.food, food)
+        draft.quantity = "0.5"
+        let multiplier = try XCTUnwrap(draft.consumedMultiplier)
+        XCTAssertEqual(draft.macroDisplay("protein", multiplier: multiplier), "4")
+        draft.fat = "2,8"
+        XCTAssertEqual(draft.macroDisplay("fat"), "3")
+        XCTAssertEqual(draft.food?.fat, 2.8)
+        XCTAssertEqual(draft.food?.protein, 8.7)
+        draft.carbs = ""
+        XCTAssertNil(draft.macroDisplay("carbs"))
+        draft.carbs = "10000.1"
+        XCTAssertNil(draft.macroDisplay("carbs"))
+    }
+
     func testRestartAfterSavingOnlyPartOfAnOrderDoesNotOfferItAgain() throws {
         let eaten = Food(name: "Wrap", kcal: 340)
         let omitted = FoodDraft(Food(name: "Juice", kcal: 160))
@@ -409,5 +430,19 @@ final class PortionTests: XCTestCase {
         let reopened = FoodDraft(reloaded)
         XCTAssertEqual(reopened.portion, "1 serving")
         XCTAssertEqual(reopened.percent, "50")
+    }
+}
+
+final class MacroDisplayTests: XCTestCase {
+    func testRoundOnlyForDisplay() {
+        XCTAssertEqual(PortionUnit.macroGrams(nil), "")
+        XCTAssertEqual(PortionUnit.macroGrams(0), "0")
+        XCTAssertEqual(PortionUnit.macroGrams(0.4), "0")
+        XCTAssertEqual(PortionUnit.macroGrams(60.5), "61")
+        XCTAssertEqual(PortionUnit.macroGrams(73.3), "73")
+        XCTAssertEqual(PortionUnit.macroGrams(123.99), "124")
+        XCTAssertEqual(PortionUnit.macroGrams(0.4 + 0.4), "1")
+        XCTAssertEqual(PortionUnit.format(1.6), "1.6")
+        XCTAssertEqual(PortionUnit.format(60.5), "60.5")
     }
 }

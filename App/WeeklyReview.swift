@@ -725,7 +725,7 @@ struct WeeklyReview: View {
                 }
                 Text(presetNote).font(.footnote).foregroundStyle(Theme.muted)
             } else if let idea = MacroSuggestion(calories: nil, kg: proposal.referenceKg) {
-                Button("Use 1.6 g/kg · " + PortionUnit.format(idea.protein) + " g protein") {
+                Button("Use 1.6 g/kg · " + PortionUnit.macroGrams(idea.protein) + " g protein") {
                     editingField = nil
                     savedBasis = idea.basis
                     protein = ProteinTargetInput(grams: idea.protein)
@@ -813,6 +813,8 @@ struct WeeklyReview: View {
         let amount = byKg ? proteinBasis?.grams : MacroTargets.parse(text.wrappedValue)
         let maxValue = sliderLimit(field, value: amount)
         let secondary = subtitle(field, amount: amount)
+        let displayed = field.lever != nil && !byKg && editingField != field && amount != nil
+            ? PortionUnit.macroGrams(amount) : text.wrappedValue
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(title).font(.headline)
@@ -832,7 +834,8 @@ struct WeeklyReview: View {
                     .accessibilityIdentifier(prefix + "." + field.rawValue + ".lock")
                 }
                 Spacer(minLength: 4)
-                TextField("Set", text: Binding(get: { text.wrappedValue }, set: {
+                TextField("Set", text: Binding(get: { displayed }, set: {
+                    guard $0 != displayed, $0 != text.wrappedValue else { return }
                     if field == .protein { savedBasis = nil }
                     text.wrappedValue = $0
                     if field != .fiber { selected = nil }
@@ -865,7 +868,7 @@ struct WeeklyReview: View {
                                         set: { changeMacro(field, grams: $0) }),
                          maximum: maxValue, guide: guide, marks: marks, color: color,
                          identifier: prefix + "." + field.rawValue,
-                         label: title + ", " + (amount.map { PortionUnit.format($0) + " g" } ?? "not set"),
+                         label: title + ", " + (amount.map { (field == .fiber ? PortionUnit.format($0) : PortionUnit.macroGrams($0)) + " g" } ?? "not set"),
                          disabled: pinned || (field.lever != nil && daily != nil && locked.count >= 2),
                          editing: { if $0 { editingField = nil } })
         }
@@ -896,13 +899,13 @@ struct WeeklyReview: View {
         guard let amount else { return nil }
         if field == .protein {
             if let basis = proteinBasis, basis.usedKg != proposal?.referenceKg {
-                let other = perKg ? PortionUnit.format(amount) + " g/day" : PortionUnit.format(basis.rate) + " g/kg"
+                let other = perKg ? PortionUnit.macroGrams(amount) + " g/day" : PortionUnit.format(basis.rate) + " g/kg"
                 return other + " · Saved at " + PortionUnit.format(basis.usedKg) + " kg"
             }
             guard let kg = proposal?.referenceKg else {
-                return perKg ? "\(PortionUnit.format(amount)) g/day · Based on your last review" : "Log a weight for g/kg."
+                return perKg ? "\(PortionUnit.macroGrams(amount)) g/day · Based on your last review" : "Log a weight for g/kg."
             }
-            let other = perKg ? PortionUnit.format(amount) + " g/day" :
+            let other = perKg ? PortionUnit.macroGrams(amount) + " g/day" :
                 (amount / kg).formatted(.number.precision(.fractionLength(2)).locale(weeklyLocale)) + " g/kg"
             return other + " · " + PortionUnit.format(kg) + " kg average"
         }
@@ -967,18 +970,18 @@ struct WeeklyReview: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("weekly.coverage")
-            if !proposal.unresolvedDays.isEmpty {
+            let emptyDays = (-7..<0).compactMap { offset in
+                Day.calendar.date(byAdding: .day, value: offset, to: Day.date(today)).map { Day.key($0) }
+            }.filter { store.effectiveFoods($0).isEmpty }
+            if !emptyDays.isEmpty {
                 DisclosureGroup("Days without entries") {
-                    ForEach(proposal.unresolvedDays, id: \.self) { day in
-                        HStack {
-                            Text(reviewDate(day)).font(.subheadline)
-                            Spacer()
-                            EmptyDayStatusActions(status: .unresolved, prefix: "weekly.status", daySuffix: "." + day) { status in
-                                store.setLogStatus(status, day: day)
-                                refresh()
-                            }
-                            .disabled(!validCalories || !validMacros || editedTargets != startingTargets || configuration != initialSettings)
+                    ForEach(emptyDays, id: \.self) { day in
+                        EmptyDayStatusActions(status: store.logStatus(day), prefix: "weekly.status",
+                                              daySuffix: "." + day, prompt: "Mark " + reviewDate(day) + " as") { status in
+                            store.setLogStatus(status, day: day)
+                            refresh()
                         }
+                        .disabled(!validCalories || !validMacros || editedTargets != startingTargets || configuration != initialSettings)
                     }
                     Text("Decisions update your diary and refresh the proposal. Resolve these days before editing targets.")
                         .font(.caption).foregroundStyle(Theme.muted)
@@ -1061,7 +1064,8 @@ struct WeeklyReview: View {
         for (name, grams) in [("Protein", targets.macros?.protein), ("Fat", targets.macros?.fat),
                               ("Carbs", targets.macros?.carbs), ("Fibre", targets.macros?.fiber)] {
             if let grams {
-                var text = "\(name) \(PortionUnit.format(grams)) g"
+                let display = name == "Fibre" ? PortionUnit.format(grams) : PortionUnit.macroGrams(grams)
+                var text = "\(name) \(display) g"
                 if name == "Protein", let basis = targets.proteinBasis {
                     text += " (\(PortionUnit.format(basis.rate)) g/kg × \(PortionUnit.format(basis.usedKg)) kg)"
                 }
@@ -1155,7 +1159,8 @@ private struct GuidedSlider: View {
                 .accessibilityLabel(label)
                 .accessibilityIdentifier(identifier + ".slider")
             if let first = marks.first, let last = marks.last {
-                legend(first: PortionUnit.format(first), last: PortionUnit.format(last))
+                let display = guide == .fiber ? PortionUnit.format : PortionUnit.macroGrams
+                legend(first: display(first), last: display(last))
                     .font(.caption).monospacedDigit().foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)

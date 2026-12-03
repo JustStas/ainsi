@@ -55,10 +55,12 @@ enum NutrientAmount: Equatable {
         return false
     }
 
-    func formatted(unit: String = "", fractionDigits: Int = 0) -> String {
+    func formatted(unit: String = "", fractionDigits: Int = 0, showUnit: Bool = true) -> String {
         guard let value else { return "—" }
-        let amount = value.formatted(.number.precision(.fractionLength(0...fractionDigits)).locale(journalLocale))
-        return (isPartial ? "≥ " : "") + amount + (unit.isEmpty ? "" : " " + unit)
+        let amount = unit == "g" && fractionDigits == 0
+            ? PortionUnit.macroGrams(value)
+            : value.formatted(.number.precision(.fractionLength(0...fractionDigits)).locale(journalLocale))
+        return (isPartial ? "≥ " : "") + amount + (showUnit && !unit.isEmpty ? " " + unit : "")
     }
 }
 
@@ -89,11 +91,11 @@ enum NutritionBudget: Equatable {
         }
     }
 
-    func caption(unit: String) -> String {
+    func caption(unit: String, fractionDigits: Int = 1) -> String {
         switch self {
         case .unknown: return "—"
-        case .remaining: return formatted(unit: unit, fractionDigits: 1) + " left"
-        case .over: return formatted(unit: unit, fractionDigits: 1) + " over"
+        case .remaining: return formatted(unit: unit, fractionDigits: fractionDigits) + " left"
+        case .over: return formatted(unit: unit, fractionDigits: fractionDigits) + " over"
         }
     }
 }
@@ -167,9 +169,8 @@ struct NutritionWeek {
     let days: [DayNutrition]
     let today: Date
     var recordedDays: Int { days.filter(\.qualifiesForAverage).count }
-    var unresolvedDays: [DayNutrition] {
-        days.filter { $0.date <= today && $0.foods.isEmpty && $0.status == .unresolved }
-    }
+    var emptyDays: [DayNutrition] { days.filter { $0.date <= today && $0.foods.isEmpty } }
+    var unresolvedDays: [DayNutrition] { emptyDays.filter { $0.status == .unresolved } }
 
     init(containing date: Date, through today: Date, statusForDay: (String) -> DayLogStatus? = { _ in nil },
          foodsForDay: (String) -> [Food]) {
@@ -231,8 +232,8 @@ struct OverviewScreen: View {
                 }
                 DayNutritionCard(nutrition: nutrition, target: targets?.calories,
                                  macroTargets: targets?.macros, isToday: isToday, onDiary: onDiary, onAdd: onAdd)
-                if nutrition.status == .unresolved {
-                    EmptyDayStatusActions(status: .unresolved, prefix: "overview.status", daySuffix: "." + selectedKey) {
+                if nutrition.foods.isEmpty {
+                    EmptyDayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + selectedKey) {
                         store.setLogStatus($0, day: selectedKey)
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -242,7 +243,7 @@ struct OverviewScreen: View {
                     ProgressScreen(day: selectedKey, today: todayKey) { weightEntry = WeightEntry(id: selectedKey) }
                 }
                 WeekNutritionCard(week: week, title: DiaryWeek(containing: selectedDate).title)
-                if week.unresolvedDays.contains(where: { $0.id != selectedKey }) {
+                if week.emptyDays.contains(where: { $0.id != selectedKey }) {
                     emptyDays(week, through: todayKey)
                 }
             }
@@ -276,15 +277,12 @@ struct OverviewScreen: View {
 
     private func emptyDays(_ week: NutritionWeek, through todayKey: String) -> some View {
         DisclosureGroup("Other days without entries") {
-            ForEach(week.unresolvedDays.filter { $0.id != Day.key(selectedDate) }) { day in
-                HStack(spacing: 8) {
-                    Text(day.id == todayKey ? "Today" : day.date.formatted(.dateTime.weekday(.abbreviated)
-                        .day().month(.abbreviated).locale(journalLocale)))
-                        .font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 0)
-                    EmptyDayStatusActions(status: day.status, prefix: "overview.status", daySuffix: ".\(day.id)") {
-                        store.setLogStatus($0, day: day.id)
-                    }
+            ForEach(week.emptyDays.filter { $0.id != Day.key(selectedDate) }) { day in
+                let date = day.id == todayKey ? "today" : day.date.formatted(.dateTime
+                    .day().month(.abbreviated).locale(journalLocale))
+                EmptyDayStatusActions(status: day.status, prefix: "overview.status", daySuffix: ".\(day.id)",
+                                      prompt: "Mark \(date) as") {
+                    store.setLogStatus($0, day: day.id)
                 }.padding(.top, 8)
             }
         }
@@ -301,7 +299,7 @@ private struct NutritionMetric: Identifiable {
     let targetField: KeyPath<MacroTargets, Double?>?
     let unit: String
     let color: Color
-    var fractionDigits: Int { unit == "g" ? 1 : 0 }
+    var fractionDigits: Int { field == \.fiber ? 1 : 0 }
 
     static let energy = Self(id: "kcal", name: "Calories", field: \.kcal, targetField: nil, unit: "kcal", color: Theme.accent)
     static let macros = [
@@ -330,7 +328,7 @@ struct MealBudgetPreview: View {
                 ForEach(NutritionMetric.macros) { metric in
                     if let key = metric.targetField, let grams = targets.macros?[keyPath: key] {
                         let remaining = NutritionBudget(intake: after.amount(metric.field), target: grams)
-                        LabeledContent(metric.name, value: remaining.caption(unit: "g"))
+                        LabeledContent(metric.name, value: remaining.caption(unit: metric.unit, fractionDigits: metric.fractionDigits))
                     }
                 }
                 Text("— means the day’s intake is incomplete or unknown.")
@@ -517,8 +515,11 @@ private struct DayNutritionCard: View {
     private func macro(_ metric: NutritionMetric) -> some View {
         let amount = nutrition.overviewAmount(metric.field, isToday: isToday)
         let grams = metric.targetField.flatMap { macroTargets?[keyPath: $0] }
-        let consumed = amount.formatted(unit: grams == nil ? "g" : "", fractionDigits: 1)
-        let goal = grams.map { " of \(PortionUnit.format($0)) g" } ?? ""
+        let consumed = amount.formatted(unit: metric.unit, fractionDigits: metric.fractionDigits, showUnit: grams == nil)
+        let goal = grams.map { value in
+            let text = metric.field == \.fiber ? PortionUnit.format(value) : PortionUnit.macroGrams(value)
+            return " of \(text) g"
+        } ?? ""
         return VStack(alignment: .leading, spacing: 5) {
             Text(metric.name).font(.subheadline.weight(.medium))
             Text(consumed + goal)
@@ -532,7 +533,7 @@ private struct DayNutritionCard: View {
                         .tint(metric.color).accessibilityHidden(true)
                 }
                 if !amount.isPartial {
-                    Text(NutritionBudget(intake: amount, target: grams).caption(unit: "g"))
+                    Text(NutritionBudget(intake: amount, target: grams).caption(unit: metric.unit, fractionDigits: metric.fractionDigits))
                         .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.9))
                         .contentTransition(.numericText())
                 }
@@ -563,7 +564,7 @@ private struct DayNutritionCard: View {
     private var statusCopy: String {
         switch nutrition.status {
         case .fasting: return "Fasting"
-        case .notLogged: return "Not logged"
+        case .notLogged: return "Incomplete"
         case .unresolved: return "No entries"
         case .incomplete: return "Incomplete day · Excluded from averages"
         case .recorded: return ""

@@ -17,6 +17,14 @@ final class EstimateDisplayTests: XCTestCase {
 }
 
 final class OverviewTests: XCTestCase {
+    func testMacroGramsKeepPartialAndUnknownStatesAndFibrePrecision() {
+        XCTAssertEqual(NutrientAmount.partial(72.5).formatted(unit: "g"), "≥ 73 g")
+        XCTAssertEqual(NutrientAmount.complete(72.5).formatted(unit: "g", showUnit: false), "73")
+        XCTAssertEqual(NutrientAmount.unknown.formatted(unit: "g"), "—")
+        XCTAssertEqual(NutritionBudget.over(0.7).caption(unit: "g", fractionDigits: 0), "1 g over")
+        XCTAssertEqual(NutrientAmount.complete(5.4).formatted(unit: "g", fractionDigits: 1), "5.4 g")
+    }
+
     func testEmptyTodayStartsAtZeroWithoutRecordingAFastingDay() {
         let empty = DayNutrition(date: .now, foods: [])
         for field: KeyPath<Food, Double?> in [\.kcal, \.protein, \.fat, \.carbs, \.fiber] {
@@ -161,6 +169,8 @@ final class OverviewTests: XCTestCase {
             $0 == "2026-12-03" ? [Food(kcal: 150)] : []
         }
 
+        XCTAssertEqual(week.emptyDays.map(\.id), ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-04"])
+        XCTAssertEqual(week.emptyDays.prefix(2).map(\.status), [.notLogged, .fasting])
         XCTAssertEqual(week.unresolvedDays.map(\.id), ["2026-12-02", "2026-12-04"])
     }
 

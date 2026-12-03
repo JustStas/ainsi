@@ -840,6 +840,7 @@ private struct FoodEditor: View {
     @Binding var draft: FoodDraft
     @State private var copied = false
     @FocusState private var editingQuantity: Bool
+    @FocusState private var editingNutrient: String?
     @State private var editingNutrition = false
     @State private var editingMeasurements = false
 
@@ -1031,7 +1032,9 @@ private struct FoodEditor: View {
     private func total(_ value: String, field: String) -> String {
         guard let value = Double(value.replacingOccurrences(of: ",", with: ".")), value.isFinite, value >= 0,
               let multiplier = draft.consumedMultiplier, (value * multiplier).isFinite else { return "—" }
-        return (item.isEstimated(field) ? "≈" : "") + (value * multiplier).formatted(.number.locale(Locale(identifier: "en_GB")).grouping(.never).precision(.fractionLength(0...1)))
+        let amount = draft.macroDisplay(field, multiplier: multiplier)
+            ?? (value * multiplier).formatted(.number.locale(journalLocale).grouping(.never).precision(.fractionLength(0...1)))
+        return (item.isEstimated(field) ? "≈" : "") + amount
     }
 
     private func totalMetric(_ label: String, _ value: String, _ field: String) -> some View {
@@ -1095,11 +1098,17 @@ private struct FoodEditor: View {
 
     private func numberField(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
         let estimated = item.isEstimated(id)
+        let rounded = editingNutrient == id ? nil : draft.macroDisplay(id)
+        // Keep the original binding untouched when the field switches between display and edit.
+        let input = Binding<String>(get: { rounded ?? value.wrappedValue }, set: { text in
+            if text != rounded && text != value.wrappedValue { value.wrappedValue = text }
+        })
         return HStack(spacing: 4) {
             if estimated {
                 Text("≈").foregroundStyle(Theme.muted).accessibilityHidden(true)
             }
-            TextField("—", text: value)
+            TextField("—", text: input)
+                .focused($editingNutrient, equals: id)
                 .keyboardType(.decimalPad).monospacedDigit()
                 .accessibilityLabel(estimated ? "\(name), estimated" : name)
                 .accessibilityIdentifier("food." + id)

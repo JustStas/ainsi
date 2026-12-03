@@ -266,9 +266,35 @@ final class RitmUITests: XCTestCase {
         tap(app.buttons["diary.status.clear"])
         tap(app.buttons["diary.status.notLogged"])
         tab("Overview", in: app)
-        XCTAssertFalse(energy.label.contains("0"), "Not logged must not show zero calories")
-        XCTAssertFalse(app.buttons["overview.status.fasting." + today].exists,
-                       "Acknowledged empty dates should no longer prompt")
+        XCTAssertFalse(energy.label.contains("0"), "Incomplete days must not show zero calories")
+        let incomplete = app.buttons["overview.status.notLogged." + today]
+        XCTAssertTrue(incomplete.isSelected)
+        XCTAssertEqual(incomplete.label, "Incomplete")
+        XCTAssertTrue(fasting.isEnabled)
+        XCTAssertTrue(app.staticTexts["Mark day as"].exists)
+        tap(app.buttons["overview.date.previous"])
+        let yesterday = dayKey(Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
+        let pastIncomplete = app.buttons["overview.status.notLogged." + yesterday]
+        let pastFasting = app.buttons["overview.status.fasting." + yesterday]
+        tap(pastIncomplete)
+        XCTAssertTrue(pastIncomplete.isSelected)
+        tap(app.buttons["overview.date.today"])
+        XCTAssertTrue(incomplete.isSelected)
+        tap(app.buttons["overview.date.previous"])
+        XCTAssertTrue(pastIncomplete.isSelected)
+        XCTAssertFalse(pastFasting.isSelected)
+        tap(pastFasting)
+        XCTAssertTrue(pastFasting.isSelected)
+        XCTAssertFalse(pastIncomplete.isSelected)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Selected day status"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(pastFasting)
+        XCTAssertFalse(pastFasting.isSelected)
+        XCTAssertFalse(pastIncomplete.isSelected)
+        tap(app.buttons["overview.date.today"])
+        XCTAssertTrue(incomplete.isSelected)
     }
 
     func testHealthSettingsAreOptIn() {
@@ -503,13 +529,13 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(guide("protein").waitForExistence(timeout: 4))
         XCTAssertTrue(guide("protein").label.contains("64 g"))
         XCTAssertTrue(guide("protein").label.contains("128 g"))
-        XCTAssertTrue(guide("fat").label.contains("50.7"))
-        XCTAssertTrue(guide("carbs").label.contains("256.5"))
+        XCTAssertTrue(guide("fat").label.contains("51–89 g"))
+        XCTAssertTrue(guide("carbs").label.contains("257–371 g"))
         XCTAssertTrue(guide("fiber").label.contains("30 g"))
         XCTAssertEqual(app.textFields["weekly.fiber"].value as? String, "30")
         app.sliders["targets.energySlider"].adjust(toNormalizedSliderPosition: 1)
-        XCTAssertTrue(guide("fat").label.contains("111.1"))
-        XCTAssertTrue(guide("carbs").label.contains("562.5"))
+        XCTAssertTrue(guide("fat").label.contains("111–194 g"))
+        XCTAssertTrue(guide("carbs").label.contains("563–813 g"))
         XCTAssertTrue(guide("protein").label.contains("128 g"))
         tap(app.buttons["targets.suggested"])
         scrollToMacros(app)
@@ -583,7 +609,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertEqual(carbs.value as? String, fixed)
         XCTAssertNotEqual(protein.value as? String, previousProtein)
         let calculated = 412.5 - (Double(fixed ?? "") ?? 0)
-        XCTAssertEqual(Double(protein.value as? String ?? "") ?? -1, calculated, accuracy: 0.1)
+        XCTAssertEqual(Double(protein.value as? String ?? "") ?? -1, calculated, accuracy: 0.5)
     }
 
     func testInteractiveTargetsForecastPresetsAndFibre() {
@@ -732,7 +758,7 @@ final class RitmUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["overview.date.calendar"].waitForExistence(timeout: 8))
-        for (field, value) in [("protein", "160"), ("fat", "60.5"), ("carbs", "220"), ("fiber", "30")] {
+        for (field, value) in [("protein", "160"), ("fat", "61"), ("carbs", "220"), ("fiber", "30")] {
             let nutrient = app.descendants(matching: .any)["overview.today." + field]
             XCTAssertTrue(nutrient.label.contains("of " + value + " g"))
             XCTAssertTrue(nutrient.label.contains("0 of "), "An empty day starts at zero")
@@ -746,7 +772,7 @@ final class RitmUITests: XCTestCase {
         let protein = app.textFields["goal.protein"]
         reveal(protein, in: app)
         XCTAssertEqual(protein.value as? String, "160")
-        XCTAssertEqual(app.textFields["goal.fat"].value as? String, "60.5")
+        XCTAssertEqual(app.textFields["goal.fat"].value as? String, "61")
         let baseline = app.textFields["goal.baseline"]
         for _ in 0..<4 where !baseline.isHittable { app.swipeDown() }
         enter("2200", into: baseline)
@@ -1145,7 +1171,7 @@ extension RitmUITests {
         tap(use)
         XCTAssertEqual(app.textFields["weekly.protein"].value as? String, "128")
         XCTAssertTrue(app.staticTexts["weekly.protein.reference"].label.contains("1.60 g/kg"))
-        XCTAssertEqual(app.textFields["weekly.fat"].value as? String, "73.3")
+        XCTAssertEqual(app.textFields["weekly.fat"].value as? String, "73")
         let carbs = app.textFields["weekly.carbs"]
         if !carbs.exists { reveal(carbs, in: app) }
         XCTAssertEqual(carbs.value as? String, "257")
@@ -1156,7 +1182,7 @@ extension RitmUITests {
         tap(app.buttons["weekly.apply"])
         XCTAssertTrue(energy.waitForExistence(timeout: 8))
         XCTAssertTrue(protein.label.contains("0 of 128 g"))
-        XCTAssertTrue(app.descendants(matching: .any)["overview.today.fat"].label.contains("0 of 73.3 g"))
+        XCTAssertTrue(app.descendants(matching: .any)["overview.today.fat"].label.contains("0 of 73 g"))
         XCTAssertTrue(app.descendants(matching: .any)["overview.today.carbs"].label.contains("0 of 257 g"))
         let zero = XCTAttachment(screenshot: app.screenshot())
         zero.name = "Zero today"
@@ -1182,7 +1208,7 @@ extension RitmUITests {
         XCTAssertEqual(app.textFields["goal.fat"].value as? String, "66")
         let carbs = app.textFields["goal.carbs"]
         reveal(carbs, in: app)
-        XCTAssertEqual(carbs.value as? String, "247.5")
+        XCTAssertEqual(carbs.value as? String, "248")
         tap(app.buttons["goal.save"])
         let protein = app.descendants(matching: .any)["overview.today.protein"]
         XCTAssertTrue(protein.waitForExistence(timeout: 8))

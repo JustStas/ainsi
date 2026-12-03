@@ -110,6 +110,20 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         PortionUnit.format(value)
     }
 
+    /// Round only the displayed amount, after scaling the original nutrient value.
+    func macroDisplay(_ field: String, multiplier: Double = 1) -> String? {
+        let raw: String
+        let source: Double?
+        switch field {
+        case "protein": (raw, source) = (protein, original.protein)
+        case "fat": (raw, source) = (fat, original.fat)
+        case "carbs": (raw, source) = (carbs, original.carbs)
+        default: return nil
+        }
+        guard let amount = number(raw, limit: 10_000, preserving: source) else { return nil }
+        return PortionUnit.macroGrams(amount * multiplier)
+    }
+
     static func recognized(_ items: [Food], restaurant: String = "") -> [FoodDraft] {
         items.map { raw in
             var item = raw

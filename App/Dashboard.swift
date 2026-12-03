@@ -319,20 +319,42 @@ struct EmptyDayStatusActions: View {
     let status: DayLogStatus
     let prefix: String
     var daySuffix = ""
+    var prompt = "Mark day as"
     let onSelect: (DayLogStatus) -> Void
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                title.fixedSize()
+                Spacer(minLength: 0)
+                choices.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                title
+                choices
+            }
+        }
+    }
+
+    private var title: some View {
+        Text(prompt).font(.subheadline).foregroundStyle(Theme.muted)
+    }
+
+    private var choices: some View {
         HStack(spacing: 6) {
-            Button("Not logged") { onSelect(.notLogged) }
-                .ritmActionStyle(prominent: status == .notLogged)
-                .disabled(status == .notLogged)
-                .accessibilityIdentifier("\(prefix).notLogged\(daySuffix)")
-            Button("Fasting") { onSelect(.fasting) }
-                .ritmActionStyle(prominent: status == .fasting)
-                .disabled(status == .fasting)
-                .accessibilityIdentifier("\(prefix).fasting\(daySuffix)")
+            choice("Incomplete", .notLogged)
+            choice("Fasting", .fasting)
         }
         .font(.subheadline.weight(.semibold))
+    }
+
+    private func choice(_ name: String, _ value: DayLogStatus) -> some View {
+        let active = status == value
+        return Button(name) { onSelect(active ? .unresolved : value) }
+            .ritmActionStyle(prominent: active)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityHint(active ? "Tap again to clear this status" : "Mark this day as " + name.lowercased())
+            .accessibilityIdentifier(prefix + "." + value.rawValue + daySuffix)
     }
 }
 
@@ -614,7 +636,7 @@ private struct DiaryScreen: View {
         .buttonStyle(.plain)
         .disabled(future)
         .accessibilityLabel((current ? "Today, " : "") + day.formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(journalLocale)))
-        .accessibilityValue(status == .recorded ? "Food logged" : status == .incomplete ? "Incomplete" : status == .fasting ? "Fasting" : "No entries")
+        .accessibilityValue(status == .recorded ? "Food logged" : (status == .incomplete || status == .notLogged) ? "Incomplete" : status == .fasting ? "Fasting" : "No entries")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("diary.day.\(Day.key(day))")
     }
@@ -675,7 +697,7 @@ private struct DiaryScreen: View {
     private func emptyDayTitle(_ status: DayLogStatus) -> String {
         switch status {
         case .fasting: return "Fasting"
-        case .notLogged: return "Not logged"
+        case .notLogged: return "Incomplete"
         default: return "No entries yet"
         }
     }
