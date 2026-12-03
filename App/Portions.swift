@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 enum PortionUnit: String, Codable, CaseIterable, Identifiable {
     case serving = "serving"
@@ -74,5 +75,75 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
             return value.formatted(style.precision(.significantDigits(1...6)))
         }
         return text
+    }
+}
+
+struct IngredientBreakdown: View {
+    let ingredients: [FoodIngredient]
+    let multiplier: Double
+
+    var body: some View {
+        if !ingredients.isEmpty, multiplier.isFinite, multiplier > 0 {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Estimates for the selected quantity. Only the dish total is logged.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                    ForEach(ingredients.indices, id: \.self) { index in
+                        if index > 0 { Divider() }
+                        row(ingredients[index])
+                            .accessibilityIdentifier("food.ingredient.\(index)")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 10)
+            } label: {
+                Text("Ingredients (\(ingredients.count))")
+                    .font(.subheadline.bold())
+                    .accessibilityIdentifier("food.ingredients")
+            }
+            .foregroundStyle(Theme.ink)
+            .tint(Theme.accent)
+        }
+    }
+
+    private func row(_ ingredient: FoodIngredient) -> some View {
+        let weight = ingredient.grams.map { amount($0) + " g" }
+        let calories = amount(ingredient.kcal) + " kcal"
+        let details = [weight, calories].compactMap { $0 }.joined(separator: " · ")
+        let macros = [
+            "Protein " + grams(ingredient.protein),
+            "Fat " + grams(ingredient.fat),
+            "Carbs " + grams(ingredient.carbs),
+            ingredient.fiber.map { "Fibre " + grams($0) }
+        ].compactMap { $0 }
+        let name = Text(verbatim: ingredient.name).font(.subheadline.bold())
+        let values = Text(verbatim: details).font(.subheadline.monospacedDigit())
+
+        return VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    name
+                    Spacer(minLength: 0)
+                    values
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    name
+                    values
+                }
+            }
+            Text(verbatim: macros.joined(separator: " · "))
+                .font(.caption.monospacedDigit()).foregroundStyle(Theme.muted)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(([ingredient.name, details] + macros).joined(separator: ", "))
+    }
+
+    private func amount(_ value: Double) -> String {
+        (value * multiplier).formatted(.number.locale(journalLocale).grouping(.never).precision(.fractionLength(0...1)))
+    }
+
+    private func grams(_ value: Double) -> String {
+        PortionUnit.macroGrams(value * multiplier) + " g"
     }
 }

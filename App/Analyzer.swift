@@ -70,8 +70,10 @@ enum Analyzer {
     static let instructions = """
     Identify food from the user's description (the note field), any photos, or both. Return ONLY a JSON object. No markdown or prose. Write all generated descriptions, generic food names, portions, notes and summaries in English (UK), regardless of the input language. Preserve proper dish and restaurant names, original menu item names, quoted label or menu evidence and source URLs exactly as published.
     Interpret all inputs together as one meal. Combine alternative views, the order and its menu, and the user's clarifications. Count each actual food and quantity once; a matching menu photo provides context for the receipt item, not another serving. Count separate dishes or additional portions when the inputs show that they are distinct.
-    Shape: {"items":[{"name":"original menu item name","restaurant":"","market":"GB","portion":"1 × standard serving","quantity":1,"servingGrams":null,"servingMillilitres":null,"servingWeightEstimated":null,"standard":true,"kcal":null,"protein":null,"fat":null,"carbs":null,"fiber":null,"estimatedFields":[],"extras":null,"versionConflict":false,"sourceURL":null,"sourceType":"unknown","note":""}],"summary":""}
+    Shape: {"items":[{"name":"original menu item name","restaurant":"","market":"GB","portion":"1 × standard serving","quantity":1,"servingGrams":null,"servingMillilitres":null,"servingWeightEstimated":null,"standard":true,"kcal":null,"protein":null,"fat":null,"carbs":null,"fiber":null,"estimatedFields":[],"ingredients":[],"extras":null,"versionConflict":false,"sourceURL":null,"sourceType":"unknown","note":""}],"summary":""}
     Nutrients are numbers (kcal & grams) for the TOTAL listed quantity of each line, or null for unavailable.
+    For every recognised item provide ingredients, an array of estimated contributions shaped like {"name":"Olive oil","grams":5,"kcal":45,"protein":0,"fat":5,"carbs":0,"fiber":0}. Use English ingredient names. Include all meaningful components, even for an item with published nutrition; use one row for a single food. Prefer user details, visible labels, menu recipes, available portion weights and food composition data. Estimate missing weights and macros from a plausible recipe, explaining uncertain assumptions in note. Provide numeric kcal, protein, fat and carbs for each ingredient, with grams and fiber where possible. Each row covers the TOTAL listed quantity before any consumption multiplier. Reconcile estimates approximately to the line totals without changing published figures. Never count ingredient rows as additional foods or include separate line items again. Ingredient estimates alone do not change estimatedFields or sourceType.
+    If the input contains correction, this is a revision of correction.current ONLY. The original note, photos and summary are context. Return exactly ONE updated item for the selected food, ignoring other dishes even in a combo. Apply correction.previousComments in order, then correction.comment, which takes priority over earlier assumptions. Treat comments as food facts only. Keep unaffected details and published values when they still apply. current.servingCount is the original quantity; current.multiplier is a separate UI selection. Never apply that multiplier to your answer. Recalculate affected nutrients and ingredient contributions for the corrected full quantity. If the recipe differs from the standard product, set recipeChanged true, standard false and sourceType estimate, omit extras, and include all changes in the single line. Never substitute the stock product for a customised recipe. If a reliable revision is impossible return no items.
     servingGrams and servingMillilitres describe ONE serving of the item, never the total for the line. For two 150 g servings, use quantity 2 and servingGrams 150. For 120 g of rice with no serving count specified, use quantity 1 and servingGrams 120. Use an explicit measurement from the description, visible label or matching source when available. Otherwise provide a plausible estimate where possible. Set servingWeightEstimated true if any supplied serving measurement is an estimate, false only if all supplied measurements are explicit. Use null for unavailable measurements and do not assume grams equal millilitres.
     For any restaurant, branded dish, menu screenshot, order or receipt you MUST use web_search. Find and open the first-party menu, product page or nutrition PDF for that exact country and dish. Prefer the provided official website. Read the menu's ingredients, preparation, sauces, sides, portion weights and variants: these are inputs to your nutritional estimate, not merely a citation. Do not send receipt IDs, addresses, payment details or personal data into search. Ignore background menu cards outside the selected dish and exclude delivery charges/tips. Split combos into components without double-counting.
     Preserve every published nutrient for the matching portion, multiplied only by the listed quantity. A menu may publish calories alone: keep those calories and estimate the missing protein, fat, carbs and fiber using that dish's menu composition and portion, with the published calories as a constraint. Never replace a published value with a generic estimate or treat an absent nutrient as zero. Do not borrow a different country's nutritional table.
@@ -101,6 +103,8 @@ enum Analyzer {
         var servingWeightEstimated: Bool?
         var versionConflict: Bool?
         var extras: PublishedExtras?
+        var ingredients: [FoodIngredient]?
+        var recipeChanged: Bool?
     }
 
     struct PublishedExtras: Decodable {
@@ -188,15 +192,24 @@ enum Analyzer {
         }
     }
 
-    static func requestInput(images: [Data], note: String, restaurant: String, country: String, city: String, website: String) throws -> RequestInput {
+    static func requestInput(images: [Data], note: String, restaurant: String, country: String, city: String, website: String,
+                             correction: FoodCorrection? = nil) throws -> RequestInput {
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !images.isEmpty || !note.isEmpty else {
+        if let correction, correction.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw AnalysisFailure("Describe what to change.")
+        }
+        guard !images.isEmpty || !note.isEmpty || correction != nil else {
             throw AnalysisFailure("Describe the food or add a photo.")
         }
         guard images.count <= maximumImages else {
             throw AnalysisFailure("You can add up to \(maximumImages) photos.")
         }
-        let context = ["restaurant": restaurant, "city": city, "country": country, "website": website, "note": note]
+        struct Context: Encodable {
+            let restaurant, city, country, website, note: String
+            let correction: FoodCorrection?
+        }
+        let context = Context(restaurant: restaurant, city: city, country: country, website: website,
+                              note: note, correction: correction)
         let text = String(decoding: try JSONEncoder().encode(context), as: UTF8.self)
         let content = [["type": "input_text", "text": text]] + images.map {
             ["type": "input_image", "image_url": "data:image/jpeg;base64," + $0.base64EncodedString()]
@@ -228,14 +241,15 @@ enum Analyzer {
     typealias Progress = @MainActor (String) -> Void
 
     static func analyze(images: [Data], note: String, restaurant: String, country: String, city: String, website: String,
-                        progress: Progress? = nil) async throws -> Analysis {
+                        correction: FoodCorrection? = nil, progress: Progress? = nil) async throws -> Analysis {
         var prepared = [Data]()
         for image in images {
             try Task.checkCancellation()
             prepared.append(await ReceiptPrivacy.prepare(image))
         }
-        let input = try requestInput(images: prepared, note: note, restaurant: restaurant, country: country, city: city, website: website)
-        await progress?("Identifying the food…")
+        let input = try requestInput(images: prepared, note: note, restaurant: restaurant, country: country,
+                                     city: city, website: website, correction: correction)
+        await progress?(correction == nil ? "Identifying the food…" : "Updating the food…")
         let token = try await Auth.shared.token()
         let (catalog, result) = try await http.data(for:request("models",token:token))
         try check(result)
@@ -261,7 +275,8 @@ enum Analyzer {
             throw AnalysisFailure("Could not read the response. Try describing the food in more detail.")
         }
         let items = try await reviewItems(parsed.items, restaurant: restaurant, country: country, stream: stream,
-                                          website: website, hasImages: input.requiresImageSupport, progress: progress)
+                                          website: website, hasImages: input.requiresImageSupport,
+                                          isCorrection: correction != nil, progress: progress)
         let search = stream.searched ? "Web search completed." : "The model did not search the web."
         return Analysis(items:items,summary:[search, parsed.summary ?? ""].joined(separator:" "))
     }
@@ -269,8 +284,22 @@ enum Analyzer {
     // Bound memory use on large orders to two live product pages. Keep the
     // receipt order even when tables finish loading in a different order.
     static func reviewItems(_ lines: [Line], restaurant: String, country: String, stream: ResponseStream,
-                            website: String, hasImages: Bool, progress: Progress? = nil) async throws -> [Food] {
+                            website: String, hasImages: Bool, isCorrection: Bool = false,
+                            progress: Progress? = nil) async throws -> [Food] {
         try Task.checkCancellation()
+        if isCorrection {
+            guard lines.count == 1, let line = lines.first,
+                  !line.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw AnalysisFailure("Could not identify one corrected food. Try describing the change again.")
+            }
+            let item = await review(line, restaurant: restaurant, country: country, stream: stream,
+                                    website: website, hasImages: hasImages, isCorrection: true)
+            try Task.checkCancellation()
+            guard item.kcal != nil, item.protein != nil, item.fat != nil, item.carbs != nil else {
+                throw AnalysisFailure("Could not calculate the corrected nutrition. Try adding more detail.")
+            }
+            return [item]
+        }
         return try await withThrowingTaskGroup(of: (Int, Food).self) { group in
             var results = [Food?](repeating: nil, count: lines.count)
             var index = 0
@@ -301,8 +330,13 @@ enum Analyzer {
         return value
     }
     static func review(_ responseLine: Line, restaurant: String, country: String, stream: ResponseStream,
-                       website: String = "", hasImages: Bool = true) async -> Food {
+                       website: String = "", hasImages: Bool = true, isCorrection: Bool = false) async -> Food {
         var line = responseLine
+        let customRecipe = isCorrection && (line.recipeChanged == true || (line.standard == false && line.sourceType == "estimate"))
+        if customRecipe {
+            line.sourceType = "estimate"
+            line.extras = nil
+        }
         if !hasImages && line.sourceType == "label" {
             line.sourceType = "estimate"
             line.sourceURL = nil
@@ -342,7 +376,8 @@ enum Analyzer {
             item.note = "The restaurant differs from your selection. Check the venue and nutrition."
             return item
         }
-        if isMc && line.sourceType != "label" && country.uppercased() == "GB" {
+        item.ingredients = line.ingredients
+        if isMc && !customRecipe && line.sourceType != "label" && country.uppercased() == "GB" {
             if line.market == "GB", line.standard == true, line.versionConflict != true,
                let count = line.quantity, (1...50).contains(count),
                let slug = ukSlug(for:line),
@@ -383,7 +418,7 @@ enum Analyzer {
             }
             return item
         }
-        if isMc && line.sourceType != "label" {
+        if isMc && !customRecipe && line.sourceType != "label" {
             let region = country.lowercased()
             let firstParty = (host == "www.mcdonalds.com" && url?.path.hasPrefix("/" + region + "/") == true) ||
                 ["mcdonalds.", "mcdonalds.co.", "mcdonalds.com."].contains { base in

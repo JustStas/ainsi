@@ -2,6 +2,34 @@ import Foundation
 import Combine
 import Darwin
 
+// Estimated contributions for the entire original line, before Food.multiplier.
+struct FoodIngredient: Codable, Equatable {
+    var name: String
+    var grams: Double?
+    var kcal, protein, fat, carbs: Double
+    var fiber: Double?
+}
+
+// Keep a malformed optional breakdown from discarding the whole meal or diary.
+// Both the analysis response and saved Food use this specialised overload.
+extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: [FoodIngredient].Type, forKey key: Key) throws -> [FoodIngredient]? {
+        guard var rows = try? nestedUnkeyedContainer(forKey: key) else { return nil }
+        var result = [FoodIngredient]()
+        while !rows.isAtEnd {
+            guard let decoder = try? rows.superDecoder() else { break }
+            guard var row = try? FoodIngredient(from: decoder) else { continue }
+            row.name = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !row.name.isEmpty, (0...50_000).contains(row.kcal),
+                  [row.protein, row.fat, row.carbs].allSatisfy({ (0...10_000).contains($0) }) else { continue }
+            if let g = row.grams, !(g > 0 && g <= 100_000) { row.grams = nil }
+            if let fiber = row.fiber, !(0...10_000).contains(fiber) { row.fiber = nil }
+            result.append(row)
+        }
+        return result.isEmpty ? nil : result
+    }
+}
+
 struct Food: Codable, Identifiable, Equatable {
     var id = UUID()
     var name = ""
@@ -22,6 +50,7 @@ struct Food: Codable, Identifiable, Equatable {
     var portionUnit: PortionUnit?
     // Preserve the table heading when an edit changes the name or nutrition to manual.
     var verifiedPackName: String?
+    var ingredients: [FoodIngredient]?
 
     var piecesPerServing: Int? {
         guard let heading = sourceType == "verified" ? name : (sourceType == "manual" ? verifiedPackName : nil),

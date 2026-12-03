@@ -576,3 +576,23 @@ extension SearchTests {
         XCTAssertTrue(withoutEvent.isEstimated("kcal"))
     }
 }
+
+extension SearchTests {
+    @MainActor func testLiveIngredientCorrection() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVE_CORRECTION"] == "1",
+                          "Requires ChatGPT sign-in and uses two requests.")
+        let note = "One homemade wrap made from one 120 g flour tortilla, 100 g ham and 60 g cheese. No sauce or oil. Return as a single dish."
+        let first = try await Analyzer.analyze(images: [], note: note, restaurant: "", country: "GB", city: "", website: "")
+        XCTAssertEqual(first.items.count, 1)
+        let original = try XCTUnwrap(first.items.first)
+        XCTAssertGreaterThanOrEqual(original.ingredients?.count ?? 0, 3)
+        let request = try XCTUnwrap(FoodDraft(original).correction("Actually it was a high-protein tortilla with 30 g protein per tortilla. Everything else stayed the same.", summary: first.summary))
+        let answer = try await Analyzer.analyze(images: [], note: note, restaurant: "", country: "GB", city: "", website: "", correction: request)
+        XCTAssertEqual(answer.items.count, 1)
+        let updated = try XCTUnwrap(answer.items.first)
+        let tortilla = try XCTUnwrap(updated.ingredients?.first { $0.name.localizedCaseInsensitiveContains("tortilla") || $0.name.localizedCaseInsensitiveContains("wrap") })
+        XCTAssertEqual(tortilla.protein, 30, accuracy: 1)
+        XCTAssertGreaterThan(updated.protein ?? 0, original.protein ?? 0)
+        print("Live correction: \(original.ingredients?.count ?? 0) → \(updated.ingredients?.count ?? 0) ingredients, protein \(original.protein ?? 0) → \(updated.protein ?? 0) g")
+    }
+}

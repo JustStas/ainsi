@@ -38,6 +38,12 @@ extension View {
         if let id = UserDefaults.standard.string(forKey:"testDiary"), UUID(uuidString:id) != nil {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(id)
             let diary = Diary(url: url)
+            if CorrectionFixture.enabled, !FileManager.default.fileExists(atPath: url.path),
+               !FileManager.default.fileExists(atPath: diary.captureDraftStore.directory.path) {
+                let draft = CaptureDraft(day: Day.key(.now), note: "A ham and cheese wrap",
+                                         foods: FoodDraft.recognized([CorrectionFixture.wrap(corrected: false)]))
+                try? diary.captureDraftStore.save(draft, photos: [])
+            }
             if UserDefaults.standard.bool(forKey: "testSummary"), !FileManager.default.fileExists(atPath: url.path) {
                 let today = Day.key(.now)
                 let macros = MacroTargets(protein: 160, fat: 80, carbs: 260, fiber: 30)
@@ -767,3 +773,24 @@ private struct DiaryScreen: View {
         }
     }
 }
+
+#if DEBUG
+enum CorrectionFixture {
+    static var enabled: Bool {
+        UserDefaults.standard.bool(forKey: "testCorrection") &&
+            UUID(uuidString: UserDefaults.standard.string(forKey: "testDiary") ?? "") != nil
+    }
+
+    static func wrap(corrected: Bool) -> Food {
+        let tortilla = FoodIngredient(name: corrected ? "High-protein tortilla" : "Flour tortilla",
+                                      grams: 120, kcal: corrected ? 320 : 360, protein: corrected ? 28 : 10,
+                                      fat: 8, carbs: corrected ? 34 : 62, fiber: corrected ? 8 : 4)
+        return Food(name: "Ham and cheese wrap", portion: "1 wrap", kcal: tortilla.kcal + 370,
+                    protein: tortilla.protein + 34, fat: 32, carbs: tortilla.carbs + 2, fiber: tortilla.fiber,
+                    sourceType: "estimate", servingCount: 1, gramsPerServing: 280, portionWeightEstimated: true,
+                    ingredients: [tortilla,
+                                  FoodIngredient(name: "Ham", grams: 100, kcal: 130, protein: 19, fat: 5, carbs: 1, fiber: 0),
+                                  FoodIngredient(name: "Cheese", grams: 60, kcal: 240, protein: 15, fat: 19, carbs: 1, fiber: 0)])
+    }
+}
+#endif

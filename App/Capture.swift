@@ -20,6 +20,7 @@ struct Capture: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drafts: [FoodDraft]
     @State private var expandedFood: UUID?
+    @State private var correcting: FoodDraft?
     @State private var summary = ""
     @State private var photos: [CapturePhoto] = []
     @State private var cameraImage: UIImage?
@@ -170,6 +171,11 @@ struct Capture: View {
                     showingRecents = false
                     onSaved?()
                 })
+            }
+            .sheet(item: $correcting) { draft in
+                CorrectionSheet(draft: draft, summary: summary) { request in
+                    try await correct(request)
+                }
             }
             .sheet(item: $previewPhoto) { AnalysisPhotoPreview(photo: $0) }
             .fullScreenCover(isPresented: $showingCamera) { CameraView(image: $cameraImage).ignoresSafeArea() }
@@ -461,7 +467,12 @@ struct Capture: View {
             }
             if !orderReview || expanded {
                 if orderReview { Divider() }
-                FoodEditor(draft: binding)
+                let canCorrect = embedded && (draft.correctionComments != nil || draft.original.sourceType != "manual")
+                    && (!photos.isEmpty || !note.isEmpty)
+                FoodEditor(draft: binding, onCorrect: canCorrect ? {
+                    hideKeyboard()
+                    correcting = draft
+                } : nil)
                 if orderReview && draft.isExcluded == true {
                     Button("Include this food") { binding.wrappedValue.isExcluded = false }
                         .ritmActionStyle()
@@ -639,6 +650,36 @@ struct Capture: View {
         }
         photos.append(contentsOf: loaded.prefix(max(0, Analyzer.maximumImages - photos.count)))
         if failed { error = "Some photos could not be opened. The others are ready. Try adding the missing photos again." }
+    }
+
+    @MainActor private func correct(_ request: FoodCorrection) async throws {
+        let result: Analysis
+        #if DEBUG
+        if CorrectionFixture.enabled {
+            result = Analysis(items: [CorrectionFixture.wrap(corrected: true)], summary: "Updated the tortilla.")
+        } else {
+            result = try await correctedAnalysis(request)
+        }
+        #else
+        result = try await correctedAnalysis(request)
+        #endif
+        try Task.checkCancellation()
+        guard correcting?.id == request.current.id,
+              let index = drafts.firstIndex(where: { $0.id == request.current.id }),
+              result.items.count == 1, let item = result.items.first,
+              let updated = drafts[index].corrected(with: item, request: request) else {
+            throw CorrectionError()
+        }
+        drafts[index] = updated
+        // A one-item response cannot summarise the other items in a shared order.
+        summary = drafts.count == 1 ? result.summary : ""
+        checkpoint()
+        correcting = nil
+    }
+
+    private func correctedAnalysis(_ request: FoodCorrection) async throws -> Analysis {
+        try await Analyzer.analyze(images: photos.map(\.jpeg), note: note, restaurant: restaurant,
+                                   country: country, city: city, website: website, correction: request)
     }
 
     private func analyze(id: UUID) async {
@@ -836,8 +877,93 @@ private struct OrderFoodRow: View {
     }
 }
 
+private struct CorrectionError: LocalizedError {
+    var errorDescription: String? { "Couldn’t update this food. Your original estimate is unchanged." }
+}
+
+private struct CorrectionSheet: View {
+    let draft: FoodDraft
+    let summary: String
+    let update: @MainActor (FoodCorrection) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var auth = Auth.shared
+    @State private var showingLogin = false
+    @State private var comment = ""
+    @State private var error: String?
+    @State private var task: Task<Void, Never>?
+    @FocusState private var focused: Bool
+
+    private var canAnalyse: Bool {
+        #if DEBUG
+        if CorrectionFixture.enabled { return true }
+        #endif
+        return auth.connected
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(draft.name).font(.headline)
+                        TextField("What should change?", text: $comment, axis: .vertical)
+                            .lineLimit(3...7).focused($focused).disabled(task != nil)
+                            .accessibilityIdentifier("correction.comment")
+                        Divider()
+                        Text("For example, “It was a high-protein tortilla, and there was no mayo.”")
+                            .font(.footnote).foregroundStyle(Theme.muted)
+                    }.panel()
+                    if let error {
+                        Text(error).font(.subheadline).foregroundStyle(.red)
+                            .accessibilityIdentifier("correction.error")
+                    }
+                    if task != nil {
+                        HStack {
+                            ProgressView()
+                            Text("Updating estimate…")
+                        }.frame(maxWidth: .infinity)
+                    } else {
+                        Button {
+                            focused = false
+                            guard canAnalyse else { showingLogin = true; return }
+                            guard let request = draft.correction(comment, summary: summary) else { return }
+                            error = nil
+                            task = Task { @MainActor in
+                                defer { task = nil }
+                                do { try await update(request) }
+                                catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+                            }
+                        } label: {
+                            Text(canAnalyse ? "Update estimate" : "Sign in with ChatGPT")
+                                .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .ritmActionStyle(prominent: true).controlSize(.large)
+                        .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("correction.submit")
+                    }
+                    Text("Only this food will change. ChatGPT receives the original description, photos and restaurant details, the current estimate and your comments. This uses your plan.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                }.padding()
+            }
+            .background(Theme.bg)
+            .foregroundStyle(Theme.ink)
+            .navigationTitle("Correct with ChatGPT").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { task?.cancel(); dismiss() }
+                }
+            }
+            .sheet(isPresented: $showingLogin) { LoginScreen() }
+            .onAppear { focused = true }
+            .onDisappear { task?.cancel() }
+            .interactiveDismissDisabled(task != nil)
+        }.tint(Theme.accent)
+    }
+}
+
 private struct FoodEditor: View {
     @Binding var draft: FoodDraft
+    let onCorrect: (() -> Void)?
     @State private var copied = false
     @FocusState private var editingQuantity: Bool
     @FocusState private var editingNutrient: String?
@@ -878,6 +1004,18 @@ private struct FoodEditor: View {
             Divider()
             portionControls
             if draft.original.kcal != nil || draft.consumedMultiplier != 1 { consumedNutrition }
+            if let ingredients = item.ingredients, let multiplier = draft.consumedMultiplier {
+                IngredientBreakdown(ingredients: ingredients, multiplier: multiplier)
+            }
+            if let onCorrect {
+                Button(action: onCorrect) {
+                    Label("Correct with ChatGPT", systemImage: "sparkles")
+                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 28)
+                }
+                .ritmActionStyle()
+                .disabled(draft.correctionInput == nil)
+                .accessibilityIdentifier("food.correct")
+            }
             if draft.original.kcal != nil {
                 DisclosureGroup(isExpanded: $editingNutrition) {
                     nutritionEditor.padding(.top, 12)

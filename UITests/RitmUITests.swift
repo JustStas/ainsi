@@ -1137,6 +1137,62 @@ final class RitmUITests: XCTestCase {
 }
 
 extension RitmUITests {
+    func testIngredientCorrectionFlow() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testCorrection", "YES"]
+        app.launch()
+        let save = app.buttons["food.save"]
+        let ingredient = app.descendants(matching: .any)["food.ingredient.0"]
+
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        func checkIngredient(_ name: String, kcal: Int) {
+            if !ingredient.exists {
+                let disclosure = app.buttons["food.ingredients"]
+                reveal(disclosure, in: app)
+                tap(disclosure)
+            }
+            reveal(ingredient, in: app)
+            XCTAssertTrue(ingredient.label.contains(name), ingredient.label)
+            XCTAssertTrue(ingredient.label.contains("\(kcal) kcal"), ingredient.label)
+        }
+
+        tab("Add", in: app)
+        tap(app.buttons["scan.resume"])
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.textFields["food.name"].value as? String, "Ham and cheese wrap")
+        XCTAssertTrue(save.label.contains("730 kcal"), save.label)
+        tap(app.buttons["food.half"])
+        XCTAssertTrue(save.label.contains("365 kcal"), save.label)
+        checkIngredient("Flour tortilla", kcal: 180)
+        capture("Ingredient breakdown")
+
+        let correct = app.buttons["food.correct"]
+        reveal(correct, in: app)
+        tap(correct)
+        enter("It was a high-protein tortilla", into: app.descendants(matching: .any)["correction.comment"])
+        capture("Correction sheet")
+        tap(app.buttons["correction.submit"])
+        let corrected = app.buttons.matching(identifier: "food.save")
+            .matching(NSPredicate(format: "label CONTAINS %@", "345 kcal")).firstMatch
+        XCTAssertTrue(corrected.waitForExistence(timeout: 8))
+        checkIngredient("High-protein tortilla", kcal: 160)
+        capture("Corrected wrap")
+
+        app.terminate()
+        app.launch()
+        tab("Add", in: app)
+        tap(app.buttons["scan.resume"])
+        XCTAssertTrue(corrected.waitForExistence(timeout: 8))
+        checkIngredient("High-protein tortilla", kcal: 160)
+    }
+
     func testPartOfShareboxWithoutDips() {
         continueAfterFailure = false
         let app = XCUIApplication()

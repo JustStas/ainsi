@@ -215,3 +215,97 @@ extension MenuTests {
         XCTAssertNil(item.kcal)
     }
 }
+
+extension MenuTests {
+    func testIngredientEstimatesAreLineTotalsAndNeverAddedTwice() async throws {
+        let json = """
+        {"name":"Toast","quantity":2,"sourceType":"label","kcal":240,"protein":6,"fat":8,"carbs":36,
+         "ingredients":[{"name":"Bread","grams":70,"kcal":180,"protein":6,"fat":2,"carbs":36,"fiber":4},
+                        {"name":"Butter","grams":8,"kcal":58,"protein":0,"fat":6,"carbs":0}]}
+        """
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+        var food = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        XCTAssertEqual(food.ingredients?.map(\.name), ["Bread", "Butter"])
+        XCTAssertEqual(food.ingredients?.first?.grams, 70)
+        XCTAssertEqual(food.ingredients?.first?.fiber, 4)
+        XCTAssertEqual(food.ingredients?.last?.kcal, 58)
+        XCTAssertFalse(food.isEstimated("kcal"))
+        food.multiplier = 0.5
+        XCTAssertEqual([food].total(\.kcal).value, 120)
+        XCTAssertEqual(try JSONDecoder().decode(Food.self, from: JSONEncoder().encode(food)), food)
+    }
+
+    func testMalformedIngredientsCannotBreakAnalysisOrSavedDiary() async throws {
+        let json = """
+        {"name":"Soup","sourceType":"estimate","kcal":150,"ingredients":[null,"bad",
+         {"name":" ","kcal":0,"protein":0,"fat":0,"carbs":0},
+         {"name":"Oil","kcal":-1,"protein":0,"fat":4,"carbs":0},
+         {"name":"Salt","kcal":0,"protein":0,"fat":0},
+         {"name":"Beans","kcal":150,"protein":10,"fat":2,"carbs":23}]}
+        """
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+        let food = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        XCTAssertEqual(food.ingredients?.map(\.name), ["Beans"])
+        XCTAssertEqual(food.kcal, 150)
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(food)) as? [String: Any])
+        for invalid in [nil, "unavailable", []] as [Any?] {
+            saved["ingredients"] = invalid
+            let restored = try JSONDecoder().decode(Food.self, from: JSONSerialization.data(withJSONObject: saved))
+            XCTAssertNil(restored.ingredients)
+            XCTAssertEqual(restored.kcal, 150)
+        }
+    }
+
+    func testCorrectionKeepsOriginalInputsAndSelectedFoodSeparate() throws {
+        let food = Food(name: "Soup", kcal: 200, multiplier: 0.5, servingCount: 2)
+        let correction = FoodCorrection(current: food, comment: "No oil", previousComments: ["Add beans"], summary: "Lunch")
+        let input = try Analyzer.requestInput(images: [Data([1])], note: "Soup and bread", restaurant: "Roma",
+                                              country: "GB", city: "London", website: "", correction: correction)
+        XCTAssertEqual(input.content.map { $0["type"] }, ["input_text", "input_image"])
+        let data = Data(try XCTUnwrap(input.content.first?["text"]).utf8)
+        let context = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(context["note"] as? String, "Soup and bread")
+        let update = try XCTUnwrap(context["correction"] as? [String: Any])
+        XCTAssertEqual(update["previousComments"] as? [String], ["Add beans"])
+        XCTAssertEqual(update["comment"] as? String, "No oil")
+        XCTAssertEqual(update["summary"] as? String, "Lunch")
+        let current = try XCTUnwrap(update["current"] as? [String: Any])
+        XCTAssertEqual(current["name"] as? String, "Soup")
+        XCTAssertEqual(current["multiplier"] as? Double, 0.5)
+        XCTAssertEqual(current["kcal"] as? Double, 200)
+    }
+
+    func testCorrectionRequiresOneUsableReplacement() async throws {
+        let soup = Analyzer.Line(name: "Soup", sourceType: "estimate", quantity: 1, kcal: 120, protein: 5, fat: 4, carbs: 16)
+        for lines in [[], [soup, soup], [Analyzer.Line(name: "Unknown")], [Analyzer.Line(name: " ", sourceType: "estimate", kcal: 10)]] {
+            do {
+                _ = try await Analyzer.reviewItems(lines, restaurant: "", country: "GB", stream: ResponseStream(),
+                                                   website: "", hasImages: false, isCorrection: true)
+                XCTFail("An ambiguous or empty correction must keep the current result intact")
+            } catch { }
+        }
+        let result = try await Analyzer.reviewItems([soup], restaurant: "", country: "GB", stream: ResponseStream(),
+                                                    website: "", hasImages: false, isCorrection: true)
+        XCTAssertEqual(result.first?.kcal, 120)
+    }
+}
+
+extension MenuTests {
+    func testCustomRecipeCorrectionDoesNotReapplyStandardMenuNutrition() async throws {
+        let json = """
+        {"name":"Big Mac","quantity":1,"market":"GB","standard":true,"sourceType":"official",
+         "recipeChanged":true,"kcal":380,"protein":21,"fat":17,"carbs":35,
+         "ingredients":[{"name":"Bun","kcal":145,"protein":5,"fat":2,"carbs":27}],
+         "extras":{"basis":"serving","sugarsG":8}}
+        """
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+        let result = try await Analyzer.reviewItems([line], restaurant: "McDonald’s", country: "GB", stream: ResponseStream(),
+                                                    website: "", hasImages: true, isCorrection: true)
+        let food = try XCTUnwrap(result.first)
+        XCTAssertEqual(food.sourceType, "estimate")
+        XCTAssertEqual(food.kcal, 380)
+        XCTAssertTrue(food.isEstimated("protein"))
+        XCTAssertEqual(food.ingredients?.first?.name, "Bun")
+        XCTAssertNil(food.sugars)
+    }
+}

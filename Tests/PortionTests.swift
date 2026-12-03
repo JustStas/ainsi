@@ -446,3 +446,48 @@ final class MacroDisplayTests: XCTestCase {
         XCTAssertEqual(PortionUnit.format(60.5), "60.5")
     }
 }
+
+final class FoodCorrectionTests: XCTestCase {
+    func testMissingCaloriesCanBeClarifiedButCannotBeLogged() throws {
+        let draft = FoodDraft(Food(name: "Wrap", protein: 44, sourceType: "unknown"))
+        XCTAssertNil(draft.food)
+        let request = try XCTUnwrap(draft.correction("A tortilla with ham", summary: ""))
+        XCTAssertNil(request.current.kcal)
+        XCTAssertEqual(request.current.protein, 44)
+        XCTAssertNotNil(draft.corrected(with: Food(name: "Ham wrap", kcal: 350), request: request))
+    }
+
+    func testCorrectOneFoodAndKeepSelectionPortionAndEarlierComments() throws {
+        let wrap = Food(name: "Wrap", kcal: 730, protein: 44, sourceType: "estimate", servingCount: 1, gramsPerServing: 280)
+        var drafts = FoodDraft.recognized([wrap, Food(name: "Soup", kcal: 200), Food(name: "Tea", kcal: 5)])
+        let soup = drafts[1]
+        drafts[0].quantity = "0.5"
+        drafts[0].protein = "45"
+        let first = try XCTUnwrap(drafts[0].correction("  High-protein tortilla  ", summary: "Three dishes"))
+        XCTAssertEqual(first.current.protein, 45)
+        XCTAssertEqual(first.current.multiplier, 0.5)
+        XCTAssertEqual(first.comment, "High-protein tortilla")
+        let result = Food(name: "Protein wrap", kcal: 690, protein: 55, fat: 30, carbs: 50, sourceType: "estimate")
+        drafts[0] = try XCTUnwrap(drafts[0].corrected(with: result, request: first))
+        XCTAssertEqual(drafts[0].id, wrap.id)
+        XCTAssertEqual(drafts[0].isExcluded, true)
+        XCTAssertEqual(drafts[0].food?.multiplier, 0.5)
+        XCTAssertEqual(drafts[0].food?.kcal, 690)
+        XCTAssertEqual(drafts[1], soup)
+        let resumed = try JSONDecoder().decode(FoodDraft.self, from: JSONEncoder().encode(drafts[0]))
+        let second = try XCTUnwrap(resumed.correction("No mayo", summary: "Corrected"))
+        XCTAssertEqual(second.previousComments, ["High-protein tortilla"])
+        XCTAssertEqual(second.current.protein, 55)
+        XCTAssertEqual(second.current.kcal, 690)
+    }
+
+    func testInvalidOrStaleCorrectionCannotOverwriteEdits() throws {
+        var draft = FoodDraft(Food(name: "Wrap", kcal: 730, sourceType: "estimate"))
+        XCTAssertNil(draft.correction("   ", summary: ""))
+        let request = try XCTUnwrap(draft.correction("No mayo", summary: ""))
+        XCTAssertNil(draft.corrected(with: Food(name: "Wrap"), request: request))
+        draft.quantity = "2"
+        XCTAssertNil(draft.corrected(with: Food(name: "Wrap", kcal: 700), request: request))
+        XCTAssertEqual(draft.food?.kcal, 730)
+    }
+}

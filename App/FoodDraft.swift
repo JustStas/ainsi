@@ -4,11 +4,20 @@ enum SaltEquivalent {
     static let sodiumMgPerGram = 400.0
 }
 
+struct FoodCorrection: Encodable {
+    let current: Food
+    let comment: String
+    let previousComments: [String]
+    let summary: String
+}
+
 struct FoodDraft: Identifiable, Codable, Equatable {
     let original: Food
     var id: UUID { original.id }
     // Absent in older drafts. Require an explicit choice for newly scanned orders.
     var isExcluded: Bool?
+    // Stored only while reviewing a meal. Never copied into diary or Health records.
+    private(set) var correctionComments: [String]?
     var name: String
     var portion: String
     var kcal: String
@@ -129,9 +138,32 @@ struct FoodDraft: Identifiable, Codable, Equatable {
             var item = raw
             if item.restaurant.isEmpty { item.restaurant = restaurant }
             var draft = FoodDraft(item)
+            draft.correctionComments = []
             if items.count >= 3 { draft.isExcluded = true }
             return draft
         }
+    }
+
+    func correction(_ text: String, summary: String) -> FoodCorrection? {
+        let comment = trimmed(text)
+        guard !comment.isEmpty, let current = correctionInput else { return nil }
+        return FoodCorrection(current: current, comment: comment,
+                              previousComments: correctionComments ?? [], summary: summary)
+    }
+
+    func corrected(with result: Food, request: FoodCorrection) -> FoodDraft? {
+        guard correctionInput == request.current, request.previousComments == (correctionComments ?? []),
+              request.current.ingredients == nil || result.ingredients?.isEmpty == false else { return nil }
+        var item = result
+        item.id = id
+        item.multiplier = request.current.multiplier
+        item.portionUnit = unit
+        if item.restaurant.isEmpty { item.restaurant = request.current.restaurant }
+        var updated = FoodDraft(item)
+        guard updated.food != nil else { return nil }
+        updated.isExcluded = isExcluded
+        updated.correctionComments = request.previousComments + [request.comment]
+        return updated
     }
 
     private func trimmed(_ text: String) -> String {
@@ -202,9 +234,13 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         return true
     }
 
-    var problem: String? {
+    var problem: String? { validationProblem(allowMissingCalories: false) }
+
+    private func validationProblem(allowMissingCalories: Bool) -> String? {
         guard !trimmed(name).isEmpty else { return "Enter a food name." }
-        guard number(kcal, limit: 50_000) != nil else { return "Enter calories between 0 and 50,000 kcal." }
+        guard (allowMissingCalories && trimmed(kcal).isEmpty) || number(kcal, limit: 50_000) != nil else {
+            return "Enter calories between 0 and 50,000 kcal."
+        }
         guard [protein, fat, carbs, fiber].allSatisfy({
             trimmed($0).isEmpty || number($0, limit: 10_000) != nil
         }) else { return "Enter a value between 0 and 10,000 g or leave the field blank." }
@@ -229,8 +265,12 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         return nil
     }
 
-    var food: Food? {
-        guard problem == nil, let multiplier = consumedMultiplier else { return nil }
+    var food: Food? { makeFood(allowMissingCalories: false) }
+    var correctionInput: Food? { makeFood(allowMissingCalories: true) }
+
+    private func makeFood(allowMissingCalories: Bool) -> Food? {
+        guard validationProblem(allowMissingCalories: allowMissingCalories) == nil,
+              let multiplier = consumedMultiplier else { return nil }
         var item = original
         item.name = trimmed(name)
         item.portion = trimmed(portion)
