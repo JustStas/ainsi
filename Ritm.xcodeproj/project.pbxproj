@@ -41,6 +41,7 @@
 		BD9C1FF4F76F3A4EB0C70FC0 /* Coach.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32C284185DD6767E5C6F53D /* Coach.swift */; };
 		BEE5D2AFDA0E5C6609D9D3C7 /* order.png in Resources */ = {isa = PBXBuildFile; fileRef = 29382D0D5E693DA967B41F50 /* order.png */; };
 		D122A77E03B3010E1C53A6A8 /* PortionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */; };
+		84D7F948BC812671C28675FB /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C656868169C8DF1965BBC462 /* PrivacyInfo.xcprivacy */; };
 		D89D5D9EC3FAA3F043DDB65C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0463C6E0AD51016576CBD073 /* Assets.xcassets */; };
 		DD8080F83E508E7A537B7A84 /* Analyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E80124DBFD1085D40B67254 /* Analyzer.swift */; };
 		DFD2FBA3B81FAC19E241272F /* Diary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442CF2DB1790625BF0F500CB /* Diary.swift */; };
@@ -70,6 +71,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		C656868169C8DF1965BBC462 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		0463C6E0AD51016576CBD073 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		08DB5A90A15BFECEC5D86475 /* HealthScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HealthScreen.swift; sourceTree = "<group>"; };
 		0AFF23B1863911A54DE34A2D /* Portions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Portions.swift; sourceTree = "<group>"; };
@@ -224,6 +226,7 @@
 				90289EEA3DDB416C47AE4F23 /* ProgressScreen.swift */,
 				562A430195E09ABDB57D9A21 /* UKMenu.swift */,
 				29382D0D5E693DA967B41F50 /* order.png */,
+				C656868169C8DF1965BBC462 /* PrivacyInfo.xcprivacy */,
 				0463C6E0AD51016576CBD073 /* Assets.xcassets */,
 				2A7BF5AEDB2D765A56B885A8 /* HealthModels.swift */,
 				35D1D4BDB161112A905281A7 /* HealthService.swift */,
@@ -352,6 +355,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BEE5D2AFDA0E5C6609D9D3C7 /* order.png in Resources */,
+				84D7F948BC812671C28675FB /* PrivacyInfo.xcprivacy in Resources */,
 				D89D5D9EC3FAA3F043DDB65C /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -464,6 +468,7 @@
 				CURRENT_PROJECT_VERSION = 26;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ritm;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take a food photo to estimate its ingredients and nutrition.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Ritm reads weight, calories, protein, fat, carbohydrates and fibre from Apple Health for your diary and calorie target.";
@@ -510,6 +515,7 @@
 				CURRENT_PROJECT_VERSION = 26;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ritm;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take a food photo to estimate its ingredients and nutrition.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Ritm reads weight, calories, protein, fat, carbohydrates and fibre from Apple Health for your diary and calorie target.";
