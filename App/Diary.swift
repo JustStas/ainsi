@@ -7,6 +7,8 @@ struct Food: Codable, Identifiable, Equatable {
     var name = ""
     var portion = ""
     var kcal, protein, fat, carbs, fiber: Double?
+    // Optional totals for the same original quantity. Sodium is in mg.
+    var sugars, saturatedFat, sodium: Double?
     var sourceURL: String?
     var sourceType = "manual"
     var estimatedFields: [String]?
@@ -18,13 +20,28 @@ struct Food: Codable, Identifiable, Equatable {
     var millilitresPerServing: Double?
     var portionWeightEstimated: Bool?
     var portionUnit: PortionUnit?
+    // Preserve the table heading when an edit changes the name or nutrition to manual.
+    var verifiedPackName: String?
+
+    var piecesPerServing: Int? {
+        guard let heading = sourceType == "verified" ? name : (sourceType == "manual" ? verifiedPackName : nil),
+              let sourceURL else { return nil }
+        let page = "https://www.mcdonalds.com/gb/en-gb/product/"
+        let product = heading.replacingOccurrences(of: "®", with: "").lowercased()
+        switch product {
+        case "20 chicken mcnuggets sharebox" where sourceURL == page + "20-chicken-mcnuggets-sharebox.html": return 20
+        case "9 piece chicken mcnuggets" where sourceURL == page + "chicken-mcnuggets-9-pieces.html": return 9
+        case "6 piece chicken mcnuggets" where sourceURL == page + "chicken-mcnuggets-6-pieces.html": return 6
+        default: return nil
+        }
+    }
 
     var portionDisplay: String {
         let unit = portionUnit ?? .serving
         let hasStructuredSize = servingCount != nil || gramsPerServing != nil || millilitresPerServing != nil
         if hasStructuredSize || (portionUnit != nil && unit != .percent),
            let baseline = unit.baselineQuantity(servingCount: servingCount, grams: gramsPerServing,
-                                                millilitres: millilitresPerServing) {
+                                                millilitres: millilitresPerServing, pieces: piecesPerServing) {
             let consumed = baseline * multiplier
             if consumed.isFinite, consumed > 0 { return unit.display(consumed) }
         }
@@ -400,11 +417,21 @@ enum DayLogStatus: String, Codable {
         var suggested = current
         let canAdapt = coach.isAdaptive && coach.target != nil
         var macroMessage = "Your existing macro targets are unchanged."
+        let referenceKg = ProteinBasis.referenceKg(weights: weights, today: today)
+        if let previous = current.proteinBasis, let referenceKg {
+            let updated = ProteinBasis(rate: previous.rate, usedKg: referenceKg)
+            if updated.isValid, updated != previous {
+                suggested.proteinBasis = updated
+                suggested.macros?.protein = updated.grams
+                macroMessage = "Protein uses your latest 7-day average weight. Other macro targets stay the same."
+            }
+        }
         if canAdapt, let target = coach.target, current.calories != target {
             suggested.calories = target
-            let adapted = WeeklyPlan.adaptingMacros(current.macros, to: target)
+            let adapted = WeeklyPlan.adaptingMacros(suggested.macros, to: target)
             suggested.macros = adapted.macros
-            macroMessage = adapted.message
+            macroMessage = (current.proteinBasis != suggested.proteinBasis
+                            ? "Protein uses your latest 7-day average weight. " : "") + adapted.message
         } else if !canAdapt, current.calories == nil, let starting = coach.target {
             suggested.calories = starting
         }
@@ -421,7 +448,7 @@ enum DayLogStatus: String, Codable {
                               nutritionDays: nutritionDays, weightDays: weightDays,
                               unresolvedDays: days.filter { logStatus($0) == .unresolved },
                               incompleteDays: days.filter { logStatus($0) == .incomplete || (logStatus($0) == .recorded && calories[$0] == nil) },
-                              canAdapt: canAdapt, macroMessage: macroMessage)
+                              canAdapt: canAdapt, macroMessage: macroMessage, referenceKg: referenceKg)
     }
 
     @discardableResult
@@ -433,6 +460,11 @@ enum DayLogStatus: String, Codable {
         }
         let proposal = weeklyProposal(today: today)
         let applied = decision == .keep ? proposal.current : targets ?? proposal.suggested
+        if decision == .apply, let basis = applied.proteinBasis,
+           proposal.proteinBasis(rate: basis.rate) != basis {
+            error = "Check the latest weight and protein target in Weekly review before applying."
+            return false
+        }
         let record = WeeklyReviewRecord(day: today, decision: decision, previous: proposal.current,
                                         proposed: proposal.suggested, applied: applied,
                                         manualOverride: decision == .apply && targets != nil && targets != proposal.suggested,
@@ -472,7 +504,10 @@ enum DayLogStatus: String, Codable {
             // An unavailable estimate must not clear a previously accepted calorie target.
             targets.calories = initialTargets(today: today, settings: value).calories ?? targets.calories
         }
-        if value.macroTargets != settings.macroTargets { targets.macros = value.macroTargets }
+        if value.macroTargets != settings.macroTargets {
+            if value.macroTargets?.protein != targets.macros?.protein { targets.proteinBasis = nil }
+            targets.macros = value.macroTargets
+        }
         plan.setTargets(targets, on: today)
         if value.reviewWeekday != settings.reviewWeekday {
             plan.nextReviewDay = WeeklyPlan.nextReviewDay(after: today, weekday: value.reviewWeekday!)

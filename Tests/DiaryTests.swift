@@ -1,6 +1,39 @@
 import XCTest
 @testable import Ritm
 
+final class DiaryStripTests: XCTestCase {
+    func testMomentumSnapsToIndividualDaysAndCannotPassToday() {
+        let days = DiaryStripDays(around: Day.date("2026-12-03"), through: Day.date("2026-12-03"))
+        let width: CGFloat = 48
+        let inset: CGFloat = 144
+        let end = CGFloat(days.lastIndex) * width - inset
+        func snapped(_ dx: CGFloat) -> String {
+            Day.key(days.day(at: days.nearestIndex(x: end + dx, width: width, inset: inset)))
+        }
+        XCTAssertEqual(snapped(-20), "2026-12-03")
+        XCTAssertEqual(snapped(-28), "2026-12-02")
+        XCTAssertEqual(snapped(-151), "2026-11-30")
+        XCTAssertEqual(snapped(100), "2026-12-03")
+        XCTAssertEqual(days.nearestIndex(x: -800, width: width, inset: inset), 0)
+    }
+
+    func testWindowIsBoundedAndRecentresForHistoricalJumpsAndDayChanges() {
+        let today = Day.date("2026-12-03")
+        let selected = Day.date("2024-02-28")
+        let days = DiaryStripDays(around: selected, through: today)
+        XCTAssertLessThan(days.lastIndex, 800)
+        XCTAssertEqual(Day.key(days.day(at: days.index(of: selected) + 1)), "2024-02-29")
+        XCTAssertEqual(Day.key(days.day(at: days.index(of: Day.date("2024-03-31")) + 1)), "2024-04-01")
+        XCTAssertTrue(days.includes(Day.date("2024-03-06"), through: today))
+        XCTAssertFalse(days.includes(today, through: today))
+        XCTAssertFalse(days.includes(selected, through: Day.date("2026-12-04")))
+        XCTAssertFalse(days.includes(days.day(at: 0), through: today))
+        let current = DiaryStripDays(around: today, through: today)
+        XCTAssertTrue(current.includes(today, through: today))
+        XCTAssertEqual(Day.key(current.day(at: current.lastIndex + 1)), "2026-12-04")
+    }
+}
+
 @MainActor final class DiaryTests: XCTestCase {
     func testMoveUpdatesTheSameHealthIdentityAndClearsDestinationFast() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

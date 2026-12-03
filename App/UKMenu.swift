@@ -20,7 +20,9 @@ import WebKit
               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let nutrients: [String: WritableKeyPath<Food, Double?>] = [
             "energykcal": \.kcal, "fatg": \.fat, "proteing": \.protein,
-            "carbohydrateg": \.carbs, "carbohydratesg": \.carbs, "fibreg": \.fiber
+            "carbohydrateg": \.carbs, "carbohydratesg": \.carbs, "fibreg": \.fiber,
+            "ofwhichsaturatedg": \.saturatedFat, "ofwhichsaturatesg": \.saturatedFat,
+            "ofwhichsugarg": \.sugars, "ofwhichsugarsg": \.sugars, "saltg": \.sodium
         ]
         var item = Food()
         var seen = Set<WritableKeyPath<Food, Double?>>()
@@ -28,16 +30,25 @@ import WebKit
             let label = row[0].lowercased().filter { $0.isLetter || $0.isNumber }
             guard let key = nutrients[label] else { continue }
             guard seen.insert(key).inserted else { return nil }
-            let input = row[1].lowercased().replacingOccurrences(of: key == \.kcal ? "kcal" : "g", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let value = Double(input), value.isFinite && (0...10000).contains(value) {
-                item[keyPath: key] = value
+            let unit = key == \.kcal ? "kcal" : "g"
+            var input = row[1].lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            if input.hasSuffix(unit) { input.removeLast(unit.count) }
+            if let value = Double(input.trimmingCharacters(in: .whitespacesAndNewlines)),
+               value.isFinite && (0...10000).contains(value) {
+                // UK tables report salt equivalent (g) = sodium (g) × 2.5.
+                item[keyPath: key] = key == \.sodium ? value * SaltEquivalent.sodiumMgPerGram : value
             }
         }
         guard item.kcal != nil, seen.contains(\.protein), seen.contains(\.fat), seen.contains(\.carbs) else { return nil }
         item.name = name
         item.sourceURL = url.absoluteString
         item.sourceType = "verified"
+        if let pack = name.lowercased().firstMatch(of: #/\bdip\s*[-–]\s*(\d+)\s*(g|ml)\s*$/#),
+           let amount = Double(pack.1), (1...1000).contains(amount) {
+            if pack.2 == "g" { item.gramsPerServing = amount }
+            else { item.millilitresPerServing = amount }
+            item.portionWeightEstimated = false
+        }
         return item
     }
 

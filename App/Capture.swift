@@ -17,7 +17,9 @@ struct Capture: View {
     @ObservedObject private var auth = Auth.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drafts: [FoodDraft]
+    @State private var expandedFood: UUID?
     @State private var summary = ""
     @State private var photos: [CapturePhoto] = []
     @State private var cameraImage: UIImage?
@@ -25,6 +27,8 @@ struct Capture: View {
     @State private var loadingPhotos = false
     @State private var photoLoadID = UUID()
     @State private var analysisID = UUID()
+    @State private var analysisProgress = ""
+    @State private var previewPhoto: CapturePhoto?
     @State private var restaurant = ""
     @State private var city = ""
     @State private var website = ""
@@ -69,6 +73,8 @@ struct Capture: View {
     }
 
     private var reviewing: Bool { !drafts.isEmpty }
+    private var orderReview: Bool { embedded && drafts.usesOrderReview }
+    private var reviewAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.22) }
     private var loggingDay: String { draftDay ?? day }
     private var hasSheetChanges: Bool {
         guard !embedded, let first = drafts.first else { return false }
@@ -86,12 +92,18 @@ struct Capture: View {
 
     var body: some View {
         NavigationStack {
-            content
-            .scrollDismissesKeyboard(.interactively)
-            .disabled(task != nil)
+            // Keep controls out of the save button's hit area, including
+            // while the keyboard moves. The action itself retains its glass style.
+            VStack(spacing: 0) {
+                content
+                    .scrollDismissesKeyboard(.interactively)
+                    .disabled(task != nil)
+                    .clipped()
+                    .contentShape(Rectangle())
+                if !needsRecovery { footer }
+            }
             .background(Theme.bg)
             .foregroundStyle(Theme.ink)
-            .captureActionBar { if !needsRecovery { footer } }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -159,9 +171,20 @@ struct Capture: View {
                     onSaved?()
                 })
             }
+            .sheet(item: $previewPhoto) { AnalysisPhotoPreview(photo: $0) }
             .fullScreenCover(isPresented: $showingCamera) { CameraView(image: $cameraImage).ignoresSafeArea() }
             .onChange(of: cameraImage) { _, image in
-                if let image, photos.count < Analyzer.maximumImages { photos.append(CapturePhoto(image: image)) }
+                if let image, photos.count < Analyzer.maximumImages {
+                    let id = UUID()
+                    photoLoadID = id
+                    loadingPhotos = true
+                    Task {
+                        let photo = await Task.detached(priority: .userInitiated) { CapturePhoto(image: image) }.value
+                        guard photoLoadID == id else { return }
+                        loadingPhotos = false
+                        photos.append(photo)
+                    }
+                }
                 cameraImage = nil
             }
             .task(id: selected) { await loadPhotos() }
@@ -198,8 +221,13 @@ struct Capture: View {
             }
             .id(reviewing)
             .onChange(of: drafts.count) { previous, count in
-                if previous > 0, count > previous, let id = drafts.last?.id {
+                if !orderReview, previous > 0, count > previous, let id = drafts.last?.id {
                     reader.scrollTo(id, anchor: .top)
+                }
+            }
+            .onChange(of: expandedFood) { _, id in
+                if orderReview, let id {
+                    withAnimation(reviewAnimation) { reader.scrollTo(id, anchor: .top) }
                 }
             }
         }
@@ -266,11 +294,15 @@ struct Capture: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(photos) { photo in
-                            Image(uiImage: photo.image).resizable().scaledToFill()
-                                .frame(width: 128, height: 145).clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 16))
-                                .accessibilityLabel("Selected photo")
-                                .overlay(alignment: .topTrailing) {
+                            Button { previewPhoto = photo } label: {
+                                Image(uiImage: photo.image).resizable().scaledToFill()
+                                    .frame(width: 128, height: 145).clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Preview photo for analysis")
+                            .accessibilityIdentifier("scan.previewPhoto")
+                            .overlay(alignment: .topTrailing) {
                                     Button { photos.removeAll { $0.id == photo.id } } label: {
                                         Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
                                             .foregroundStyle(.white, Theme.ink.opacity(0.75)).font(.title2)
@@ -280,7 +312,7 @@ struct Capture: View {
                         }
                     }
                 }
-                Text("Photos of the same dish or a menu and receipt are analysed together in one request.")
+                Text("Tap a photo to preview what will be sent. All photos are analysed together.")
                     .font(.footnote).foregroundStyle(Theme.muted)
             }
             HStack {
@@ -349,27 +381,21 @@ struct Capture: View {
     }
 
     @ViewBuilder private var review: some View {
-        if !summary.isEmpty {
+        if orderReview {
+            orderHeader
+        } else if !summary.isEmpty {
             Text(summary).font(.subheadline).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         ForEach($drafts) { $draft in
-            VStack(spacing: 12) {
-                FoodEditor(draft: $draft)
-                if drafts.count > 1 {
-                    Button("Remove food", role: .destructive) {
-                        let id = draft.id
-                        drafts.removeAll { $0.id == id }
-                    }.font(.subheadline)
-                        .accessibilityLabel(draft.name.isEmpty ? "Remove food" : "Remove " + draft.name)
-                        .accessibilityIdentifier("food.remove")
-                }
-            }.panel().id(draft.id)
+            reviewRow($draft).id(draft.id)
         }
         if editing == nil {
             Button {
                 hideKeyboard()
-                drafts.append(FoodDraft(Food()))
+                let draft = FoodDraft(Food())
+                drafts.append(draft)
+                if orderReview { expandedFood = draft.id }
             } label: {
                 Label("Add another food", systemImage: "plus")
                     .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 28)
@@ -391,11 +417,69 @@ struct Capture: View {
                                     isPresented: $confirmingBack, titleVisibility: .visible) {
                     Button("Discard results", role: .destructive) {
                         drafts.removeAll()
+                        expandedFood = nil
                         summary = ""
                         checkpoint()
                     }
                 }
         }
+    }
+
+    private var orderHeader: some View {
+        let allSelected = drafts.allSatisfy { $0.isExcluded != true }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("What did you eat?").font(.headline)
+                Spacer(minLength: 8)
+                Button(allSelected ? "Deselect all" : "Select all") {
+                    for index in drafts.indices { drafts[index].isExcluded = allSelected }
+                }
+                .font(.subheadline.bold())
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("food.selectAll")
+            }
+            Text("Select foods to log. Tap a name to adjust the portion or check the source.")
+                .font(.subheadline).foregroundStyle(Theme.muted)
+            if !summary.isEmpty {
+                DisclosureGroup("Analysis notes") {
+                    Text(summary).font(.subheadline).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                }.font(.subheadline).accessibilityIdentifier("food.summary")
+            }
+        }
+    }
+
+    private func reviewRow(_ binding: Binding<FoodDraft>) -> some View {
+        let draft = binding.wrappedValue
+        let expanded = expandedFood == draft.id
+        return VStack(spacing: 12) {
+            if orderReview {
+                OrderFoodRow(draft: binding, expanded: expanded) {
+                    hideKeyboard()
+                    withAnimation(reviewAnimation) { expandedFood = expanded ? nil : draft.id }
+                }
+            }
+            if !orderReview || expanded {
+                if orderReview { Divider() }
+                FoodEditor(draft: binding)
+                if orderReview && draft.isExcluded == true {
+                    Button("Include this food") { binding.wrappedValue.isExcluded = false }
+                        .ritmActionStyle()
+                        .accessibilityIdentifier("food.includeExpanded")
+                }
+                if drafts.count > 1 {
+                    Button("Remove food", role: .destructive) {
+                        expandedFood = nil
+                        drafts.removeAll { $0.id == draft.id }
+                    }.font(.subheadline)
+                        .accessibilityLabel(draft.name.isEmpty ? "Remove food" : "Remove " + draft.name)
+                        .accessibilityIdentifier("food.remove")
+                }
+            }
+        }
+        .padding(orderReview && !expanded ? 10 : 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white, in: RoundedRectangle(cornerRadius: orderReview ? 20 : 26))
     }
 
     private var footer: some View {
@@ -405,19 +489,32 @@ struct Capture: View {
                     .font(.footnote).foregroundStyle(Theme.ink)
             }
             if reviewing {
-                let foods = drafts.compactMap(\.food)
+                let selected = drafts.selectedDrafts
+                let foods = selected.compactMap(\.food)
+                let ready = !selected.isEmpty && foods.count == selected.count
                 let total = foods.reduce(0.0) { $0 + ($1.kcal ?? 0) * $1.multiplier }
-                if let problem = drafts.compactMap(\.problem).first {
-                    Text(problem).foregroundStyle(Theme.muted).font(.footnote)
-                } else {
+                if let invalid = selected.first(where: { $0.problem != nil }), let problem = invalid.problem {
+                    if orderReview {
+                        Button {
+                            withAnimation(reviewAnimation) { expandedFood = invalid.id }
+                        } label: {
+                            Text((invalid.name.isEmpty ? "" : invalid.name + " · ") + problem)
+                                .font(.footnote.bold())
+                        }.accessibilityIdentifier("food.fixSelected")
+                    } else {
+                        Text(problem).foregroundStyle(Theme.muted).font(.footnote)
+                    }
+                } else if ready {
                     MealBudgetPreview(day: loggingDay, foods: foods)
                 }
                 let moving = editing != nil && loggingDay != day
-                let action = moving ? "Move to " + Day.date(loggingDay).formatted(.dateTime.day().month(.abbreviated).locale(journalLocale)) :
+                let count = "\(selected.count) of \(drafts.count)"
+                let action = orderReview ? (selected.isEmpty ? "Select foods · " : "Add ") + count :
+                    moving ? "Move to " + Day.date(loggingDay).formatted(.dateTime.day().month(.abbreviated).locale(journalLocale)) :
                     editing == nil ? "Add to diary" : "Save"
                 let approximation = foods.contains { $0.isEstimated("kcal") } ? "≈" : ""
-                primaryButton(foods.count == drafts.count ? "\(action) · \(approximation)\(Int(total.rounded())) kcal" : action,
-                              enabled: foods.count == drafts.count) {
+                primaryButton(ready ? "\(action) · \(approximation)\(Int(total.rounded())) kcal" : action,
+                              enabled: ready) {
                     checkpoint()
                     store.save(foods, day: loggingDay, movingFrom: moving ? day : nil)
                     if !embedded && store.error == nil { onLoggedDay?(loggingDay) }
@@ -426,7 +523,7 @@ struct Capture: View {
             } else if task != nil {
                 HStack(spacing: 12) {
                     ProgressView()
-                    Text("Analysing food and looking up nutrition…").font(.subheadline)
+                    Text(analysisProgress).font(.subheadline)
                     Spacer()
                     Button {
                         stopAnalysis()
@@ -435,7 +532,7 @@ struct Capture: View {
                 }.padding(.vertical, 12)
             } else {
                 DisclosureGroup(isExpanded: $showingPrivacy) {
-                    Text("Ritm keeps this draft and resized photos on this device until you save or clear it. When you analyse, OpenAI receives your description, photos and restaurant details, including country. Apple Maps uses your location when you search nearby.")
+                    Text("Ritm keeps this draft and resized photos on this device until you save or clear it. When you analyse, OpenAI receives your description, photos and restaurant details. Ritm tries to trim order numbers, payment and delivery details on recognised English Deliveroo receipts. Other images may be sent in full. Crop private details before adding photos. Apple Maps uses your location for nearby search.")
                         .font(.caption).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
@@ -451,6 +548,7 @@ struct Capture: View {
                     }
                     let id = UUID()
                     analysisID = id
+                    analysisProgress = photos.isEmpty ? "Reading your description…" : "Preparing photos…"
                     task = Task { await analyze(id: id) }
                     checkpoint()
                 }.accessibilityIdentifier("scan.analyze")
@@ -493,6 +591,7 @@ struct Capture: View {
         loadingPhotos = false
         selected = []
         drafts = []
+        expandedFood = nil
         photos = []
         note = ""
         summary = ""
@@ -528,20 +627,15 @@ struct Capture: View {
                 if !Task.isCancelled { selected = [] }
             }
         }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2048
-        ]
         var loaded = [CapturePhoto]()
         var failed = false
         for selection in selection.prefix(Analyzer.maximumImages - photos.count) {
             let data = try? await selection.loadTransferable(type: Data.self)
             guard !Task.isCancelled, photoLoadID == id else { return }
-            if let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
-               let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-                loaded.append(CapturePhoto(image: UIImage(cgImage: thumb)))
-            } else { failed = true }
+            guard let data else { failed = true; continue }
+            let photo = await CapturePhoto.imported(data)
+            guard !Task.isCancelled, photoLoadID == id else { return }
+            if let photo { loaded.append(photo) } else { failed = true }
         }
         photos.append(contentsOf: loaded.prefix(max(0, Analyzer.maximumImages - photos.count)))
         if failed { error = "Some photos could not be opened. The others are ready. Try adding the missing photos again." }
@@ -558,18 +652,16 @@ struct Capture: View {
         let images = photos.map(\.jpeg)
         do {
             let result = try await Analyzer.analyze(images: images, note: note, restaurant: restaurant,
-                                                    country: country, city: city, website: website)
+                                                    country: country, city: city, website: website) { progress in
+                if analysisID == id { analysisProgress = progress }
+            }
             guard !Task.isCancelled, analysisID == id else { return }
             guard !result.items.isEmpty else {
                 error = result.summary.isEmpty ? "No food found. Add more detail or choose different photos." : result.summary
                 return
             }
             summary = result.summary
-            drafts = result.items.map { raw in
-                var item = raw
-                if item.restaurant.isEmpty { item.restaurant = restaurant }
-                return FoodDraft(item)
-            }
+            drafts = FoodDraft.recognized(result.items, restaurant: restaurant)
         } catch {
             if !Task.isCancelled, analysisID == id { self.error = error.localizedDescription }
         }
@@ -698,19 +790,56 @@ private extension Capture {
     }
 }
 
-private extension View {
-    @ViewBuilder func captureActionBar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        if #available(iOS 26, *) {
-            safeAreaBar(edge: .bottom, spacing: 0, content: content)
-        } else {
-            safeAreaInset(edge: .bottom, spacing: 0) { content().background(Theme.bg) }
-        }
+private struct OrderFoodRow: View {
+    @Binding var draft: FoodDraft
+    let expanded: Bool
+    let showDetails: () -> Void
+
+    private var quantity: String {
+        guard let food = draft.food, let calories = food.kcal else { return "Check nutrition or quantity" }
+        let size = food.portionDisplay
+        let approximation = food.isEstimated("kcal") ? "≈" : ""
+        let energy = Int((calories * food.multiplier).rounded()).formatted(.number.locale(journalLocale))
+        return (size.isEmpty ? "1 serving" : size) + " · " + approximation + energy + " kcal"
+    }
+
+    var body: some View {
+        let included = draft.isExcluded != true
+        let name = draft.name.isEmpty ? "New food" : draft.name
+        HStack(spacing: 6) {
+            Button { draft.isExcluded = included } label: {
+                Image(systemName: included ? "checkmark.circle.fill" : "circle")
+                    .font(.title2).foregroundStyle(included ? Theme.accent : Theme.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel((included ? "Exclude " : "Include ") + name)
+            .accessibilityAddTraits(included ? .isSelected : [])
+            .accessibilityIdentifier("food.include")
+
+            Button(action: showDetails) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(name).font(.subheadline.bold()).foregroundStyle(Theme.ink)
+                        Text(quantity).font(.footnote).foregroundStyle(Theme.muted).monospacedDigit()
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(Theme.muted)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                .multilineTextAlignment(.leading).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityHint(expanded ? "Collapse food details" : "Show portion, nutrition and source")
+            .accessibilityIdentifier("food.details")
+        }.buttonStyle(.plain)
     }
 }
 
 private struct FoodEditor: View {
     @Binding var draft: FoodDraft
     @State private var copied = false
+    @FocusState private var editingQuantity: Bool
     @State private var editingNutrition = false
     @State private var editingMeasurements = false
 
@@ -721,6 +850,7 @@ private struct FoodEditor: View {
         case "verified":
             return (item.hasEstimatedNutrition ? "Website data + estimates" : "Verified against website", "checkmark.seal.fill")
         case "official": return ("Website data reported by AI", "link.circle.fill")
+        case "merchant": return (item.hasEstimatedNutrition ? "Delivery menu + estimates" : "Delivery menu read by AI", "doc.text")
         case "label": return (item.hasEstimatedNutrition ? "Photo data + estimates" : "Photo data read by AI", "text.viewfinder")
         case "menu":
             return (item.hasMixedMenuNutrition ? "Menu data + estimates" : "Menu-based estimate", "doc.text")
@@ -790,12 +920,24 @@ private struct FoodEditor: View {
             HStack {
                 Text("Quantity").font(.headline)
                 Spacer()
-                TextField("1", text: $draft.quantity)
+                TextField("—", text: $draft.quantity)
                     .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    .focused($editingQuantity)
                     .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit()
                     .frame(maxWidth: 140)
                     .accessibilityLabel("Food quantity").accessibilityIdentifier("food.quantity")
-                Text(draft.unit == .serving && draft.quantity == "1" ? "serving" : draft.unit.title).font(.subheadline).foregroundStyle(Theme.muted)
+                Text(draft.unit.title(for: draft.quantity)).font(.subheadline).foregroundStyle(Theme.muted)
+                if editingQuantity {
+                    Button { draft.quantity = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Theme.muted)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(draft.quantity.isEmpty)
+                    .accessibilityLabel("Clear quantity")
+                    .accessibilityIdentifier("food.quantity.clear")
+                }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -819,9 +961,10 @@ private struct FoodEditor: View {
                 }.accessibilityIdentifier("food.full")
                 Spacer()
             }.ritmActionStyle()
-            if !draft.gramsPerServing.isEmpty || !draft.millilitresPerServing.isEmpty {
+            if draft.original.piecesPerServing != nil || !draft.gramsPerServing.isEmpty || !draft.millilitresPerServing.isEmpty {
                 let approximate = item.portionWeightEstimated == true ? "≈" : ""
-                let size = [draft.gramsPerServing.isEmpty ? "" : approximate + draft.gramsPerServing + " g",
+                let size = [draft.original.piecesPerServing.map { PortionUnit.piece.display(Double($0)) } ?? "",
+                            draft.gramsPerServing.isEmpty ? "" : approximate + draft.gramsPerServing + " g",
                             draft.millilitresPerServing.isEmpty ? "" : approximate + draft.millilitresPerServing + " mL"]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
                 Text("1 serving = " + size).font(.footnote).foregroundStyle(Theme.muted)
@@ -867,6 +1010,20 @@ private struct FoodEditor: View {
                 totalMetric("Carbs", draft.carbs, "carbs")
                 totalMetric("Fibre", draft.fiber, "fiber")
             }
+            if let food = draft.food, food.sugars != nil || food.saturatedFat != nil || food.sodium != nil {
+                DisclosureGroup {
+                    VStack(spacing: 12) {
+                        ForEach(LabelNutrient.allCases, id: \.self) { nutrient in
+                            let value = food[keyPath: nutrient.field].map { $0 * food.multiplier }
+                            LabelNutrientRow(nutrient: nutrient, amount: value.map(NutrientAmount.complete) ?? .unknown)
+                                .accessibilityIdentifier("food.consumed." + nutrient.rawValue)
+                        }
+                    }.padding(.top, 10)
+                } label: {
+                    Text("More for this quantity").font(.subheadline)
+                        .accessibilityIdentifier("food.moreNutrition")
+                }
+            }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.bg, in: RoundedRectangle(cornerRadius: 18))
     }
@@ -901,9 +1058,39 @@ private struct FoodEditor: View {
                 grams("Carbs", "carbs", $draft.carbs)
                 grams("Fibre", "fiber", $draft.fiber)
             }
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 12) {
+                    labelField("Saturated fat", "saturatedFat", $draft.saturatedFat)
+                    labelField("Total sugars", "sugars", $draft.sugars)
+                    Divider()
+                    labelField("Salt", "salt", $draft.salt)
+                    labelField("Sodium", "sodium", $draft.sodium, unit: "mg")
+                    Text("Enter salt or sodium. The other field updates automatically. Leave unknown values blank.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                }.padding(.top, 12)
+            } label: {
+                Text("More nutrients").font(.subheadline)
+                    .accessibilityIdentifier("food.moreEditor")
+            }
+            if let warning = nutrientWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.footnote.weight(.medium))
+                    .accessibilityIdentifier("food.nutrientWarning")
+            }
             Text("Values for " + PortionUnit.serving.display(draft.original.servingCount ?? 1) + ". Change the quantity to scale them. Leave unknown macros blank.")
                 .font(.footnote).foregroundStyle(Theme.muted)
         }
+    }
+
+    private var nutrientWarning: String? {
+        guard let food = draft.food, food.sourceType == "manual" else { return nil }
+        if let sugars = food.sugars, let carbs = food.carbs, sugars > carbs {
+            return "Total sugars exceed carbs. Check both amounts."
+        }
+        if let saturated = food.saturatedFat, let fat = food.fat, saturated > fat {
+            return "Saturated fat exceeds total fat. Check both amounts."
+        }
+        return nil
     }
 
     private func numberField(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
@@ -928,7 +1115,15 @@ private struct FoodEditor: View {
         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 14))
     }
 
-
+    private func labelField(_ name: String, _ id: String, _ value: Binding<String>, unit: String = "g") -> some View {
+        HStack {
+            Text(name).font(.subheadline)
+            Spacer()
+            numberField(name + ", " + unit, id, value)
+                .multilineTextAlignment(.trailing).frame(maxWidth: 110)
+            Text(unit).font(.subheadline).foregroundStyle(Theme.muted)
+        }
+    }
 }
 
 private struct RegionPicker: View {
@@ -992,5 +1187,34 @@ private struct CameraView: UIViewControllerRepresentable {
             view.dismiss()
         }
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { view.dismiss() }
+    }
+}
+
+private struct AnalysisPhotoPreview: View {
+    let photo: CapturePhoto
+    @Environment(\.dismiss) private var dismiss
+    @State private var preview: Data?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                if let preview, let image = UIImage(data: preview) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .accessibilityLabel("Photo for analysis")
+                        .accessibilityIdentifier("scan.preview")
+                    Text(preview == photo.jpeg
+                         ? "The whole photo will be sent. Check for private details."
+                         : "The order header and footer were trimmed. Check that all your food is visible.")
+                        .font(.subheadline).multilineTextAlignment(.center)
+                } else { ProgressView() }
+            }
+            .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.bg).foregroundStyle(Theme.ink)
+            .navigationTitle("Photo for analysis").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }.accessibilityIdentifier("scan.previewClose")
+            } }
+            .task { preview = await ReceiptPrivacy.prepare(photo.jpeg) }
+        }
     }
 }

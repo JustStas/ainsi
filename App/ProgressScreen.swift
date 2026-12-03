@@ -380,6 +380,11 @@ struct GoalEditor: View {
             }
             Section {
                 macroField("Protein, g", text: $protein, field: .protein)
+                if let basis = store.targets(on: Day.key(.now))?.proteinBasis {
+                    Text("Protein uses \(PortionUnit.format(basis.rate)) g/kg. Saving a different gram value turns off g/kg. To change the rate, open Weekly review.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("goal.protein.basis")
+                }
                 macroField("Fat, g", text: $fat, field: .fat)
                 macroField("Carbs, g", text: $carbs, field: .carbs)
                 macroField("Fibre, g", text: $fiber, field: .fiber)
@@ -387,7 +392,7 @@ struct GoalEditor: View {
                 Text("Daily macro targets")
             } footer: {
                 if validMacros {
-                    Text("Set your daily gram targets independently of your calorie target. Leave a field blank if you do not want a target for that nutrient.")
+                    Text("Leave a field blank to remove that target. You can set protein in g/kg in Weekly review.")
                 } else {
                     Text("Enter a number from 0 to 1,000 g for each target, or leave the field blank.")
                         .foregroundStyle(.red)

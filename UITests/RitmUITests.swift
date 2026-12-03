@@ -67,8 +67,13 @@ final class RitmUITests: XCTestCase {
         reveal(calories, in: app)
         enter("800", into: calories)
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
-        reveal(app.buttons["food.measurements"], in: app)
-        tap(app.buttons["food.measurements"])
+        let measurement = app.buttons["food.measurements"]
+        reveal(measurement, in: app)
+        if measurement.frame.maxY + 8 >= app.buttons["food.save"].frame.minY {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertLessThan(measurement.frame.maxY, app.buttons["food.save"].frame.minY)
+        tap(measurement)
         enter("320", into: app.textFields["food.servingGrams"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         tap(app.buttons["food.half"])
@@ -206,12 +211,31 @@ final class RitmUITests: XCTestCase {
 
         tab("Diary", in: app)
         let diaryDate = app.buttons["diary.calendar"]
-        let strip = app.otherElements["diary.week.strip"]
+        let strip = app.collectionViews["diary.days"]
         XCTAssertTrue(strip.waitForExistence(timeout: 8))
-        strip.swipeRight()
+        let initial = app.buttons["diary.day." + todayKey]
+        guard initial.isHittable else {
+            XCTFail("The selected date must be visible on the very first visit to Diary")
+            return
+        }
+        XCTAssertEqual(initial.frame.midX, strip.frame.midX, accuracy: 2)
+        tap(app.buttons["diary.week.previous"])
         XCTAssertEqual(diaryDate.value as? String, lastWeek)
+        tap(app.buttons["diary.week.next"])
+        let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: strip.frame.width / 7, dy: 0))
+        start.press(forDuration: 0.09, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertEqual(diaryDate.value as? String, yesterday, "A short drag moves one day")
+        strip.swipeRight()
+        let past = diaryDate.value as? String ?? todayKey
+        XCTAssertLessThan(past, yesterday)
         strip.swipeLeft()
+        XCTAssertGreaterThan(diaryDate.value as? String ?? past, past)
+        if app.buttons["diary.date.today"].isEnabled { tap(app.buttons["diary.date.today"]) }
         XCTAssertEqual(diaryDate.value as? String, todayKey)
+        tap(app.buttons["diary.day." + yesterday])
+        XCTAssertEqual(diaryDate.value as? String, yesterday)
+        tap(app.buttons["diary.date.today"])
         tap(app.buttons["diary.date.previous"])
         XCTAssertEqual(diaryDate.value as? String, yesterday)
         tap(app.buttons["diary.date.today"])
@@ -308,6 +332,35 @@ final class RitmUITests: XCTestCase {
         let target = app.staticTexts["goal.target"]
         XCTAssertTrue(target.waitForExistence(timeout: 8))
         XCTAssertEqual(target.label, "1980 kcal")
+    }
+
+    func testSetProteinPerKiloFromOverview() {
+        let app = launch()
+        tap(app.buttons["overview.weight.log"])
+        enter("80", into: app.textFields["weight.value"])
+        tap(app.buttons["weight.save"])
+        reveal(app.buttons["overview.setMacroTargets"], in: app)
+        tap(app.buttons["overview.setMacroTargets"])
+        tap(app.buttons["weekly.protein.unit"])
+        tap(app.buttons["weekly.protein.kg"])
+        enter("1.8", into: app.textFields["weekly.protein.rate"])
+        if app.buttons["weekly.keyboard.done"].exists { tap(app.buttons["weekly.keyboard.done"]) }
+        let basis = app.descendants(matching: .any)["weekly.protein.reference"]
+        XCTAssertTrue(basis.label.contains("80 kg"))
+        XCTAssertTrue(basis.label.contains("144 g/day"))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Protein per kilo"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        tap(app.buttons["weekly.apply"])
+        app.terminate()
+        app.launch()
+        let protein = app.descendants(matching: .any)["overview.today.protein"]
+        XCTAssertTrue(protein.waitForExistence(timeout: 8))
+        XCTAssertTrue(protein.label.contains("of 144 g"))
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        XCTAssertEqual(app.textFields["weekly.protein.rate"].value as? String, "1.8")
     }
 
     func testDailyMacroTargetsPersistWithoutBackfillingEarlierDates() {
@@ -471,6 +524,9 @@ final class RitmUITests: XCTestCase {
         XCTAssertEqual(app.textFields["scan.note"].value as? String, "Half the order")
         #if targetEnvironment(simulator)
         XCTAssertTrue(app.buttons["scan.removePhoto"].exists)
+        tap(app.buttons["scan.previewPhoto"])
+        XCTAssertTrue(app.images["scan.preview"].waitForExistence(timeout: 8))
+        tap(app.buttons["scan.previewClose"])
         #endif
         tap(app.buttons["scan.day"])
         tap(app.buttons["scan.picker.today"])
@@ -553,5 +609,162 @@ final class RitmUITests: XCTestCase {
         tap(save)
         XCTAssertTrue(app.buttons["diary.food"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 2)
+    }
+}
+
+extension RitmUITests {
+    func testPartOfShareboxWithoutDips() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testOrder", "YES", "-testBox", "YES"]
+        app.launch()
+        tab("Add", in: app)
+        tap(app.buttons["scan.resume"])
+        tap(app.buttons.matching(identifier: "food.include").firstMatch)
+        tap(app.buttons.matching(identifier: "food.details").firstMatch)
+        let pieces = app.buttons["food.unit.piece"]
+        reveal(pieces, in: app)
+        tap(pieces)
+        let quantity = app.textFields["food.quantity"]
+        XCTAssertEqual(quantity.value as? String, "20")
+        tap(quantity)
+        tap(app.buttons["food.quantity.clear"])
+        quantity.typeText("6")
+        if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(save.label.contains("1 of 3") && save.label.contains("261 kcal"))
+        tap(app.buttons["food.unit.serving"])
+        XCTAssertEqual(quantity.value as? String, "0.3")
+        tap(pieces)
+        let snapshot = XCTAttachment(screenshot: app.screenshot())
+        snapshot.name = "Six of twenty pieces"
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+        tap(save)
+        let food = app.buttons["diary.food"]
+        XCTAssertTrue(food.waitForExistence(timeout: 8))
+        XCTAssertTrue(food.label.contains("6 pieces"))
+        XCTAssertTrue(app.buttons["diary.day." + dayKey(Date())].isHittable)
+    }
+
+    func testSharedOrderSelectionAndPortionPersistWithoutLoggingUnselectedItems() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testOrder", "YES"]
+        app.launch()
+        tab("Add", in: app)
+        tap(app.buttons["scan.resume"])
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(save.label.contains("0 of 3"))
+        let all = app.buttons["food.selectAll"]
+        tap(all)
+        XCTAssertTrue(save.label.contains("3 of 3"))
+        XCTAssertFalse(save.isEnabled, "The dip has no calorie data")
+        XCTAssertTrue(app.buttons["food.fixSelected"].exists)
+        tap(all)
+        XCTAssertTrue(save.label.contains("0 of 3"))
+        tap(all)
+
+        let selections = app.buttons.matching(identifier: "food.include")
+        let dip = selections.matching(NSPredicate(format: "label CONTAINS[c] %@", "Dip")).firstMatch
+        reveal(dip, in: app)
+        tap(dip)
+        XCTAssertTrue(save.isEnabled, "An excluded food must not block the rest of the order")
+        XCTAssertTrue(save.label.contains("2 of 3"))
+        let details = app.buttons.matching(identifier: "food.details").firstMatch
+        reveal(details, in: app)
+        tap(details)
+        let quantity = app.textFields["food.quantity"]
+        reveal(quantity, in: app)
+        XCTAssertEqual(quantity.value as? String, "2")
+        tap(quantity)
+        tap(app.buttons["food.quantity.clear"])
+        quantity.typeText("1")
+        XCTAssertEqual(quantity.value as? String, "1")
+        if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
+        XCTAssertTrue(save.label.contains("800 kcal"))
+        tab("Diary", in: app)
+        XCTAssertFalse(app.buttons["diary.food"].exists)
+        app.terminate()
+        app.launch()
+        tab("Add", in: app)
+        tap(app.buttons["scan.resume"])
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertTrue(save.label.contains("2 of 3"))
+        XCTAssertTrue(save.label.contains("800 kcal"))
+        XCTAssertFalse(dip.isSelected)
+        let order = XCTAttachment(screenshot: app.screenshot())
+        order.name = "Shared order with two foods selected"
+        order.lifetime = .keepAlways
+        add(order)
+        tap(save)
+        let entries = app.buttons.matching(identifier: "diary.food")
+        XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(entries.count, 2)
+        let labels = entries.allElementsBoundByIndex.map(\.label)
+        XCTAssertTrue(labels.contains { $0.contains("Burger") && $0.contains("480") })
+        XCTAssertTrue(labels.contains { $0.contains("Fries") && $0.contains("320") })
+        tab("Overview", in: app)
+        reveal(app.buttons["overview.moreNutrition"], in: app)
+        tap(app.buttons["overview.moreNutrition"])
+        let sodium = app.descendants(matching: .any)["overview.today.sodium"]
+        XCTAssertTrue(sodium.waitForExistence(timeout: 8))
+        XCTAssertTrue(sodium.label.contains("600 mg"))
+        XCTAssertTrue(sodium.label.contains("1 of 2"))
+        app.terminate()
+        app.launch()
+        tab("Add", in: app)
+        XCTAssertTrue(app.buttons["scan.manual"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["scan.resume"].exists)
+    }
+
+    func testManualExtraNutrientsScaleAndShowSaltEquivalent() {
+        let app = launch()
+        manualEntry(in: app)
+        enter("Tomato soup", into: app.textFields["food.name"])
+        reveal(app.textFields["food.kcal"], in: app)
+        enter("240", into: app.textFields["food.kcal"])
+        reveal(app.buttons["food.moreEditor"], in: app)
+        tap(app.buttons["food.moreEditor"])
+        for (id, value) in [("saturatedFat", "0"), ("sugars", "6"), ("salt", "2")] {
+            let field = app.textFields["food." + id]
+            reveal(field, in: app)
+            enter(value, into: field)
+        }
+        if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
+        XCTAssertEqual(app.textFields["food.sodium"].value as? String, "800")
+        let carbs = app.textFields["food.carbs"]
+        reveal(carbs, in: app)
+        enter("1", into: carbs)
+        let warning = app.descendants(matching: .any)["food.nutrientWarning"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["food.save"].isEnabled)
+        carbs.typeText("0")
+        XCTAssertFalse(warning.exists)
+        reveal(app.buttons["food.half"], in: app)
+        tap(app.buttons["food.half"])
+        reveal(app.buttons["food.moreNutrition"], in: app)
+        tap(app.buttons["food.moreNutrition"])
+        let scaled = app.descendants(matching: .any)["food.consumed.sodium"]
+        XCTAssertTrue(scaled.waitForExistence(timeout: 8))
+        XCTAssertTrue(scaled.label.contains("400 mg"))
+        XCTAssertTrue(scaled.label.contains("1 g salt"))
+        tap(app.buttons["food.save"])
+        XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
+        tab("Overview", in: app)
+        reveal(app.buttons["overview.moreNutrition"], in: app)
+        tap(app.buttons["overview.moreNutrition"])
+        for (id, value) in [("saturatedFat", "0 g"), ("sugars", "3 g"), ("sodium", "400 mg")] {
+            let row = app.descendants(matching: .any)["overview.today." + id]
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            XCTAssertTrue(row.label.contains(value), row.label)
+        }
+        reveal(app.descendants(matching: .any)["overview.today.sodium"], in: app)
+        let daily = XCTAttachment(screenshot: app.screenshot())
+        daily.name = "Optional nutrient totals and salt equivalent"
+        daily.lifetime = .keepAlways
+        add(daily)
     }
 }

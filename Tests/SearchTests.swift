@@ -241,7 +241,7 @@ extension SearchTests {
         let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
         var stream = ResponseStream()
         try stream.consume(#"data: {"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"sources":[{"url":"https://example.org/menu"}]}}}"#)
-        let item = await Analyzer.review(line, restaurant: "Burger restaurant", country: "GB", stream: stream)
+        let item = await Analyzer.review(line, restaurant: "Burger restaurant", country: "GB", stream: stream, website: "https://example.org")
         XCTAssertEqual(item.kcal, 850)
         XCTAssertNil(item.protein)
         XCTAssertEqual(item.sourceType, "official")
@@ -372,5 +372,207 @@ extension SearchTests {
         draft.protein = "21,2"
         XCTAssertEqual(draft.food?.sourceType,"manual")
         XCTAssertEqual(draft.food?.protein,21.2)
+    }
+}
+
+#if targetEnvironment(simulator)
+// Local-only, opt-in corpus. The receipt crops are specific to these fixtures.
+// Never commit the inputs or use this crop as general-purpose receipt redaction.
+extension SearchTests {
+    @MainActor func testLiveFoodAudit() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let folder = env["FOOD_AUDIT_FIXTURES"], let cases = env["FOOD_AUDIT_CASES"] else {
+            throw XCTSkip("Requires local images and uses ChatGPT plan allowance.")
+        }
+        let groups = ["patty": [1, 7], "plates": [2, 3], "mc": [4], "wrap": [5], "pizza": [6]]
+        let crops: [Int: (Int, CGRect)] = [
+            4: (870, CGRect(x: 10, y: 156, width: 685, height: 932)),
+            5: (870, CGRect(x: 10, y: 156, width: 685, height: 678)),
+            7: (900, CGRect(x: 10, y: 225, width: 872, height: 540))
+        ]
+        for key in cases.components(separatedBy: ",") {
+            let indices = try XCTUnwrap(groups[key])
+            let images = try indices.map { n -> Data in
+                let file = URL(fileURLWithPath: folder).appendingPathComponent("\(n)-Photo-\(n).jpg")
+                var img = try XCTUnwrap(UIImage(contentsOfFile: file.path))
+                if let (width, rect) = crops[n] {
+                    let pixels = try XCTUnwrap(img.cgImage)
+                    guard pixels.width == width, pixels.height == 1280, img.imageOrientation == .up else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    img = UIImage(cgImage: try XCTUnwrap(pixels.cropping(to: rect)))
+                }
+                return CapturePhoto(image: img).jpeg
+            }
+            let result = try await Analyzer.analyze(images: images, note: "", restaurant: "", country: "GB", city: "", website: "")
+            print("AUDIT_SUMMARY", key, result.summary)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            print("AUDIT_ITEMS", key, String(decoding: try encoder.encode(result.items), as: UTF8.self))
+            XCTAssertFalse(result.items.isEmpty, key)
+            for food in result.items {
+                XCTAssertNotNil(FoodDraft(food).food, food.name)
+                XCTAssertGreaterThan(food.kcal ?? 0, 0, food.name)
+            }
+            if key != "plates" { XCTAssertTrue(result.summary.contains("Web search completed."), key) }
+            switch key {
+            case "patty":
+                XCTAssertEqual(result.items.count, 6)
+                XCTAssertEqual(result.items.filter { $0.name.lowercased().contains("smokey") }.count, 1)
+            case "pizza":
+                XCTAssertEqual(result.items.count, 1)
+                XCTAssertEqual(result.items.first?.kcal, 673)
+                XCTAssertEqual(result.items.first?.protein, 60)
+                XCTAssertEqual(result.items.first?.isEstimated("carbs"), true)
+                XCTAssertNil(result.items.first?.sugars)
+            case "plates":
+                XCTAssertEqual(result.items.count, 2)
+                XCTAssertTrue(result.items.allSatisfy { $0.isEstimated("kcal") && $0.restaurant.isEmpty })
+            case "wrap":
+                XCTAssertEqual(result.items.map { $0.servingCount ?? 1 }.reduce(0, +), 3)
+                XCTAssertTrue(result.items.allSatisfy { $0.isEstimated("kcal") })
+                XCTAssertTrue(result.items.contains { $0.name.lowercased().contains("spicy") })
+                XCTAssertTrue(result.items.contains { !($0.sourceURL ?? "").isEmpty })
+            case "mc":
+                XCTAssertEqual(result.items.filter { $0.name.lowercased().contains("cheeseburger") }.reduce(0.0) { $0 + ($1.servingCount ?? 1) }, 2)
+                XCTAssertEqual(result.items.filter { $0.name.lowercased().contains("nugget") }.count, 1)
+                XCTAssertGreaterThanOrEqual(result.items.count, 8, "Four independently adjustable dips")
+                for part in ["cheeseburger", "brownie", "nugget"] {
+                    XCTAssertTrue(result.items.contains { $0.name.lowercased().contains(part) && $0.sourceType == "verified" }, part)
+                }
+                for part in ["szechuan", "honey", "bbq", "sour"] {
+                    XCTAssertEqual(result.items.filter { $0.name.lowercased().contains(part) }.count, 1, part)
+                }
+            default: break
+            }
+        }
+    }
+}
+#endif
+
+extension SearchTests {
+    private func reviewed(_ json: String, url: String? = nil, site: String = "") async throws -> Food {
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+        var stream = ResponseStream()
+        if let url {
+            try stream.consume(#"data: {"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"url":"\#(url)"}}}"#)
+        }
+        return await Analyzer.review(line, restaurant: "", country: "GB", stream: stream, website: site)
+    }
+
+    func testPhotoAnchorsKeepCitedAlternativeForComparisonButNoExtrasFromConflictingRecipe() async throws {
+        let url = "https://proteinpizza.co.uk/nutrition"
+        let food = try await reviewed(#"{"name":"Skinny Pepperoni","quantity":1,"market":"GB","restaurant":"Protein Pizza Co.","sourceURL":"https://proteinpizza.co.uk/nutrition","sourceType":"label","kcal":673,"protein":60,"fat":18,"carbs":66,"estimatedFields":["fat","carbs"],"versionConflict":true,"extras":{"basis":"serving","sugarsG":4.3}}"#, url: url)
+        XCTAssertEqual(food.kcal, 673)
+        XCTAssertEqual(food.protein, 60)
+        XCTAssertEqual(food.sourceURL, url)
+        XCTAssertNil(food.sugars)
+        XCTAssertTrue(food.isEstimated("fat"))
+    }
+
+    func testUnrelatedDomainInSearchCannotSupplyPublishedNumbers() async throws {
+        let url = "https://calories.example/foo"
+        let food = try await reviewed(#"{"name":"Wrap","restaurant":"Local Grill","market":"GB","sourceType":"menu","sourceURL":"https://calories.example/foo","kcal":500,"protein":20,"estimatedFields":["protein"]}"#, url: url)
+        XCTAssertNil(food.kcal)
+        XCTAssertNil(food.sourceURL)
+        XCTAssertEqual(food.protein, 20)
+        XCTAssertTrue(food.isEstimated("protein"))
+    }
+
+    func testCitedMerchantMenuCanGuideEstimatesForMatchingVenueOnly() async throws {
+        let url = "https://deliveroo.co.uk/menu/london/stratford/ginger-and-mint-east-village"
+        let json = #"{"name":"Wrap","restaurant":"Ginger & Mint","market":"GB","sourceType":"menu","sourceURL":"\#(url)","kcal":520,"estimatedFields":["kcal"]}"#
+        let food = try await reviewed(json, url: url, site: "https://gingerandmint.co.uk")
+        XCTAssertEqual(food.sourceURL, url)
+        XCTAssertEqual(food.sourceType, "merchant")
+        XCTAssertTrue(food.isEstimated("kcal"))
+        let wrong = try await reviewed(json.replacingOccurrences(of: "Ginger & Mint", with: "Other Cafe"), url: url)
+        XCTAssertNil(wrong.sourceURL)
+    }
+
+    func testExplicitExtrasPer100GramsUseOnlyKnownMassAndPreserveZero() async throws {
+        let json = #"{"name":"Snacks","quantity":2,"servingGrams":75,"servingWeightEstimated":false,"sourceType":"label","kcal":300,"carbs":24,"fat":12,"extras":{"basis":"100g","sugarsG":0,"saturatedFatG":4,"saltG":0.2}}"#
+        let item = try await reviewed(json)
+        XCTAssertEqual(item.sugars, 0)
+        XCTAssertEqual(item.saturatedFat, 6)
+        XCTAssertEqual(item.sodium ?? -1, 120, accuracy: 0.00001)
+        for changed in [json.replacingOccurrences(of: "false", with: "true"),
+                        json.replacingOccurrences(of: "label", with: "estimate"),
+                        json.replacingOccurrences(of: "100g", with: "100ml")] {
+            let rejected = try await reviewed(changed)
+            XCTAssertNil(rejected.sugars)
+            XCTAssertNil(rejected.sodium)
+        }
+    }
+
+    func testInvalidExtrasDoNotInvalidateMealOrMixSodiumAndSalt() async throws {
+        let item = try await reviewed(#"{"name":"Soup","quantity":1,"sourceType":"label","kcal":180,"carbs":15,"fat":8,"extras":{"basis":"serving","sugarsG":"<0.5","saturatedFatG":9,"sodiumMg":400,"saltG":2}}"#)
+        XCTAssertEqual(item.kcal, 180)
+        XCTAssertNil(item.sugars)
+        XCTAssertNil(item.saturatedFat)
+        XCTAssertNil(item.sodium)
+    }
+
+    func testRepeatIdentityDistinguishesOptionalNutrients() {
+        var food = Food()
+        food.name = "Soup"
+        food.kcal = 180
+        var salted = food
+        salted.sodium = 300
+        XCTAssertNotEqual(RecentFoods.Identity(food), RecentFoods.Identity(salted))
+    }
+}
+
+extension SearchTests {
+    func testParallelReviewPreservesOrderAndCancellation() async throws {
+        let raw = #"[{"name":"First","sourceType":"estimate","kcal":21},{"name":"Second","sourceType":"label","kcal":10},{"name":"Third","sourceType":"estimate","kcal":200}]"#
+        let lines = try JSONDecoder().decode([Analyzer.Line].self, from: Data(raw.utf8))
+        let items = try await Analyzer.reviewItems(lines, restaurant: "", country: "GB", stream: ResponseStream(),
+                                                    website: "", hasImages: true)
+        XCTAssertEqual(items.map(\.name), ["First", "Second", "Third"])
+        let job = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await Analyzer.reviewItems(lines, restaurant: "", country: "GB", stream: ResponseStream(),
+                                                   website: "", hasImages: true)
+        }
+        do { _ = try await job.value; XCTFail("Cancelled results must not reach review") }
+        catch is CancellationError {}
+    }
+}
+
+extension SearchTests {
+    func testMerchantAliasRequiresWholeNameAndAcceptsCityCapitalisation() async throws {
+        let path = "https://deliveroo.co.uk/menu/London/stratford/ginger-and-mint-branch"
+        let json = #"{"name":"Meal","market":"GB","quantity":1,"restaurant":"Ginger and Mint","sourceURL":"\#(path.lowercased())","sourceType":"menu","kcal":540,"estimatedFields":["kcal"],"extras":{"basis":"serving","saltG":4}}"#
+        let matched = try await reviewed(json, url: path)
+        XCTAssertEqual(matched.sourceType, "merchant")
+        XCTAssertNil(matched.sodium)
+        let bad = "https://deliveroo.co.uk/menu/london/stratford/pretzel-factory"
+        let wrong = try await reviewed(#"{"name":"Meal","market":"GB","restaurant":"Pret","sourceURL":"\#(bad)","sourceType":"official","kcal":540}"#, url: bad)
+        XCTAssertNil(wrong.kcal)
+    }
+
+    func testOtherMarketWebsiteCannotConfirmDomesticMeal() async throws {
+        let path = "https://mygrill.com.au/menu"
+        let wrong = try await reviewed(#"{"name":"Meal","market":"GB","restaurant":"My Grill","sourceURL":"\#(path)","sourceType":"official","kcal":540}"#, url: path)
+        XCTAssertNil(wrong.kcal)
+        XCTAssertNil(wrong.sourceURL)
+    }
+}
+
+extension SearchTests {
+    func testGingerMenuRedirectIsIngredientEvidenceOnly() async throws {
+        let original = "https://www.gingerandminteast.com/s/ginger.pdf"
+        let redirected = "https://static1.squarespace.com/static/685952834847ff536339bf52/t/690b698581730e20aaf025ae/1762355589330/ginger.pdf"
+        let json = #"{"name":"Cool and Spicy","restaurant":"Ginger & Mint","market":"GB","sourceType":"menu","sourceURL":"\#(original)","kcal":145,"estimatedFields":["kcal"],"quantity":1}"#
+        let match = try await reviewed(json, url: redirected)
+        XCTAssertEqual(match.sourceURL, original)
+        XCTAssertTrue(match.isEstimated("kcal"))
+        let unsupported = try await reviewed(json.replacingOccurrences(of: "[\"kcal\"]", with: "[]"), url: redirected)
+        XCTAssertNil(unsupported.kcal)
+        let withoutEvent = try await reviewed(json)
+        XCTAssertEqual(withoutEvent.sourceURL, "https://www.gingerandminteast.com/menu")
+        XCTAssertEqual(withoutEvent.sourceType, "estimate")
+        XCTAssertTrue(withoutEvent.isEstimated("kcal"))
     }
 }

@@ -1,6 +1,21 @@
 import XCTest
 @testable import Ritm
 
+final class EstimateDisplayTests: XCTestCase {
+    func testEstimatesRemainVisibleAfterSavingWithoutMarkingPublishedCalories() {
+        var food = Food(kcal: 673, fat: 18, sourceType: "label", estimatedFields: ["fat"])
+        let mixed = DayNutrition(date: .now, foods: [food])
+        XCTAssertTrue(mixed.hasEstimates)
+        XCTAssertEqual(mixed.energyDescription, "673 kcal")
+        food.estimatedFields = ["fat", "kcal"]
+        let estimated = DayNutrition(date: .now, foods: [food])
+        XCTAssertEqual(estimated.energyDescription, "≈673 kcal")
+        let incomplete = DayNutrition(date: .now, foods: [food], status: .incomplete)
+        XCTAssertTrue(incomplete.hasEstimates)
+        XCTAssertEqual(incomplete.energyDescription, "≥ 673 kcal")
+    }
+}
+
 final class OverviewTests: XCTestCase {
     func testPreviewReplacesEditedFoodOrHealthTotalAndKeepsPartialDay() {
         let food = Food(kcal: 400)

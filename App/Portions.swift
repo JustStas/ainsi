@@ -2,6 +2,7 @@ import Foundation
 
 enum PortionUnit: String, Codable, CaseIterable, Identifiable {
     case serving = "serving"
+    case piece = "piece"
     case grams = "grams"
     case hundredGrams = "hundredGrams"
     case ounces = "ounces"
@@ -14,6 +15,7 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .serving: "servings"
+        case .piece: "pieces"
         case .grams: "g"
         case .hundredGrams: "100 g"
         case .ounces: "oz"
@@ -23,11 +25,12 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    func baselineQuantity(servingCount: Double?, grams: Double?, millilitres: Double?) -> Double? {
+    func baselineQuantity(servingCount: Double?, grams: Double?, millilitres: Double?, pieces: Int? = nil) -> Double? {
         let servings = servingCount ?? 1
         let quantity: Double
         switch self {
         case .serving: quantity = servings
+        case .piece: quantity = servings * Double(pieces ?? 0)
         case .grams: quantity = servings * (grams ?? 0)
         case .hundredGrams: quantity = servings * ((grams ?? 0) / 100)
         case .ounces: quantity = servings * ((grams ?? 0) / 28.349523125)
@@ -39,13 +42,20 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
         return quantity
     }
 
+    func title(for amount: String) -> String {
+        if amount == "1" {
+            if self == .serving { return "serving" }
+            if self == .piece { return "piece" }
+        }
+        return title
+    }
+
     func display(_ quantity: Double) -> String {
         let amount = Self.format(quantity)
         switch self {
-        case .serving: return amount + (amount == "1" ? " serving" : " servings")
         case .hundredGrams, .hundredMillilitres: return amount + " × " + title
         case .percent: return amount + title
-        default: return amount + " " + title
+        default: return amount + " " + title(for: amount)
         }
     }
 

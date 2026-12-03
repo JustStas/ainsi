@@ -1,8 +1,14 @@
 import Foundation
 
+enum SaltEquivalent {
+    static let sodiumMgPerGram = 400.0
+}
+
 struct FoodDraft: Identifiable, Codable, Equatable {
     let original: Food
     var id: UUID { original.id }
+    // Absent in older drafts. Require an explicit choice for newly scanned orders.
+    var isExcluded: Bool?
     var name: String
     var portion: String
     var kcal: String
@@ -10,6 +16,47 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     var fat: String
     var carbs: String
     var fiber: String
+    // Optional overrides keep saved drafts from earlier builds decodable.
+    // A nil override preserves the source. An empty override clears its value.
+    private var sugarsEdit: String?
+    private var saturatedFatEdit: String?
+    private enum SaltEdit: Codable, Equatable {
+        case grams(String), sodiumMg(String)
+    }
+    private var saltEdit: SaltEdit?
+    var sugars: String {
+        get { sugarsEdit ?? Self.format(original.sugars) }
+        set { sugarsEdit = newValue == Self.format(original.sugars) ? nil : newValue }
+    }
+    var saturatedFat: String {
+        get { saturatedFatEdit ?? Self.format(original.saturatedFat) }
+        set { saturatedFatEdit = newValue == Self.format(original.saturatedFat) ? nil : newValue }
+    }
+    var sodium: String {
+        get {
+            if case .sodiumMg(let input) = saltEdit { return input }
+            return Self.format(sodiumMg)
+        }
+        set { saltEdit = newValue == Self.format(original.sodium) ? nil : .sodiumMg(newValue) }
+    }
+    var salt: String {
+        get {
+            if case .grams(let input) = saltEdit { return input }
+            return Self.format(sodiumMg.map { $0 / SaltEquivalent.sodiumMgPerGram })
+        }
+        set {
+            let initial = original.sodium.map { $0 / SaltEquivalent.sodiumMgPerGram }
+            saltEdit = newValue == Self.format(initial) ? nil : .grams(newValue)
+        }
+    }
+
+    private var sodiumMg: Double? {
+        switch saltEdit {
+        case .sodiumMg(let input): return number(input, limit: 4_000_000)
+        case .grams(let input): return number(input, limit: 10_000).map { $0 * SaltEquivalent.sodiumMgPerGram }
+        case nil: return original.sodium
+        }
+    }
     var gramsPerServing: String
     var millilitresPerServing: String
     private(set) var unit: PortionUnit
@@ -50,7 +97,7 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         let preferred = item.portionUnit ?? .serving
         let selection = [preferred, .serving, .percent].lazy.compactMap { unit -> (PortionUnit, Double)? in
             guard let baseline = unit.baselineQuantity(servingCount: item.servingCount, grams: item.gramsPerServing,
-                                                       millilitres: item.millilitresPerServing),
+                                                       millilitres: item.millilitresPerServing, pieces: item.piecesPerServing),
                   (baseline * item.multiplier).isFinite else { return nil }
             return (unit, baseline)
         }.first ?? (.percent, 100)
@@ -61,6 +108,16 @@ struct FoodDraft: Identifiable, Codable, Equatable {
 
     static func format(_ value: Double?) -> String {
         PortionUnit.format(value)
+    }
+
+    static func recognized(_ items: [Food], restaurant: String = "") -> [FoodDraft] {
+        items.map { raw in
+            var item = raw
+            if item.restaurant.isEmpty { item.restaurant = restaurant }
+            var draft = FoodDraft(item)
+            if items.count >= 3 { draft.isExcluded = true }
+            return draft
+        }
     }
 
     private func trimmed(_ text: String) -> String {
@@ -88,7 +145,8 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     }
 
     private func baselineQuantity(for unit: PortionUnit) -> Double? {
-        unit.baselineQuantity(servingCount: original.servingCount, grams: servingMass, millilitres: servingVolume)
+        unit.baselineQuantity(servingCount: original.servingCount, grams: servingMass, millilitres: servingVolume,
+                              pieces: unit == .piece ? original.piecesPerServing : nil)
     }
 
     var availableUnits: [PortionUnit] {
@@ -136,6 +194,14 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         guard [protein, fat, carbs, fiber].allSatisfy({
             trimmed($0).isEmpty || number($0, limit: 10_000) != nil
         }) else { return "Enter a value between 0 and 10,000 g or leave the field blank." }
+        guard [sugars, saturatedFat].allSatisfy({
+            trimmed($0).isEmpty || number($0, limit: 10_000) != nil
+        }) else { return "Check total sugars and saturated fat in More nutrients." }
+        if !trimmed(sodium).isEmpty || !trimmed(salt).isEmpty {
+            guard let sodiumMg, (0...4_000_000).contains(sodiumMg) else {
+                return "Check salt or sodium in More nutrients."
+            }
+        }
         if !trimmed(gramsPerServing).isEmpty && servingMass == nil {
             return "Enter a serving weight above zero or leave it blank."
         }
@@ -159,7 +225,13 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         item.fat = number(fat, limit: 10_000, preserving: original.fat)
         item.carbs = number(carbs, limit: 10_000, preserving: original.carbs)
         item.fiber = number(fiber, limit: 10_000, preserving: original.fiber)
+        item.sugars = number(sugars, limit: 10_000, preserving: original.sugars)
+        item.saturatedFat = number(saturatedFat, limit: 10_000, preserving: original.saturatedFat)
+        item.sodium = sodiumMg
         if item != original {
+            if original.sourceType == "verified", original.piecesPerServing != nil {
+                item.verifiedPackName = original.name
+            }
             item.sourceType = "manual"
             item.estimatedFields = original.unchangedEstimatedFields(in: item)
             if original.sourceType != "manual" && !original.note.isEmpty {
@@ -175,5 +247,11 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         item.multiplier = multiplier
         return item
     }
+}
+
+extension Array where Element == FoodDraft {
+    var selectedDrafts: [FoodDraft] { filter { $0.isExcluded != true } }
+    // Keep selection controls reachable if other rows are removed from an order.
+    var usesOrderReview: Bool { count >= 3 || contains { $0.isExcluded != nil } }
 }
 

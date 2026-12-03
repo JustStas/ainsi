@@ -36,7 +36,26 @@ extension View {
     @StateObject private var store: Diary = {
         #if DEBUG
         if let id = UserDefaults.standard.string(forKey:"testDiary"), UUID(uuidString:id) != nil {
-            return Diary(url: FileManager.default.temporaryDirectory.appendingPathComponent(id))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+            let diary = Diary(url: url)
+            if UserDefaults.standard.bool(forKey: "testOrder"),
+               !FileManager.default.fileExists(atPath: url.path),
+               !FileManager.default.fileExists(atPath: diary.captureDraftStore.directory.path) {
+                let foods = FoodDraft.recognized(UserDefaults.standard.bool(forKey: "testBox") ? [
+                    Food(name: "20 Chicken McNuggets® Sharebox®", kcal: 869,
+                         sourceURL: "https://www.mcdonalds.com/gb/en-gb/product/20-chicken-mcnuggets-sharebox.html",
+                         sourceType: "verified", restaurant: "McDonald’s UK", servingCount: 1),
+                    Food(name: "BBQ Dip", kcal: 60),
+                    Food(name: "Hot Honey Dip", kcal: 60, sourceType: "estimate")
+                ] : [
+                    Food(name: "Burger", kcal: 960, sodium: 1200, servingCount: 2),
+                    Food(name: "Fries", kcal: 320, sourceType: "estimate"),
+                    Food(name: "Dip")
+                ])
+                let order = CaptureDraft(day: Day.key(.now), foods: foods)
+                try? diary.captureDraftStore.save(order, photos: [])
+            }
+            return diary
         }
         #endif
         return Diary()
@@ -312,8 +331,184 @@ struct EmptyDayStatusActions: View {
     }
 }
 
+/// A bounded window that recentres before either end. Use calendar days
+/// throughout so crossing daylight-saving boundaries cannot shift a cell.
+struct DiaryStripDays {
+    private let anchor: Date
+    private let today: Date
+    private let radius = 180
+
+    init(around date: Date, through today: Date) {
+        self.today = Day.calendar.startOfDay(for: today)
+        anchor = Day.calendar.startOfDay(for: min(date, today))
+    }
+
+    func index(of date: Date) -> Int {
+        let calendar = Day.calendar
+        return radius + (calendar.dateComponents([.day], from: anchor, to: calendar.startOfDay(for: date)).day ?? 0)
+    }
+
+    var lastIndex: Int { min(2 * radius, index(of: today)) }
+
+    func day(at index: Int) -> Date {
+        Day.calendar.date(byAdding: .day, value: index - radius, to: anchor) ?? anchor
+    }
+
+    func includes(_ date: Date, through currentDay: Date) -> Bool {
+        Day.calendar.startOfDay(for: currentDay) == today && abs(index(of: date) - radius) < radius / 2
+    }
+
+    func nearestIndex(x: CGFloat, width: CGFloat, inset: CGFloat) -> Int {
+        min(lastIndex, max(0, Int(((x + inset) / width).rounded())))
+    }
+}
+
+/// SwiftUI can create and size the strip before UIKit attaches it to the
+/// window. Apply the initial position once the scrollable content exists.
+private final class DayCollection: UICollectionView {
+    var selectedX: CGFloat = 0
+    var needsPosition = true
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            needsPosition = true
+            setNeedsLayout()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard needsPosition, window != nil, bounds.width > 0, contentSize.width > bounds.width else { return }
+        needsPosition = false
+        if abs(contentOffset.x - selectedX) > 0.5 {
+            setContentOffset(CGPoint(x: selectedX, y: 0), animated: false)
+            super.layoutSubviews()
+        }
+    }
+}
+
+/// Delegate callbacks keep intermediate scroll positions out of the shared
+/// diary date. UIKit supplies the projected resting point, including momentum.
+private struct ScrollingDays<Content: View>: UIViewRepresentable {
+    let date: Date
+    let today: Date
+    let size: CGSize
+    let minWidth: CGFloat
+    let reduceMotion: Bool
+    let select: (Date) -> Void
+    let content: (Date) -> Content
+
+    private var columns: Int {
+        [7, 5, 3, 1].first { CGFloat($0) * minWidth <= size.width } ?? 1
+    }
+    private var stride: CGFloat { max(1, floor(size.width / CGFloat(columns))) }
+    private var inset: CGFloat { (size.width - stride) / 2 }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> DayCollection {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        let view = DayCollection(frame: CGRect(origin: .zero, size: size), collectionViewLayout: layout)
+        view.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "day")
+        view.delegate = context.coordinator
+        view.dataSource = context.coordinator
+        view.backgroundColor = .clear
+        view.allowsSelection = false // The hosted day buttons handle taps.
+        view.contentInsetAdjustmentBehavior = .never
+        view.showsHorizontalScrollIndicator = false
+        view.scrollsToTop = false
+        view.bounces = false
+        view.decelerationRate = .fast
+        view.accessibilityIdentifier = "diary.days"
+        return view
+    }
+
+    func updateUIView(_ view: DayCollection, context: Context) {
+        let coordinator = context.coordinator
+        let changed = coordinator.row.date != date
+        let resized = coordinator.row.columns != columns || coordinator.row.size != size
+        let reset = !coordinator.ready || resized || !coordinator.days.includes(date, through: today)
+        coordinator.row = self
+        if reset {
+            coordinator.ready = true
+            coordinator.days = DiaryStripDays(around: date, through: today)
+            let layout = view.collectionViewLayout as! UICollectionViewFlowLayout
+            layout.itemSize = CGSize(width: stride, height: max(1, floor(size.height)))
+            // Disabled trailing days fill the space to the right of Today.
+            view.contentInset = UIEdgeInsets(top: 0, left: inset, bottom: 0, right: inset - CGFloat(columns / 2) * stride)
+            view.reloadData()
+        } else {
+            view.reconfigureItems(at: view.indexPathsForVisibleItems)
+        }
+        if changed || reset {
+            let index = coordinator.days.index(of: min(date, today))
+            let x = CGFloat(index) * stride - inset
+            view.selectedX = x
+            if reset || view.needsPosition || view.window == nil {
+                view.needsPosition = true
+                view.setNeedsLayout()
+                return
+            }
+            let distance = abs(x - view.contentOffset.x)
+            let animate = !reduceMotion && !UIAccessibility.isVoiceOverRunning && distance <= 7 * stride
+            if distance > 0.5 { view.setContentOffset(CGPoint(x: x, y: 0), animated: animate) }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
+        var row: ScrollingDays
+        var days: DiaryStripDays
+        var ready = false
+
+        init(_ row: ScrollingDays) {
+            self.row = row
+            days = DiaryStripDays(around: row.date, through: row.today)
+        }
+
+        func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+            days.lastIndex + 1 + row.columns / 2
+        }
+
+        func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "day", for: indexPath)
+            let button = row.content(days.day(at: indexPath.item))
+            cell.contentConfiguration = UIHostingConfiguration { button }.margins(.all, 0)
+            return cell
+        }
+
+        func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                       targetContentOffset target: UnsafeMutablePointer<CGPoint>) {
+            let index = days.nearestIndex(x: target.pointee.x, width: row.stride, inset: row.inset)
+            target.pointee.x = CGFloat(index) * row.stride - row.inset
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle(scrollView) }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate { settle(scrollView) }
+        }
+
+        private func settle(_ scrollView: UIScrollView) {
+            let index = days.nearestIndex(x: scrollView.contentOffset.x, width: row.stride, inset: row.inset)
+            let x = CGFloat(index) * row.stride - row.inset
+            if abs(x - scrollView.contentOffset.x) > 0.5 {
+                scrollView.setContentOffset(CGPoint(x: x, y: 0), animated: !row.reduceMotion)
+            }
+            row.select(days.day(at: index))
+        }
+    }
+}
+
 private struct DiaryScreen: View {
     @EnvironmentObject private var store: Diary
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric private var dayHeight: CGFloat = 60
+    @ScaledMetric private var dayWidth: CGFloat = 44
     @Binding var date: Date
     let today: Date
     let onCalendar: () -> Void
@@ -344,25 +539,23 @@ private struct DiaryScreen: View {
             HStack {
                 weekButton(-1)
                 Spacer(minLength: 6)
-                Text(DiaryWeek(containing: date).title)
+                Text(date.formatted(.dateTime.month(.wide).year().locale(journalLocale)))
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.center)
                 Spacer(minLength: 6)
                 weekButton(1)
             }
-            HStack(spacing: 4) {
-                ForEach(DiaryWeek(containing: date).days, id: \.self) { date in
-                    dayButton(date)
+            GeometryReader { geometry in
+                if geometry.size.width > 0 {
+                    ScrollingDays(date: date, today: today, size: geometry.size,
+                                  minWidth: max(44, dayWidth), reduceMotion: reduceMotion,
+                                  select: { date = $0 }, content: dayButton)
                 }
             }
+            .frame(height: max(56, dayHeight))
         }
         .padding(10)
         .background(.white, in: RoundedRectangle(cornerRadius: 24))
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
-            let horizontal = drag.translation.width
-            guard abs(horizontal) >= 40, abs(horizontal) > abs(drag.translation.height) else { return }
-            moveWeek(horizontal > 0 ? -1 : 1)
-        })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diary.week.strip")
     }
@@ -398,6 +591,8 @@ private struct DiaryScreen: View {
             VStack(spacing: 5) {
                 Text(day.formatted(.dateTime.weekday(.abbreviated).locale(journalLocale)))
                     .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(selected ? .white.opacity(0.85) : Theme.muted)
                 Text(day.formatted(.dateTime.day().locale(journalLocale)))
                     .font(.system(.headline, design: .rounded))
@@ -406,13 +601,14 @@ private struct DiaryScreen: View {
                     .opacity(status == .recorded || status == .incomplete ? 1 : 0)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
             .foregroundStyle(selected ? .white : Theme.ink)
             .background(selected ? Theme.accent : current ? Theme.bg : .clear, in: RoundedRectangle(cornerRadius: 13))
             .opacity(future ? 0.38 : 1)
         }
         .buttonStyle(.plain)
         .disabled(future)
-        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(journalLocale)))
+        .accessibilityLabel((current ? "Today, " : "") + day.formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(journalLocale)))
         .accessibilityValue(status == .recorded ? "Food logged" : status == .incomplete ? "Incomplete" : status == .fasting ? "Fasting" : "No entries")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("diary.day.\(Day.key(day))")
@@ -425,7 +621,7 @@ private struct DiaryScreen: View {
                 Text("Food log").font(.title2.bold())
                 Spacer()
                 if energy.value != nil {
-                    Text(energy.formatted(unit: "kcal")).font(.subheadline.bold()).foregroundStyle(Theme.muted)
+                    Text(nutrition.energyDescription).font(.subheadline.bold()).foregroundStyle(Theme.muted)
                 }
             }
             if nutrition.foods.isEmpty {
@@ -494,7 +690,7 @@ private struct DiaryScreen: View {
 
     private func editableFood(_ food: Food) -> some View {
         let details = [food.restaurant, food.portionDisplay].filter { !$0.isEmpty }.joined(separator: " · ")
-        let energy = DayNutrition(date: date, foods: [food]).amount(\.kcal)
+        let energy = DayNutrition(date: date, foods: [food]).energyDescription
         return Button { onEdit(food) } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -504,7 +700,7 @@ private struct DiaryScreen: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Text(energy.formatted(unit: "kcal")).font(.subheadline.bold()).foregroundStyle(Theme.accent)
+                Text(energy).font(.subheadline.bold()).foregroundStyle(Theme.accent)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
             }
             .frame(minHeight: 44)

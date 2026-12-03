@@ -1,11 +1,28 @@
 import Foundation
 
+/// The weight and grams used at confirmation stay frozen with the dated target.
+struct ProteinBasis: Codable, Equatable {
+    let rate: Double
+    let usedKg: Double
+
+    var grams: Double { (rate * usedKg * 10).rounded() / 10 }
+    var isValid: Bool {
+        rate.isFinite && rate > 0 && Coach.weightRange.contains(usedKg) && (0.1...1000).contains(grams)
+    }
+
+    static func referenceKg(weights: [String: Double], today: String) -> Double? {
+        WeightHistory(weights: weights, through: today).days.last?.average.map { ($0 * 100).rounded() / 100 }
+    }
+}
+
 struct DailyTargets: Codable, Equatable {
     var calories: Int? = nil
     var macros: MacroTargets? = nil
+    var proteinBasis: ProteinBasis? = nil
 
     var isValid: Bool {
         if let calories, !Coach.energyRange.contains(calories) { return false }
+        if let proteinBasis, !proteinBasis.isValid || macros?.protein != proteinBasis.grams { return false }
         guard let macros else { return true }
         return [macros.protein, macros.fat, macros.carbs, macros.fiber].compactMap { $0 }
             .allSatisfy { $0.isFinite && (0...1000).contains($0) }
@@ -48,6 +65,17 @@ struct WeeklyProposal: Equatable {
     var incompleteDays: [String]
     var canAdapt: Bool
     var macroMessage: String
+    var referenceKg: Double? = nil
+
+    func proteinBasis(rate: Double?) -> ProteinBasis? {
+        guard let rate else { return nil }
+        if let referenceKg {
+            let candidate = ProteinBasis(rate: rate, usedKg: referenceKg)
+            if candidate.isValid { return candidate }
+        }
+        // With no usable weight, unrelated target edits can keep the frozen grams.
+        return current.proteinBasis?.rate == rate ? current.proteinBasis : nil
+    }
 }
 
 struct LoggedFood {
@@ -95,20 +123,20 @@ struct WeeklyPlan: Codable, Equatable {
     static func adaptingMacros(_ macros: MacroTargets?, to calories: Int) -> (macros: MacroTargets?, message: String) {
         guard let macros, DailyTargets(macros: macros).isValid,
               let protein = macros.protein, let fat = macros.fat, let carbs = macros.carbs else {
-            return (macros, "Set protein, fat and carbs to adjust macros with calories. Your existing macro targets are unchanged.")
+            return (macros, "Set protein, fat and carbs to fit fat and carbs to calories.")
         }
         let remaining = Double(calories) - protein * 4
         let previousEnergy = fat * 9 + carbs * 4
         guard remaining > 0, previousEnergy > 0 else {
-            return (macros, "These macro targets cannot fit the proposed calories. They remain unchanged until you edit them.")
+            return (macros, "These macros cannot fit the proposed calories. Fat and carbs remain unchanged.")
         }
         var updated = macros
         let scale = remaining / previousEnergy
         updated.fat = (fat * scale * 10).rounded() / 10
         updated.carbs = (carbs * scale * 10).rounded() / 10
         guard DailyTargets(macros: updated).isValid else {
-            return (macros, "The adjusted macros would be outside the supported range. Your targets remain unchanged until you edit them.")
+            return (macros, "Fat and carbs remain unchanged because the adjusted values would be outside the supported range.")
         }
-        return (updated, "Protein and fibre stay the same. Fat and carbs share the remaining calories in their existing ratio.")
+        return (updated, "After protein, fat and carbs share the remaining calories in their existing ratio. The fibre target stays the same.")
     }
 }

@@ -104,6 +104,13 @@ struct DayNutrition: Identifiable {
     let status: DayLogStatus
     var id: String { Day.key(date) }
     var qualifiesForAverage: Bool { status == .recorded || status == .fasting }
+    var hasEstimates: Bool { status != .fasting && foods.contains { $0.hasEstimatedNutrition } }
+
+    var energyDescription: String {
+        let energy = amount(\.kcal)
+        let estimated = status != .fasting && !energy.isPartial && foods.contains { $0.isEstimated("kcal") }
+        return (estimated ? "≈" : "") + energy.formatted(unit: "kcal")
+    }
 
     init(date: Date, foods: [Food], status: DayLogStatus? = nil) {
         self.date = date
@@ -119,10 +126,34 @@ struct DayNutrition: Identifiable {
         return total.complete && status != .incomplete ? .complete(total.value) : .partial(total.value)
     }
 
+    func reportingCount(_ field: KeyPath<Food, Double?>) -> Int {
+        foods.reduce(0) { $0 + ($1[keyPath: field] == nil ? 0 : 1) }
+    }
+
     func afterSaving(_ items: [Food]) -> DayNutrition {
         let replacing = Set(items.map(\.id))
         let retained = foods.filter { $0.sourceType != "apple_health" && !replacing.contains($0.id) }
         return DayNutrition(date: date, foods: retained + items, status: status == .incomplete ? .incomplete : .recorded)
+    }
+}
+
+enum LabelNutrient: String, CaseIterable {
+    case saturatedFat, sugars, sodium
+
+    var name: String {
+        switch self {
+        case .saturatedFat: "Saturated fat"
+        case .sugars: "Total sugars"
+        case .sodium: "Sodium"
+        }
+    }
+
+    var field: KeyPath<Food, Double?> {
+        switch self {
+        case .saturatedFat: \.saturatedFat
+        case .sugars: \.sugars
+        case .sodium: \.sodium
+        }
     }
 }
 
@@ -193,7 +224,7 @@ struct OverviewScreen: View {
                     weightReminder(day: todayKey)
                 }
                 DayNutritionCard(nutrition: nutrition, target: targets?.calories,
-                                 macroTargets: targets?.macros, onDiary: onDiary, onAdd: onAdd)
+                                 macroTargets: targets?.macros, isToday: isToday, onDiary: onDiary, onAdd: onAdd)
                 if nutrition.status == .unresolved {
                     EmptyDayStatusActions(status: .unresolved, prefix: "overview.status", daySuffix: "." + selectedKey) {
                         store.setLogStatus($0, day: selectedKey)
@@ -311,13 +342,68 @@ struct MealBudgetPreview: View {
     }
 }
 
+// Use the same units in the food preview and the daily totals.
+struct LabelNutrientRow: View {
+    let nutrient: LabelNutrient
+    let amount: NutrientAmount
+    var coverage: String? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        layout {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(nutrient.name)
+                if let coverage { Text(coverage).font(.caption).opacity(0.8) }
+            }
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
+                if let value = amount.value {
+                    Text(formatted(value, unit: nutrient == .sodium ? "mg" : "g")).fontWeight(.semibold)
+                    if nutrient == .sodium {
+                        Text(formatted(value / SaltEquivalent.sodiumMgPerGram, unit: "g salt"))
+                            .font(.caption).opacity(0.8)
+                    }
+                } else {
+                    Text("No data").font(.caption).opacity(0.8)
+                }
+            }.monospacedDigit()
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func formatted(_ value: Double, unit: String) -> String {
+        let prefix = amount.isPartial ? "≥ " : ""
+        let number = value > 0 && value < 0.01
+            ? value.formatted(.number.precision(.significantDigits(1...2)).locale(journalLocale))
+            : value.formatted(.number.precision(.fractionLength(0...2)).locale(journalLocale))
+        return prefix + number + " " + unit
+    }
+}
+
 private struct DayNutritionCard: View {
     let nutrition: DayNutrition
     let target: Int?
     let macroTargets: MacroTargets?
+    let isToday: Bool
     let onDiary: () -> Void
     let onAdd: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var review: ReviewDay?
+
+    private struct ReviewDay: Identifiable {
+        let id: String
+    }
+
+    private var needsMacroTargets: Bool {
+        macroTargets?.protein == nil || macroTargets?.fat == nil || macroTargets?.carbs == nil
+    }
+
+    private var budgetChange: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.25) }
 
     var body: some View {
         let energy = nutrition.amount(\.kcal)
@@ -331,6 +417,8 @@ private struct DayNutritionCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(energy.formatted()).font(.system(.largeTitle, design: .rounded, weight: .bold))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .animation(budgetChange, value: energy)
                             .accessibilityLabel(energy.value == nil ? "No calorie data" : energy.formatted(unit: "kcal"))
                             .accessibilityIdentifier("overview.today.energy")
                         Text("kcal").font(.caption).accessibilityHidden(true)
@@ -343,9 +431,11 @@ private struct DayNutritionCard: View {
                         Text(budget.formatted(unit: "kcal"))
                             .font(.system(.title3, design: .rounded, weight: .semibold))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .animation(budgetChange, value: budget)
                             .accessibilityIdentifier("overview.remaining.energy")
                         Text("Target \(target.formatted(.number.locale(journalLocale)))")
-                            .font(.caption).foregroundStyle(.white.opacity(0.8))
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.9))
                             .accessibilityLabel("\(String(target)) kcal")
                             .accessibilityIdentifier("goal.target")
                     }
@@ -353,36 +443,46 @@ private struct DayNutritionCard: View {
             }
             if showMacros {
                 Rectangle().fill(.white.opacity(0.2)).frame(height: 1)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading),
-                                         count: typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 4), spacing: 14) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .topLeading),
+                                         count: typeSize >= .xxLarge ? 1 : 2), spacing: 14) {
                     ForEach(NutritionMetric.macros) { metric in
-                        let amount = nutrition.amount(metric.field)
-                        let grams = metric.targetField.flatMap { macroTargets?[keyPath: $0] }
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(metric.name).font(.caption.weight(.medium)).foregroundStyle(metric.color)
-                            Text(amount.formatted(unit: metric.unit, fractionDigits: metric.fractionDigits))
-                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                            if let grams {
-                                Text("of \(PortionUnit.format(grams)) g")
-                                    .font(.caption2).foregroundStyle(.white.opacity(0.85))
-                                if case .complete = amount {
-                                    Text(NutritionBudget(intake: amount, target: grams).caption(unit: "g"))
-                                        .font(.caption.weight(.medium)).foregroundStyle(.white)
-                                }
-                            }
-                            if let grams, grams > 0, let value = amount.value {
-                                ProgressView(value: min(1, max(0, value / grams)))
-                                    .tint(metric.color).accessibilityHidden(true)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("overview.today.\(metric.id)")
+                        macro(metric)
                     }
                 }
             }
+            if isToday && needsMacroTargets {
+                Button { review = ReviewDay(id: nutrition.id) } label: {
+                    Label("Set macro targets", systemImage: "target")
+                        .font(.subheadline.bold()).foregroundStyle(Theme.lime)
+                        .frame(minHeight: 44, alignment: .leading)
+                }
+                .accessibilityHint("Opens the weekly review of calories and macros.")
+                .accessibilityIdentifier("overview.setMacroTargets")
+            }
+            if nutrition.foods.contains(where: { $0.sugars != nil || $0.saturatedFat != nil || $0.sodium != nil }) {
+                DisclosureGroup {
+                    VStack(spacing: 12) {
+                        ForEach(LabelNutrient.allCases, id: \.self) { nutrient in
+                            let amount = nutrition.amount(nutrient.field)
+                            let count = nutrition.reportingCount(nutrient.field)
+                            let coverage = count < nutrition.foods.count
+                                ? "Partial · \(count) of \(nutrition.foods.count) entries" : "Incomplete day"
+                            LabelNutrientRow(nutrient: nutrient, amount: amount, coverage: amount.isPartial ? coverage : nil)
+                                .accessibilityIdentifier("overview.today." + nutrient.rawValue)
+                        }
+                    }.padding(.top, 12)
+                } label: {
+                    Text("More nutrients").font(.subheadline.bold()).foregroundStyle(Theme.lime)
+                        .accessibilityIdentifier("overview.moreNutrition")
+                }.tint(Theme.lime)
+            }
             HStack {
-                statusCaption
+                VStack(alignment: .leading, spacing: 3) {
+                    statusCaption
+                    if nutrition.hasEstimates {
+                        Text("≈ Includes estimates").font(.caption).foregroundStyle(.white.opacity(0.8))
+                    }
+                }
                 Spacer(minLength: 4)
                 let empty = nutrition.status == .unresolved
                 Button(action: empty ? onAdd : onDiary) {
@@ -392,12 +492,50 @@ private struct DayNutritionCard: View {
                 .accessibilityIdentifier("overview.food")
             }
         }
+        // Start a fresh set of numbers on date changes. Only animate edits within a day.
+        .id(nutrition.id)
         .padding(18)
         .foregroundStyle(.white)
         .background(
             LinearGradient(colors: [Theme.accent, Theme.ink], startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 26)
         )
+        .sheet(item: $review) { day in
+            NavigationStack { WeeklyReview(today: day.id) }
+                .tint(Theme.accent)
+                .environment(\.locale, journalLocale)
+        }
+    }
+
+    private func macro(_ metric: NutritionMetric) -> some View {
+        let amount = nutrition.amount(metric.field)
+        let grams = metric.targetField.flatMap { macroTargets?[keyPath: $0] }
+        let consumed = amount.formatted(unit: grams == nil ? "g" : "", fractionDigits: 1)
+        let goal = grams.map { " of \(PortionUnit.format($0)) g" } ?? ""
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(metric.name).font(.subheadline.weight(.medium))
+            Text(consumed + goal)
+                .font(.system(.body, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .fixedSize(horizontal: false, vertical: true)
+            if let grams, let value = amount.value {
+                if grams > 0 {
+                    ProgressView(value: min(1, max(0, value / grams)))
+                        .tint(metric.color).accessibilityHidden(true)
+                }
+                if !amount.isPartial {
+                    Text(NutritionBudget(intake: amount, target: grams).caption(unit: "g"))
+                        .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.9))
+                        .contentTransition(.numericText())
+                }
+            }
+        }
+        .animation(budgetChange, value: amount)
+        .animation(budgetChange, value: grams)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("overview.today.\(metric.id)")
     }
 
     @ViewBuilder

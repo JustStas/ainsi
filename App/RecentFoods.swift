@@ -48,12 +48,14 @@ enum RecentFoods {
     struct Identity: Hashable {
         let name, portion, sourceType, note, restaurant: String
         let kcal, protein, fat, carbs, fiber: Double?
+        let sugars, saturatedFat, sodium: Double?
         let sourceURL: String?
         let estimatedFields: [String]?
         let multiplier: Double
         let servingCount, gramsPerServing, millilitresPerServing: Double?
         let portionWeightEstimated: Bool?
         let portionUnit: PortionUnit?
+        let piecesPerServing: Int?
 
         init(_ food: Food) {
             name = normalized(food.name)
@@ -63,6 +65,9 @@ enum RecentFoods {
             fat = food.fat
             carbs = food.carbs
             fiber = food.fiber
+            sugars = food.sugars
+            saturatedFat = food.saturatedFat
+            sodium = food.sodium
             sourceURL = food.sourceURL
             sourceType = food.sourceType
             estimatedFields = food.estimatedFields.map { Array(Set($0)).sorted() }
@@ -74,6 +79,7 @@ enum RecentFoods {
             millilitresPerServing = food.millilitresPerServing
             portionWeightEstimated = food.portionWeightEstimated
             portionUnit = food.portionUnit
+            piecesPerServing = food.piecesPerServing
         }
     }
 }

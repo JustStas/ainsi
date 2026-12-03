@@ -1,8 +1,153 @@
 import XCTest
 @testable import Ritm
 
+final class ProteinTargetInputTests: XCTestCase {
+    func testFlippingUnitsPreservesTheLatestExplicitInput() throws {
+        var input = ProteinTargetInput()
+        input.value = "144,45"
+        for _ in 0..<8 {
+            input.select(perKg: true, weight: 81.67)
+            let rate = try XCTUnwrap(MacroTargets.parse(input.value))
+            XCTAssertEqual(ProteinBasis(rate: rate, usedKg: 81.67).grams, 144.5)
+            input.select(perKg: false, weight: 81.67)
+            XCTAssertEqual(input.value, "144,45")
+        }
+        input.select(perKg: true, weight: 80)
+        input.value = "1,801"
+        input.select(perKg: false, weight: 80)
+        XCTAssertEqual(input.value, "144.1")
+        input.select(perKg: true, weight: 80)
+        XCTAssertEqual(input.value, "1,801")
+        input.select(perKg: false, weight: 80)
+        input.value = "160"
+        input.select(perKg: true, weight: 80)
+        XCTAssertEqual(input.value, "2")
+    }
+
+    func testNoWeightKeepsFrozenRateAndGramsWithoutInventingARate() {
+        var input = ProteinTargetInput(grams: 128, rate: 1.6)
+        input.select(perKg: false, weight: nil)
+        XCTAssertEqual(input.value, "128")
+        input.select(perKg: true, weight: nil)
+        XCTAssertEqual(input.value, "1.6")
+        var fixed = ProteinTargetInput(grams: 161)
+        fixed.select(perKg: true, weight: nil)
+        XCTAssertEqual(fixed.value, "")
+        fixed.select(perKg: false, weight: nil)
+        XCTAssertEqual(fixed.value, "161")
+    }
+}
+
 @MainActor final class WeeklyPlanTests: XCTestCase {
     private let today = "2026-12-02"
+
+    func testChangingAbsoluteProteinInGoalEditorDisablesOnlyFutureRateTargets() throws {
+        try withDiary { diary, url in
+            diary.setWeight(80, day: today)
+            let basis = ProteinBasis(rate: 2, usedKg: 80)
+            let targets = DailyTargets(macros: MacroTargets(protein: 160), proteinBasis: basis)
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: targets, today: today))
+            var settings = diary.settings
+            settings.macroTargets?.fat = 70
+            XCTAssertTrue(diary.setSettings(settings, today: "2026-12-03"))
+            XCTAssertEqual(diary.targets(on: "2026-12-03")?.proteinBasis, basis)
+            settings.macroTargets?.protein = 155
+            XCTAssertTrue(diary.setSettings(settings, today: "2026-12-04"))
+            let loaded = Diary(url: url)
+            XCTAssertNil(loaded.targets(on: "2026-12-04")?.proteinBasis)
+            XCTAssertEqual(loaded.targets(on: today)?.proteinBasis, basis)
+            XCTAssertEqual(loaded.weeklyProposal(today: "2026-12-04").suggested.macros?.protein, 155)
+        }
+    }
+
+    func testWithoutRecentWeightFreezeExistingRateOrChangeToGrams() throws {
+        try withDiary { diary, _ in
+            XCTAssertNil(diary.weeklyProposal(today: today).proteinBasis(rate: 1.6))
+            diary.setWeight(80, day: today)
+            let basis = ProteinBasis(rate: 1.6, usedKg: 80)
+            var targets = DailyTargets(macros: MacroTargets(protein: 128), proteinBasis: basis)
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: targets, today: today))
+            let next = "2026-12-09"
+            let proposal = diary.weeklyProposal(today: next)
+            XCTAssertNil(proposal.referenceKg)
+            XCTAssertEqual(proposal.suggested, targets)
+            XCTAssertEqual(proposal.proteinBasis(rate: 1.6), basis)
+            XCTAssertNil(proposal.proteinBasis(rate: 1.8))
+            targets.macros?.fat = 70
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: targets, today: next))
+            XCTAssertEqual(diary.targets(on: next)?.proteinBasis, basis)
+            targets.proteinBasis = nil
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: targets, today: next))
+            XCTAssertNil(diary.targets(on: next)?.proteinBasis)
+            XCTAssertEqual(diary.targets(on: next)?.macros?.protein, 128)
+        }
+    }
+
+    func testAdaptiveCaloriesUseNewProteinBeforeFittingOtherMacros() throws {
+        try withDiary { diary, _ in
+            let start = "2026-10-31"
+            diary.setWeight(90, day: start)
+            let initial = DailyTargets(calories: 2200, macros: MacroTargets(protein: 180, fat: 80, carbs: 180),
+                                       proteinBasis: ProteinBasis(rate: 2, usedKg: 90))
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: initial, today: start))
+            seedEvidence(diary, intake: 2600)
+            let proposal = diary.weeklyProposal(today: today)
+            XCTAssertEqual(proposal.suggested.calories, 2600)
+            XCTAssertEqual(proposal.suggested.macros, MacroTargets(protein: 160, fat: 108.9, carbs: 245))
+            var edited = proposal.suggested
+            edited.macros?.fat = 100
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: edited, today: today))
+            XCTAssertEqual(diary.targets(on: today), edited)
+        }
+    }
+
+    func testRejectsStaleOrInconsistentProteinBasisWithoutChangingHistory() throws {
+        try withDiary { diary, _ in
+            diary.setWeight(80, day: today)
+            XCTAssertTrue(diary.preparePlan(today: today))
+            let original = diary.weeklyPlan
+            for json in [
+                #"{"macros":{"protein":160},"proteinBasis":{"rate":2,"usedKg":79}}"#,
+                #"{"macros":{"protein":158},"proteinBasis":{"rate":2,"usedKg":79}}"#,
+                #"{"macros":{"protein":0},"proteinBasis":{"rate":0,"usedKg":80}}"#,
+                #"{"proteinBasis":{"rate":2,"usedKg":80}}"#
+            ] {
+                let invalid = try JSONDecoder().decode(DailyTargets.self, from: Data(json.utf8))
+                XCTAssertFalse(diary.finishWeeklyReview(.apply, targets: invalid, today: today))
+                XCTAssertEqual(diary.weeklyPlan, original)
+            }
+        }
+    }
+
+    func testProteinRateUsesOnlyObservedWeightsInSevenDaysIncludingToday() throws {
+        try withDiary { diary, url in
+            diary.setWeight(80, day: today)
+            let targets = try JSONDecoder().decode(DailyTargets.self, from:
+                Data(#"{"macros":{"protein":144,"fat":70,"carbs":200},"proteinBasis":{"rate":1.8,"usedKg":80}}"#.utf8))
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: targets, today: today))
+            let next = "2026-12-09"
+            diary.setWeight(100, day: today) // Outside the review's weight window.
+            diary.setWeight(81, day: "2026-12-03")
+            diary.setWeight(82, day: "2026-12-08")
+            diary.setWeight(82, day: next)
+            diary.setWeight(90, day: "2026-12-10")
+            let review = diary.weeklyProposal(today: next)
+            XCTAssertEqual(review.referenceKg, 81.67)
+            XCTAssertEqual(review.suggested.proteinBasis?.usedKg, 81.67)
+            XCTAssertFalse(review.canAdapt)
+            XCTAssertNil(review.suggested.calories)
+            XCTAssertEqual(review.current.macros?.protein, 144)
+            XCTAssertEqual(review.suggested.macros, MacroTargets(protein: 147, fat: 70, carbs: 200))
+            XCTAssertTrue(diary.finishWeeklyReview(.keep, today: next))
+            XCTAssertEqual(diary.targets(on: next), targets)
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, today: next))
+            let loaded = Diary(url: url)
+            XCTAssertEqual(loaded.targets(on: today), targets)
+            XCTAssertEqual(loaded.settings.macroTargets?.protein, 147)
+            XCTAssertEqual(loaded.weeklyPlan?.reviews.last?.previous, targets)
+            XCTAssertEqual(loaded.weeklyPlan?.reviews.last?.applied, review.suggested)
+        }
+    }
 
     func testFirstWeighInUnlocksStartingProposalWithoutChangingAcceptedTargets() throws {
         try withDiary { diary, _ in

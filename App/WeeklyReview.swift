@@ -78,12 +78,55 @@ struct ProgrammeCard: View {
     }
 }
 
+/// Convert only the derived field so toggling units cannot round the last
+/// explicit input, even when the current weight changes.
+struct ProteinTargetInput {
+    private(set) var perKg: Bool
+    private var enteredRate: Bool
+    private var grams: String
+    private var rate: String
+
+    init(grams: Double? = nil, rate: Double? = nil) {
+        func exactText(_ value: Double?) -> String {
+            value.map { $0.rounded() == $0 ? PortionUnit.format($0) : String($0) } ?? ""
+        }
+        self.grams = exactText(grams)
+        self.rate = exactText(rate)
+        perKg = rate != nil
+        enteredRate = perKg
+    }
+
+    var value: String {
+        get { perKg ? rate : grams }
+        set {
+            guard newValue != value else { return }
+            enteredRate = perKg
+            if perKg { rate = newValue } else { grams = newValue }
+        }
+    }
+
+    mutating func select(perKg: Bool, weight: Double?) {
+        guard perKg != self.perKg else { return }
+        self.perKg = perKg
+        guard let weight, Coach.weightRange.contains(weight) else { return }
+        if perKg && !enteredRate {
+            guard let g = MacroTargets.parse(grams), g > 0 else { rate = ""; return }
+            // A confirmed rate produces grams to the nearest 0.1 g.
+            let daily = (g * 10).rounded() / 10
+            rate = PortionUnit.format((daily / weight * 10_000).rounded() / 10_000)
+        } else if !perKg, enteredRate, let r = MacroTargets.parse(rate) {
+            let basis = ProteinBasis(rate: r, usedKg: weight)
+            if basis.isValid { grams = PortionUnit.format(basis.grams) }
+        }
+    }
+}
+
 struct WeeklyReview: View {
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
     @State private var proposal: WeeklyProposal?
     @State private var calories = ""
-    @State private var protein = ""
+    @State private var protein = ProteinTargetInput()
     @State private var fat = ""
     @State private var carbs = ""
     @State private var fiber = ""
@@ -101,11 +144,18 @@ struct WeeklyReview: View {
     private var validCalories: Bool {
         calorieInput.isEmpty || Coach.energyRange.contains(Int(calorieInput) ?? 0)
     }
-    private var validMacros: Bool { [protein, fat, carbs, fiber].allSatisfy(MacroTargets.isValid) }
+    private var perKg: Bool { protein.perKg }
+    private var proteinBasis: ProteinBasis? {
+        perKg ? proposal?.proteinBasis(rate: MacroTargets.parse(protein.value)) : nil
+    }
+    private var validGramInputs: Bool {
+        (perKg || MacroTargets.isValid(protein.value)) && [fat, carbs, fiber].allSatisfy(MacroTargets.isValid)
+    }
+    private var validMacros: Bool { validGramInputs && (!perKg || proteinBasis != nil) }
     private var editedTargets: DailyTargets {
-        let macros = MacroTargets(protein: MacroTargets.parse(protein), fat: MacroTargets.parse(fat),
+        let macros = MacroTargets(protein: perKg ? proteinBasis?.grams : MacroTargets.parse(protein.value), fat: MacroTargets.parse(fat),
                                   carbs: MacroTargets.parse(carbs), fiber: MacroTargets.parse(fiber))
-        return DailyTargets(calories: Int(calorieInput), macros: macros.isEmpty ? nil : macros)
+        return DailyTargets(calories: Int(calorieInput), macros: macros.isEmpty ? nil : macros, proteinBasis: proteinBasis)
     }
 
     var body: some View {
@@ -129,7 +179,7 @@ struct WeeklyReview: View {
                 Button("Clear value") {
                     switch editingField {
                     case .calories: calories = ""
-                    case .protein: protein = ""
+                    case .protein: protein.value = ""
                     case .fat: fat = ""
                     case .carbs: carbs = ""
                     case .fiber: fiber = ""
@@ -184,7 +234,7 @@ struct WeeklyReview: View {
         let value = store.weeklyProposal(today: today)
         proposal = value
         calories = value.suggested.calories.map(String.init) ?? ""
-        protein = PortionUnit.format(value.suggested.macros?.protein)
+        protein = ProteinTargetInput(grams: value.suggested.macros?.protein, rate: value.suggested.proteinBasis?.rate)
         fat = PortionUnit.format(value.suggested.macros?.fat)
         carbs = PortionUnit.format(value.suggested.macros?.carbs)
         fiber = PortionUnit.format(value.suggested.macros?.fiber)
@@ -196,7 +246,7 @@ struct WeeklyReview: View {
                 if proposal.canAdapt, let next = proposal.suggested.calories {
                     let change = next - (proposal.current.calories ?? next)
                     Text(proposal.current.calories == nil ? "Suggested: \(next) kcal/day" :
-                         change == 0 ? "Keep your current targets" : "Suggested: \(change > 0 ? "+" : "")\(change) kcal/day")
+                         change == 0 ? "Keep your current calories" : "Suggested: \(change > 0 ? "+" : "")\(change) kcal/day")
                         .font(.headline)
                     if let expenditure = proposal.coach.expenditure {
                         let goal = proposal.coach.goalReached ? "Goal reached. Maintenance is suggested." :
@@ -210,14 +260,16 @@ struct WeeklyReview: View {
                     Text("Based on your maintenance calories and weight goal. A diary-based estimate needs more records.")
                         .font(.subheadline).foregroundStyle(Theme.muted)
                 } else {
-                    Text("No automatic adjustment").font(.headline)
+                    Text("No calorie adjustment").font(.headline)
                     Text(proposal.coach.explanation.hasPrefix("There isn't enough data")
-                         ? "A suggestion needs at least two weeks of food and weight records. You can set your own targets now."
+                         ? "A calorie suggestion needs at least two weeks of food and weight records. You can set your own targets now."
                          : proposal.coach.explanation)
                         .font(.subheadline).foregroundStyle(Theme.muted)
                 }
             }
             .accessibilityIdentifier("weekly.reason")
+        } footer: {
+            Text("Applying updates calories and macros from today. Both choices schedule your next review.")
         }
     }
 
@@ -225,8 +277,17 @@ struct WeeklyReview: View {
         Section {
             targetField("Calories, kcal", current: proposal.current.calories.map(String.init),
                         text: $calories, field: .calories)
-            targetField("Protein, g", current: grams(proposal.current.macros?.protein),
-                        text: $protein, field: .protein)
+            VStack(alignment: .leading, spacing: 6) {
+                targetField(perKg ? "Protein, g/kg" : "Protein, g/day",
+                            current: grams(perKg ? proposal.current.proteinBasis?.rate : proposal.current.macros?.protein),
+                            text: $protein.value, field: .protein)
+                if perKg {
+                    Text(referenceDescription(proposal))
+                        .font(.footnote)
+                        .foregroundStyle(proteinBasis == nil && !protein.value.isEmpty ? Color.red : Theme.muted)
+                        .accessibilityIdentifier("weekly.protein.reference")
+                }
+            }
             targetField("Fat, g", current: grams(proposal.current.macros?.fat), text: $fat, field: .fat)
             targetField("Carbs, g", current: grams(proposal.current.macros?.carbs), text: $carbs, field: .carbs)
             targetField("Fibre, g", current: grams(proposal.current.macros?.fiber), text: $fiber, field: .fiber)
@@ -252,11 +313,12 @@ struct WeeklyReview: View {
                     Text("Enter whole calories from 1,500 to 5,000, or leave the field blank.")
                         .foregroundStyle(.red)
                 }
-                if !validMacros {
+                if !validGramInputs {
                     Text("Enter a number from 0 to 1,000 g for each nutrient, or leave the field blank.")
                         .foregroundStyle(.red)
                 }
-                Text("Tap a value to edit it. A blank removes that target. Changes apply from today.")
+                Text(perKg ? "Protein in g/kg changes only when you apply targets. To remove it, switch to g/day and clear the value."
+                     : "Tap the protein unit to use g/kg. A blank removes a target. Changes apply from today.")
                 if editedTargets != proposal.suggested {
                     Text("Custom values stay independent. Fitting to calories preserves protein, fibre and the fat-to-carb ratio.")
                 } else if proposal.suggested != proposal.current { Text(proposal.macroMessage) }
@@ -266,21 +328,60 @@ struct WeeklyReview: View {
 
     private func targetField(_ label: String, current: String?, text: Binding<String>, field: Field) -> some View {
         HStack(spacing: 10) {
-            Text(label).frame(maxWidth: .infinity, alignment: .leading)
+            if field == .protein {
+                Menu {
+                    Button("g/day") {
+                        editingField = nil
+                        protein.select(perKg: false, weight: proposal?.referenceKg)
+                    }.accessibilityIdentifier("weekly.protein.grams")
+                    Button("g/kg") {
+                        editingField = nil
+                        protein.select(perKg: true, weight: proposal?.referenceKg)
+                    }.accessibilityIdentifier("weekly.protein.kg")
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(label)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                    }
+                }
+                .accessibilityLabel("Protein unit, \(perKg ? "g/kg" : "g/day")")
+                .accessibilityIdentifier("weekly.protein.unit")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(label).frame(maxWidth: .infinity, alignment: .leading)
+            }
             Text(current ?? "—")
                 .foregroundStyle(Theme.muted)
                 .accessibilityLabel("Current \(label): \(current ?? "not set")")
             Image(systemName: "arrow.right").font(.caption).foregroundStyle(Theme.muted)
                 .accessibilityHidden(true)
-            TextField("Optional", text: text)
+            TextField(field == .protein && perKg ? "Rate" : "Optional", text: text)
                 .keyboardType(field == .calories ? .numberPad : .decimalPad)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 85)
                 .focused($editingField, equals: field)
                 .accessibilityLabel("Proposed \(label)")
-                .accessibilityIdentifier("weekly.\(field.rawValue)")
+                .accessibilityIdentifier(field == .protein && perKg ? "weekly.protein.rate" : "weekly.\(field.rawValue)")
         }
         .monospacedDigit()
+    }
+
+    private func referenceDescription(_ proposal: WeeklyProposal) -> String {
+        guard let reference = proposal.referenceKg else {
+            if let basis = proteinBasis {
+                return "No weight in the past 7 days. Keeping \(PortionUnit.format(basis.grams)) g/day based on \(PortionUnit.format(basis.usedKg)) kg."
+            }
+            return "Log a weight from the past 7 days to set a rate, or choose g/day."
+        }
+        let average = "7-day average through today · \(PortionUnit.format(reference)) kg"
+        guard let basis = proteinBasis else {
+            return average + (protein.value.isEmpty ? ". Enter your rate in g/kg." : ". Enter a positive rate that gives 0.1–1,000 g/day.")
+        }
+        guard basis.usedKg == reference else {
+            return average + ". The result is outside 0.1–1,000 g/day. Keeping \(PortionUnit.format(basis.grams)) g/day based on \(PortionUnit.format(basis.usedKg)) kg."
+        }
+        let previous = proposal.current.macros?.protein.map { "\(PortionUnit.format($0)) → " } ?? ""
+        return "\(average)\nDaily protein · \(previous)\(PortionUnit.format(basis.grams)) g/day"
     }
 
     private func coverageSection(_ proposal: WeeklyProposal) -> some View {
@@ -377,8 +478,6 @@ struct WeeklyReview: View {
             if let next = store.weeklyPlan?.nextReviewDay {
                 LabeledContent("Scheduled review", value: "\(reviewDate(next))\(next <= today ? " · due" : "")")
             }
-        } footer: {
-            Text("Keep current and Apply targets both record a check-in and schedule your next review. Applying changes starts today.")
         }
     }
 
@@ -387,7 +486,13 @@ struct WeeklyReview: View {
         if let calories = targets.calories { values.append("\(calories) kcal") }
         for (name, grams) in [("Protein", targets.macros?.protein), ("Fat", targets.macros?.fat),
                               ("Carbs", targets.macros?.carbs), ("Fibre", targets.macros?.fiber)] {
-            if let grams { values.append("\(name) \(PortionUnit.format(grams)) g") }
+            if let grams {
+                var text = "\(name) \(PortionUnit.format(grams)) g"
+                if name == "Protein", let basis = targets.proteinBasis {
+                    text += " (\(PortionUnit.format(basis.rate)) g/kg × \(PortionUnit.format(basis.usedKg)) kg)"
+                }
+                values.append(text)
+            }
         }
         return values.isEmpty ? "No targets set" : values.joined(separator: " · ")
     }
