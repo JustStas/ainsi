@@ -1,6 +1,25 @@
 import XCTest
 @testable import Ritm
 
+final class NutrientGuideTests: XCTestCase {
+    func testGuidesUseOnlyTheirOwnInputsAndRoundToTenths() {
+        XCTAssertEqual(NutrientGuide.protein.grams(kg: 77, calories: nil), [61.6, 123.2])
+        XCTAssertEqual(NutrientGuide.fat.grams(kg: nil, calories: 2030), [45.1, 78.9])
+        XCTAssertEqual(NutrientGuide.carbs.grams(kg: nil, calories: 2030), [228.4, 329.9])
+        XCTAssertEqual(NutrientGuide.fiber.grams(kg: nil, calories: nil), [30])
+    }
+
+    func testMissingOrOutOfRangeInputsHideDependentGuides() {
+        for kg: Double? in [nil, .nan, 34.9, 350.1] {
+            XCTAssertEqual(NutrientGuide.protein.grams(kg: kg, calories: 2030), [])
+        }
+        for calories: Int? in [nil, 1499, 5001] {
+            XCTAssertEqual(NutrientGuide.fat.grams(kg: 77, calories: calories), [])
+            XCTAssertEqual(NutrientGuide.carbs.grams(kg: 77, calories: calories), [])
+        }
+    }
+}
+
 final class ProteinTargetInputTests: XCTestCase {
     func testFlippingUnitsPreservesTheLatestExplicitInput() throws {
         var input = ProteinTargetInput()

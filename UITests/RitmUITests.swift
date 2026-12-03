@@ -288,6 +288,48 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
     }
 
+    private func scrollToMacros(_ app: XCUIApplication) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.705))
+        start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.115)), withVelocity: .slow, thenHoldForDuration: 0.25)
+    }
+
+    func testNutrientGuidesFollowCaloriesAndWeight() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        func guide(_ field: String) -> XCUIElement {
+            app.descendants(matching: .any)["weekly." + field + ".guide"]
+        }
+        XCTAssertTrue(guide("protein").waitForExistence(timeout: 4))
+        XCTAssertTrue(guide("protein").label.contains("64 g"))
+        XCTAssertTrue(guide("protein").label.contains("128 g"))
+        XCTAssertTrue(guide("fat").label.contains("50.7"))
+        XCTAssertTrue(guide("carbs").label.contains("256.5"))
+        XCTAssertTrue(guide("fiber").label.contains("30 g"))
+        app.sliders["targets.energySlider"].adjust(toNormalizedSliderPosition: 1)
+        XCTAssertTrue(guide("fat").label.contains("111.1"))
+        XCTAssertTrue(guide("carbs").label.contains("562.5"))
+        XCTAssertTrue(guide("protein").label.contains("128 g"))
+        tap(app.buttons["targets.suggested"])
+        scrollToMacros(app)
+        func shot(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        shot("Nutrition guides")
+        app.swipeUp()
+        shot("Fibre guide")
+        app.sliders["weekly.fiber.slider"].adjust(toNormalizedSliderPosition: 0.75)
+        let grams = Double(app.textFields["weekly.fiber"].value as? String ?? "") ?? 0
+        XCTAssertGreaterThan(grams, 35, "Reference marks must never constrain the thumb")
+        XCTAssertEqual(app.textFields["weekly.protein"].value as? String, "128")
+    }
+
     func testMacroLocksAndExtremeIntake() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -316,7 +358,7 @@ final class RitmUITests: XCTestCase {
             XCTAssertTrue(protein.exists)
             XCTAssertTrue(app.staticTexts["weekly.protein.reference"].label.contains("g/kg"))
         }
-        app.swipeUp()
+        scrollToMacros(app)
         let lock = app.buttons["weekly.protein.lock"]
         tap(lock)
         XCTAssertFalse(app.sliders["weekly.protein.slider"].isEnabled)
@@ -375,12 +417,12 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["weekly.carbs.reference"].label.contains("60%"))
         tap(app.buttons["weekly.highProtein"])
         let slider = app.sliders["weekly.protein.slider"]
-        app.swipeUp()
+        scrollToMacros(app)
         reveal(slider, in: app)
         capture("Macro sliders")
         let protein = app.staticTexts["weekly.protein.reference"]
         let previous = protein.label
-        slider.adjust(toNormalizedSliderPosition: 0.34)
+        slider.adjust(toNormalizedSliderPosition: 0.23)
         XCTAssertNotEqual(protein.label, previous)
         let fibre = app.sliders["weekly.fiber.slider"]
         reveal(fibre, in: app)

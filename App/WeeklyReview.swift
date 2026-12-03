@@ -307,6 +307,11 @@ struct WeeklyReview: View {
                             Text("Balanced starts at 1.6 g/kg for strength training. Without recent weight or outside 10–35% of energy it uses 20% protein. Fat starts at 30% and carbs fill the rest.")
                             Text("High protein aims for 30% of calories from protein, up to 2 g/kg when weight is available. High carb uses 60% carbs and 20% each from protein and fat.")
                             Text("Sliders balance energy using 4 kcal per gram of protein and carbohydrate and 9 for fat. Typed values can be independent. Fibre stays separate.")
+                        }
+                        Section("Slider guides") {
+                            Text("The adult protein allowance is 0.8 g/kg per day. Around 1.6 g/kg is a reference for muscle gain with resistance training. Individual needs vary.")
+                            Text("Adult reference ranges are 20–35% of calories from fat and 45–65% from carbs. The UK fibre target is 30 g a day. Only marks within the slider range are shown.")
+                            Link("NHS fibre guidance", destination: URL(string: "https://www.nhs.uk/live-well/eat-well/digestive-health/good-foods-to-help-your-digestion/")!)
                             Link("Protein and resistance training", destination: URL(string: "https://pubmed.ncbi.nlm.nih.gov/28698222/")!)
                             Link("Adult reference ranges", destination: URL(string: "https://www.canada.ca/en/health-canada/services/food-nutrition/healthy-eating/dietary-reference-intakes/tables/reference-values-macronutrients.html")!)
                         }
@@ -609,6 +614,13 @@ struct WeeklyReview: View {
     }
 
     private func nutrient(_ field: Field, title: String, color: Color, text: Binding<String>) -> some View {
+        let guide: NutrientGuide = switch field {
+        case .protein: .protein
+        case .fat: .fat
+        case .carbs: .carbs
+        default: .fiber
+        }
+        let marks = guide.grams(kg: proteinBasis?.usedKg ?? proposal?.referenceKg, calories: daily)
         let pinned = isLocked(field)
         let byKg = field == .protein && perKg
         let amount = byKg ? proteinBasis?.grams : MacroTargets.parse(text.wrappedValue)
@@ -662,13 +674,13 @@ struct WeeklyReview: View {
                 Text(secondary).font(.subheadline).monospacedDigit().foregroundStyle(Theme.muted)
                     .accessibilityIdentifier(prefix + "." + field.rawValue + ".reference")
             }
-            Slider(value: Binding(get: { min(maxValue, amount ?? 0) },
-                                  set: { changeMacro(field, grams: $0) }),
-                   in: 0...maxValue, step: 1, onEditingChanged: { if $0 { editingField = nil } })
-                .tint(color)
-                .disabled(pinned || (field.lever != nil && daily != nil && locked.count >= 2))
-                .accessibilityLabel(title + ", " + (amount.map { PortionUnit.format($0) + " g" } ?? "not set"))
-                .accessibilityIdentifier(prefix + "." + field.rawValue + ".slider")
+            GuidedSlider(value: Binding(get: { min(maxValue, amount ?? 0) },
+                                        set: { changeMacro(field, grams: $0) }),
+                         maximum: maxValue, guide: guide, marks: marks, color: color,
+                         identifier: prefix + "." + field.rawValue,
+                         label: title + ", " + (amount.map { PortionUnit.format($0) + " g" } ?? "not set"),
+                         disabled: pinned || (field.lever != nil && daily != nil && locked.count >= 2),
+                         editing: { if $0 { editingField = nil } })
         }
     }
 
@@ -894,5 +906,111 @@ struct WeeklyReview: View {
         } else {
             saveError = store.error ?? "Your review could not be saved. Please try again."
         }
+    }
+}
+
+/// Keep reference marks independent of target selection, editing and macro locks.
+private struct GuidedSlider: View {
+    @Binding var value: Double
+    let maximum: Double
+    let guide: NutrientGuide
+    let marks: [Double]
+    let color: Color
+    let identifier: String
+    let label: String
+    let disabled: Bool
+    let editing: (Bool) -> Void
+
+    private var visible: [Double] { marks.filter { (0...maximum).contains($0) } }
+    // Native SliderTick restricts the thumb to the listed values. Draw the
+    // references outside the track so one-gram steps and VoiceOver still work.
+    private var control: some View {
+        Slider(value: $value, in: 0...maximum, step: 1, onEditingChanged: editing)
+            .overlay(alignment: .bottom) {
+                if !visible.isEmpty {
+                    GeometryReader { proxy in
+                        let inset: CGFloat = if #available(iOS 26, *) { 19 } else { 15 }
+                        let length = max(0, proxy.size.width - 2 * inset)
+                        if guide == .fat || guide == .carbs, let low = marks.first, let high = marks.last {
+                            let span = (min(high, maximum) - low) / maximum
+                            Capsule().fill(color.opacity(0.30))
+                                .frame(width: max(0, length * span), height: 4)
+                                .offset(x: inset + length * low / maximum, y: 2)
+                        }
+                        ForEach(visible, id: \.self) { point in
+                            if guide == .protein {
+                                marker(filled: point == marks.last)
+                                    .position(x: inset + length * point / maximum, y: 4)
+                            } else {
+                                Capsule().fill(color).frame(width: 2.5, height: 8)
+                                    .position(x: inset + length * point / maximum, y: 4)
+                            }
+                        }
+                    }
+                    .frame(height: 8).offset(y: 4)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .padding(.bottom, visible.isEmpty ? 0 : 9)
+    }
+
+    private func marker(filled: Bool) -> some View {
+        Circle().fill(filled ? color : Color.white)
+            .overlay(Circle().strokeBorder(color, lineWidth: 1.5))
+            .frame(width: 8, height: 8).accessibilityHidden(true)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            control.tint(color).disabled(disabled)
+                .accessibilityLabel(label)
+                .accessibilityIdentifier(identifier + ".slider")
+            if let first = marks.first, let last = marks.last {
+                legend(first: PortionUnit.format(first), last: PortionUnit.format(last))
+                    .font(.caption).monospacedDigit().foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(identifier + ".guide")
+            }
+        }
+    }
+
+    @ViewBuilder private func legend(first: String, last: String) -> some View {
+        switch guide {
+        case .protein:
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    proteinMark("Adult RDA", "0.8", first)
+                    Spacer(minLength: 0)
+                    proteinMark("Strength training", "1.6", last)
+                }.fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    proteinMark("Adult RDA", "0.8", first)
+                    proteinMark("Strength training", "1.6", last)
+                }
+            }
+        case .fat, .carbs:
+            HStack {
+                Text(guide == .fat ? "20–35% of calories" : "45–65% of calories")
+                Spacer()
+                Text(first + "–" + last + " g").fontWeight(.semibold)
+            }
+        case .fiber:
+            HStack {
+                Text("UK adult target")
+                Spacer()
+                Text(first + " g/day").fontWeight(.semibold)
+            }
+        }
+    }
+
+    private func proteinMark(_ name: String, _ rate: String, _ grams: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                marker(filled: rate == "1.6")
+                Text(name).fontWeight(.semibold).foregroundStyle(Theme.ink)
+            }
+            Text(rate + " g/kg · " + grams + " g")
+        }.fixedSize(horizontal: true, vertical: true)
     }
 }

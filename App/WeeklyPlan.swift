@@ -1,5 +1,24 @@
 import Foundation
 
+enum NutrientGuide: Equatable {
+    case protein, fat, carbs, fiber
+
+    func grams(kg: Double?, calories: Int?) -> [Double] {
+        switch self {
+        case .protein:
+            guard let kg, Coach.weightRange.contains(kg) else { return [] }
+            return [0.8, 1.6].map { ProteinBasis(rate: $0, usedKg: kg).grams }
+        case .fat, .carbs:
+            guard let calories, Coach.energyRange.contains(calories) else { return [] }
+            let percentages = self == .fat ? [20, 35] : [45, 65]
+            let caloriesPerGram = self == .fat ? 9.0 : 4.0
+            return percentages.map { (Double(calories * $0) / (10 * caloriesPerGram)).rounded() / 10 }
+        case .fiber:
+            return [30]
+        }
+    }
+}
+
 /// The weight and grams used at confirmation stay frozen with the dated target.
 struct ProteinBasis: Codable, Equatable {
     let rate: Double
