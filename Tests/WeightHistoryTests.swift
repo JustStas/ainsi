@@ -94,6 +94,43 @@ final class WeightHistoryTests: XCTestCase {
     }
 }
 
+final class WeightEquationTests: XCTestCase {
+    func testLossAndGainSolveForWeeksOrPaceWithoutRounding() {
+        XCTAssertEqual(WeightEquation.weeks(start: 77, goal: 72, pace: 0.2, direction: .lose), 25)
+        XCTAssertEqual(WeightEquation.pace(start: 77, goal: 72, weeks: 25, direction: .lose), 0.2)
+        XCTAssertEqual(WeightEquation.weeks(start: 72, goal: 77, pace: 0.3, direction: .gain), 5.0 / 0.3)
+        XCTAssertEqual(WeightEquation.pace(start: 72, goal: 77, weeks: 17, direction: .gain), 5.0 / 17)
+    }
+
+    func testWeekBoundsIncludeBothPaceLimitsEvenWithDecimalWeights() {
+        XCTAssertEqual(WeightEquation.weekBounds(start: 77, goal: 72, direction: .lose), 12.5...50)
+        XCTAssertEqual(WeightEquation.pace(start: 77, goal: 77.2, weeks: 0.5, direction: .gain), 0.4)
+        XCTAssertEqual(WeightEquation.pace(start: 77.1, goal: 77, weeks: 1, direction: .lose), 0.1)
+    }
+
+    func testInvalidWeightsOrDirectionsHaveNoSolution() {
+        let cases: [(Double?, Double?, CoachGoal)] = [
+            (nil, 72, .lose), (77, nil, .gain), (.nan, 72, .lose), (77, .infinity, .gain),
+            (351, 72, .lose), (77, 34, .lose), (77, 77, .gain), (77, 72, .maintain),
+            (77, 72, .gain), (72, 77, .lose)
+        ]
+        for (start, goal, direction) in cases {
+            XCTAssertNil(WeightEquation.weeks(start: start, goal: goal, pace: 0.2, direction: direction))
+            XCTAssertNil(WeightEquation.pace(start: start, goal: goal, weeks: 25, direction: direction))
+            XCTAssertNil(WeightEquation.weekBounds(start: start, goal: goal, direction: direction))
+        }
+    }
+
+    func testRejectsInvalidPaceAndUnattainableDurations() {
+        for pace in [0, 0.09, 0.401, .nan, .infinity] {
+            XCTAssertNil(WeightEquation.weeks(start: 77, goal: 72, pace: pace, direction: .lose))
+        }
+        for weeks in [-1, 0, 12.49, 50.01, .nan, .infinity] {
+            XCTAssertNil(WeightEquation.pace(start: 77, goal: 72, weeks: weeks, direction: .lose))
+        }
+    }
+}
+
 final class WeightForecastTests: XCTestCase {
     private func forecast(_ calories: Int, goal: Double? = 75, direction: CoachGoal = .lose) throws -> WeightForecast {
         try XCTUnwrap(WeightForecast(weight: 80, maintenance: 3000, calories: calories, goal: goal, direction: direction))

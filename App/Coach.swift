@@ -32,6 +32,16 @@ struct MacroTargets: Codable, Equatable {
     }
 }
 
+struct PlanningWeight: Codable, Equatable {
+    let day: String
+    let kg: Double
+    let reference: Double?
+
+    func value(on today: String, reference current: Double?) -> Double? {
+        day == today && reference == current && Coach.weightRange.contains(kg) ? kg : nil
+    }
+}
+
 struct CoachSettings: Codable, Equatable {
     var goal: CoachGoal = .maintain
     var rate = 0.2
@@ -39,6 +49,7 @@ struct CoachSettings: Codable, Equatable {
     var goalWeight: Double?
     var macroTargets: MacroTargets?
     var reviewWeekday: Int?
+    var planningWeight: PlanningWeight?
 }
 
 struct WeightPoint: Identifiable, Codable, Equatable {

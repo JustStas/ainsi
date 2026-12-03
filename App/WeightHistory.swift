@@ -48,16 +48,45 @@ struct WeightHistory {
     }
 }
 
+struct WeightEquation {
+    static let paceRange = 0.1...0.4
+
+    private static func distance(start: Double?, goal: Double?, direction: CoachGoal) -> Double? {
+        guard let start, let goal, Coach.weightRange.contains(start), Coach.weightRange.contains(goal),
+              direction != .maintain, direction == .lose ? start > goal : start < goal else { return nil }
+        return abs(goal - start)
+    }
+
+    static func weeks(start: Double?, goal: Double?, pace: Double, direction: CoachGoal) -> Double? {
+        guard paceRange.contains(pace),
+              let kg = distance(start: start, goal: goal, direction: direction) else { return nil }
+        return kg / pace
+    }
+
+    static func pace(start: Double?, goal: Double?, weeks: Double, direction: CoachGoal) -> Double? {
+        guard weeks.isFinite, weeks > 0,
+              let kg = distance(start: start, goal: goal, direction: direction) else { return nil }
+        let rate = kg / weeks
+        // Decimal weights can put an exact endpoint just outside the allowed range.
+        if abs(rate - paceRange.lowerBound) < 1e-12 { return paceRange.lowerBound }
+        if abs(rate - paceRange.upperBound) < 1e-12 { return paceRange.upperBound }
+        return paceRange.contains(rate) ? rate : nil
+    }
+
+    static func weekBounds(start: Double?, goal: Double?, direction: CoachGoal) -> ClosedRange<Double>? {
+        guard let kg = distance(start: start, goal: goal, direction: direction) else { return nil }
+        return (kg / paceRange.upperBound)...(kg / paceRange.lowerBound)
+    }
+}
+
 /// Calendar time at the requested pace, independent of the calorie simulation.
 struct GoalTimeline {
     let days: Int
 
     init?(weight: Double?, goal: Double?, direction: CoachGoal, pace: Double) {
-        guard let weight, let goal, Coach.weightRange.contains(weight), Coach.weightRange.contains(goal),
-              (0.1...0.4).contains(pace), direction != .maintain,
-              direction == .lose ? weight > goal : weight < goal else { return nil }
+        guard let weeks = WeightEquation.weeks(start: weight, goal: goal, pace: pace, direction: direction) else { return nil }
         // Cancel floating-point noise at whole-day boundaries (e.g. 77.2 − 77).
-        days = max(1, Int(ceil(abs(goal - weight) * 7 / pace - 1e-9)))
+        days = max(1, Int(ceil(weeks * 7 - 1e-9)))
     }
 }
 
@@ -137,6 +166,7 @@ struct WeightForecastView<GoalField: View>: View {
     @Binding var showPlan: Bool
     @ViewBuilder let goalField: () -> GoalField
     @State private var showDetails = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let forecast = WeightForecast(weight: weight, maintenance: maintenance, calories: calories,
@@ -148,7 +178,7 @@ struct WeightForecastView<GoalField: View>: View {
                 Button {
                     showPlan.toggle()
                 } label: {
-                    Label("Plan", systemImage: "slider.horizontal.3")
+                    Label("Settings", systemImage: "slider.horizontal.3")
                         .font(.subheadline.weight(.medium))
                         .frame(minHeight: 36).contentShape(Rectangle())
                 }
@@ -170,21 +200,23 @@ struct WeightForecastView<GoalField: View>: View {
                 Text("The plan divides the weight left to change by your weekly pace. Keeping that pace may require adjustments at weekly reviews. The chart uses [Chow and Hall’s model](https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/) with fixed calories and activity. As your weight changes, so do your energy needs. Both dates are estimates.")
                     .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
-            if let plan = GoalTimeline(weight: weight, goal: goal, direction: direction, pace: pace) {
-                let time = plan.days % 7 == 0 ? "\(plan.days / 7) wk" : "\(plan.days) d"
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Plan · " + PortionUnit.format(pace) + " kg/week")
-                    Spacer(minLength: 4)
-                    Text(date(after: plan.days) + " · " + time).fontWeight(.semibold)
+            let dates = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            dates {
+                if let plan = GoalTimeline(weight: weight, goal: goal, direction: direction, pace: pace) {
+                    estimate("Plan", days: plan.days)
+                        .accessibilityIdentifier("forecast.plan")
                 }
-                .font(.subheadline)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("forecast.plan")
+                if let forecast {
+                    headline(forecast.outcome)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("forecast.summary")
+                }
             }
             if let forecast {
-                Text(headline(forecast.outcome))
-                    .font(.headline).foregroundStyle(Theme.accent)
-                    .accessibilityIdentifier("forecast.summary")
                 if forecast.outcome == .shortTerm {
                     Text("At this intake, the estimated rate of change exceeds 1% of your weight per week. Longer forecasts are unreliable at this rate.")
                         .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -195,15 +227,11 @@ struct WeightForecastView<GoalField: View>: View {
                 Text(missingMessage).font(.footnote).foregroundStyle(Theme.muted)
             }
             // Keep the goal field mounted while an incomplete input changes the forecast.
-            HStack(alignment: .top, spacing: 6) {
-                if let forecast {
+            if direction != .maintain {
+                goalField()
+            } else if let forecast {
+                HStack(alignment: .top, spacing: 6) {
                     reading("Today", forecast.start)
-                    Spacer(minLength: 0)
-                }
-                if direction != .maintain {
-                    goalField()
-                }
-                if let forecast {
                     Spacer(minLength: 0)
                     reading(forecast.outcome == .shortTerm ? "After 7 days" : "Forecast · " + date(after: forecast.horizon),
                             forecast.kg(at: forecast.horizon), alignment: .trailing)
@@ -214,7 +242,10 @@ struct WeightForecastView<GoalField: View>: View {
     }
 
     private var missingMessage: String {
-        if weight == nil { return "Add a recent weigh-in to see your forecast." }
+        if weight == nil {
+            return direction == .maintain ? "Add a recent weigh-in to see your forecast."
+                : "Enter your starting weight below or add a recent weigh-in to see your forecast."
+        }
         if maintenance == nil { return "Add your maintenance calories to see your forecast." }
         if calories == nil { return "Choose a daily calorie target to see your forecast." }
         return "This change is outside the forecast range. Check your weight and calorie settings."
@@ -227,18 +258,26 @@ struct WeightForecastView<GoalField: View>: View {
         return end.formatted(Day.calendar.isDate(start, equalTo: end, toGranularity: .year) ? style : style.year())
     }
 
-    private func headline(_ outcome: WeightForecast.Outcome) -> String {
+    private func estimate(_ title: String, days: Int) -> some View {
+        let value = date(after: days)
+        let caption = Text(title).font(.caption).foregroundStyle(Theme.muted)
+        return Text("\(caption)\n\(value)")
+            .font(.subheadline.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(title + ", " + value)
+    }
+
+    @ViewBuilder private func headline(_ outcome: WeightForecast.Outcome) -> some View {
         switch outcome {
-        case .shortTerm: return "7-day scenario"
-        case .crossing(let day):
-            let intake = calories.map { $0.formatted(.number.locale(journalLocale)) } ?? ""
-            return "At " + intake + " kcal/day · " + date(after: day)
-        case .later: return "Goal more than 2 years away"
-        case .reached: return "Goal already reached"
-        case .steady: return "Weight likely to stay steady"
-        case .away: return "Moving away from your goal"
-        case .plateau: return "Weight levels off before your goal"
-        case .open: return "Estimated change over 12 weeks"
+        case .shortTerm: Text("7-day scenario")
+        case .crossing(let day): estimate("Fixed intake", days: day)
+        case .later: Text("Goal more than 2 years away")
+        case .reached: Text("Goal already reached")
+        case .steady: Text("Weight likely to stay steady")
+        case .away: Text("Moving away from your goal")
+        case .plateau: Text("Weight levels off before your goal")
+        case .open: Text("Estimated change over 12 weeks")
         }
     }
 

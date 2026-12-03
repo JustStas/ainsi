@@ -293,6 +293,44 @@ final class RitmUITests: XCTestCase {
         start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.115)), withVelocity: .slow, thenHoldForDuration: 0.25)
     }
 
+    func testEditableWeightEquation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        func input(_ name: String) -> XCUIElement { app.textFields["goal." + name] }
+        func change(_ name: String, _ value: String) {
+            tap(input(name))
+            tap(app.buttons["weekly.clearValue"])
+            input(name).typeText(value)
+            XCTAssertLessThan(input(name).frame.maxY, app.buttons["weekly.clearValue"].frame.minY)
+            tap(app.buttons["weekly.keyboard.done"])
+        }
+        XCTAssertTrue(input("start").waitForExistence(timeout: 5))
+        XCTAssertEqual(input("weeks").value as? String, "25")
+        change("start", "77")
+        XCTAssertEqual(input("weeks").value as? String, "10")
+        change("weight", "72")
+        XCTAssertEqual(input("weeks").value as? String, "25")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Weight equation"
+        shot.lifetime = .keepAlways
+        add(shot)
+        change("weeks", "20")
+        XCTAssertEqual(input("pace").value as? String, "250")
+        XCTAssertEqual(input("weight").value as? String, "72")
+        change("pace", "125")
+        XCTAssertEqual(input("weeks").value as? String, "40")
+        tap(app.buttons["weekly.apply"])
+        tap(app.buttons["goal.edit"])
+        XCTAssertTrue(input("start").waitForExistence(timeout: 5))
+        XCTAssertEqual(input("start").value as? String, "77")
+        XCTAssertEqual(input("pace").value as? String, "125")
+        XCTAssertEqual(input("weeks").value as? String, "40")
+    }
+
     func testInlineGoalWeightChangesForecastAndPersists() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -306,13 +344,15 @@ final class RitmUITests: XCTestCase {
         let summary = app.staticTexts["forecast.summary"]
         let original = summary.label
         let plan = app.descendants(matching: .any)["forecast.plan"]
-        XCTAssertTrue(plan.label.contains("25 wk"), plan.label)
+        XCTAssertEqual(app.textFields["goal.weeks"].value as? String, "25")
+        let originalDate = plan.label
         tap(goal)
         tap(app.buttons["weekly.clearValue"])
         goal.typeText("77.5")
-        XCTAssertTrue(summary.label.contains("kcal/day"))
+        XCTAssertTrue(summary.label.contains("Fixed intake"))
         XCTAssertNotEqual(summary.label, original)
-        XCTAssertTrue(plan.label.contains("88 d"), plan.label)
+        XCTAssertEqual(app.textFields["goal.weeks"].value as? String, "12.5")
+        XCTAssertNotEqual(plan.label, originalDate)
         tap(app.buttons["weekly.keyboard.done"])
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Editable goal"
@@ -439,8 +479,8 @@ final class RitmUITests: XCTestCase {
         capture("Forecast")
         let plan = app.descendants(matching: .any)["forecast.plan"]
         let planDate = plan.label
-        XCTAssertTrue(planDate.contains("25 wk"), planDate)
-        XCTAssertTrue(summary.label.contains("kcal/day"), summary.label)
+        XCTAssertEqual(app.textFields["goal.weeks"].value as? String, "25")
+        XCTAssertTrue(summary.label.contains("Fixed intake"), summary.label)
         let original = summary.label
         let energy = app.sliders["targets.energySlider"]
         energy.adjust(toNormalizedSliderPosition: 0.40)

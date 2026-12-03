@@ -325,3 +325,14 @@ final class DiaryStripTests: XCTestCase {
         XCTAssertEqual(loaded.weeklyPlan?.reviews.count, 1)
     }
 }
+
+final class PlanningWeightTests: XCTestCase {
+    func testOverrideExpiresWithDayOrUpdatedAverage() throws {
+        let value = PlanningWeight(day: "2026-12-03", kg: 77, reference: 80)
+        XCTAssertEqual(value.value(on: "2026-12-03", reference: 80), 77)
+        XCTAssertNil(value.value(on: "2026-12-04", reference: 80))
+        XCTAssertNil(value.value(on: "2026-12-03", reference: 79.9))
+        let legacy = try JSONDecoder().decode(CoachSettings.self, from: Data(#"{"goal":"lose","rate":0.2}"#.utf8))
+        XCTAssertNil(legacy.planningWeight)
+    }
+}

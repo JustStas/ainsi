@@ -517,6 +517,10 @@ enum DayLogStatus: String, Codable {
         DailyTargets(calories: value.baseline, macros: value.macroTargets).isValid &&
         value.rate.isFinite && (value.goal == .maintain || (0.1...0.4).contains(value.rate)) &&
         (value.goalWeight.map { Coach.weightRange.contains($0) } ?? true) &&
+        (value.planningWeight.map { plan in
+            WeeklyPlan.isValidDay(plan.day) && Coach.weightRange.contains(plan.kg) &&
+                (plan.reference.map { Coach.weightRange.contains($0) } ?? true)
+        } ?? true) &&
         (value.reviewWeekday.map { (1...7).contains($0) } ?? true)
     }
 
