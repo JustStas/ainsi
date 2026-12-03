@@ -293,6 +293,35 @@ final class RitmUITests: XCTestCase {
         start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.115)), withVelocity: .slow, thenHoldForDuration: 0.25)
     }
 
+    func testRapidForecastReversals() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        let plot = app.descendants(matching: .any)["forecast.plot"]
+        XCTAssertTrue(plot.waitForExistence(timeout: 5))
+        let reading = app.staticTexts["forecast.reading"]
+        let left = plot.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.46))
+        let right = plot.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.56))
+        left.tap()
+        let start = reading.label
+        right.tap()
+        let end = reading.label
+        XCTAssertNotEqual(start, end)
+        for _ in 0..<2 {
+            right.press(forDuration: 0.03, thenDragTo: left, withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertEqual(reading.label, start)
+            left.press(forDuration: 0.03, thenDragTo: right, withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertEqual(reading.label, end)
+        }
+        let before = plot.frame.minY
+        plot.swipeUp()
+        XCTAssertLessThan(plot.frame.minY, before - 40)
+        XCTAssertEqual(reading.label, end)
+    }
+
     func testForecastScrubbingAndWeeklyIntake() {
         continueAfterFailure = false
         let app = XCUIApplication()

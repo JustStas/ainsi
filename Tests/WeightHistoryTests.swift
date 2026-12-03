@@ -280,3 +280,29 @@ final class WeightForecastTests: XCTestCase {
         XCTAssertNil(WeightForecast(weight: 80, maintenance: 3000, calories: 2700, goal: .nan, direction: .lose))
     }
 }
+
+final class ForecastDragTests: XCTestCase {
+    func testReversingNearOriginKeepsTrackingDespiteVerticalDrift() {
+        var drag = ForecastDrag()
+        func move(_ dx: CGFloat, _ dy: CGFloat) -> Int? {
+            drag.update(translation: CGSize(width: dx, height: dy), x: 56 + dx, width: 112, horizon: 100)
+            return drag.day
+        }
+        XCTAssertEqual(move(30, 3), 80)
+        XCTAssertEqual(move(3, 12), 53)
+        XCTAssertEqual(move(0, 10), 50)
+        XCTAssertEqual(move(-40, 11), 10)
+        XCTAssertEqual(move(-80, 9), 0)
+        XCTAssertEqual(move(90, 8), 100)
+    }
+
+    func testVerticalScrollCannotTurnIntoScrubUntilNextTouch() {
+        var drag = ForecastDrag()
+        drag.update(translation: CGSize(width: 2, height: 12), x: 58, width: 112, horizon: 100)
+        drag.update(translation: CGSize(width: 40, height: 20), x: 96, width: 112, horizon: 100)
+        XCTAssertNil(drag.day)
+        drag = ForecastDrag()
+        drag.update(translation: CGSize(width: 40, height: 20), x: 96, width: 112, horizon: 100)
+        XCTAssertEqual(drag.day, 90)
+    }
+}

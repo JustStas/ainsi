@@ -201,7 +201,97 @@ struct ForecastSeries {
     }
 }
 
+/// A reversal can pass through the original x with a nonzero y offset.
+/// Decide the axis once per contact, then track absolute positions to the last sample.
+struct ForecastDrag {
+    private var horizontal: Bool?
+    private(set) var day: Int?
+
+    mutating func update(translation: CGSize, x: CGFloat, width: CGFloat, horizon: Int) {
+        if horizontal == nil { horizontal = abs(translation.width) > abs(translation.height) }
+        guard horizontal == true else { return }
+        day = Self.plotDay(x, width: width, horizon: horizon)
+    }
+
+    static func plotDay(_ x: CGFloat, width: CGFloat, horizon: Int) -> Int {
+        let fraction = min(1, max(0, (x - 6) / max(1, width - 12)))
+        return Int((fraction * CGFloat(horizon)).rounded())
+    }
+}
+
 import SwiftUI
+
+/// Let the enclosing scroll view take vertical pans before the chart accepts them.
+private struct ForecastTouchSurface: UIViewRepresentable {
+    let horizon: Int
+    @Binding var selection: Int?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        let handler = context.coordinator
+        let pan = UIPanGestureRecognizer(target: handler, action: #selector(Coordinator.pan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = handler
+        view.addGestureRecognizer(pan)
+        let tap = UITapGestureRecognizer(target: handler, action: #selector(Coordinator.tap(_:)))
+        tap.require(toFail: pan)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.surface = self
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var surface: ForecastTouchSurface
+        private var drag = ForecastDrag()
+        private var previous: Int?
+
+        init(_ surface: ForecastTouchSurface) { self.surface = surface }
+
+        private func sample(_ pan: UIPanGestureRecognizer) {
+            guard let view = pan.view else { return }
+            let delta = pan.translation(in: view)
+            drag.update(translation: CGSize(width: delta.x, height: delta.y),
+                        x: pan.location(in: view).x, width: view.bounds.width, horizon: surface.horizon)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            drag = ForecastDrag()
+            sample(pan)
+            return drag.day != nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView else { return false }
+            return other === scroll.panGestureRecognizer
+        }
+
+        @objc func pan(_ pan: UIPanGestureRecognizer) {
+            switch pan.state {
+            case .began:
+                previous = surface.selection
+                fallthrough
+            case .changed, .ended:
+                sample(pan)
+                if let day = drag.day, day != surface.selection { surface.selection = day }
+            case .cancelled:
+                surface.selection = previous
+            default: break
+            }
+        }
+
+        @objc func tap(_ tap: UITapGestureRecognizer) {
+            guard let view = tap.view else { return }
+            surface.selection = ForecastDrag.plotDay(tap.location(in: view).x, width: view.bounds.width, horizon: surface.horizon)
+        }
+    }
+}
 
 struct WeightForecastView<GoalField: View>: View {
     let today: String
@@ -378,26 +468,18 @@ struct WeightForecastView<GoalField: View>: View {
         let kcal = String(series.kcal(at: day))
         let reading = date(after: day) + " · " + kg + " kg · " + kcal + " kcal"
         return VStack(spacing: 4) {
-            GeometryReader { geo in
-                Canvas { context, size in
-                    drawPlot(&context, size: size, series: series, forecast: forecast, isPlan: isPlan, day: day)
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { point in
-                    inspectedDay = plotDay(point.x, width: geo.size.width, horizon: series.horizon)
-                }
-                .simultaneousGesture(DragGesture(minimumDistance: 5).onChanged { drag in
-                    guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
-                    inspectedDay = plotDay(drag.location.x, width: geo.size.width, horizon: series.horizon)
-                })
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier("forecast.plot")
-                .accessibilityLabel(isPlan ? "Planned weight and daily calories" : "Weight at fixed daily calories")
-                .accessibilityValue(reading)
-                .accessibilityAdjustableAction { adjustment in
-                    inspectedDay = min(series.horizon, max(0, day + (adjustment == .increment ? 1 : -1)))
-                }
-            }.frame(height: 118)
+            Canvas { context, size in
+                drawPlot(&context, size: size, series: series, forecast: forecast, isPlan: isPlan, day: day)
+            }
+            .frame(height: 118)
+            .overlay { ForecastTouchSurface(horizon: series.horizon, selection: $inspectedDay) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("forecast.plot")
+            .accessibilityLabel(isPlan ? "Planned weight and daily calories" : "Weight at fixed daily calories")
+            .accessibilityValue(reading)
+            .accessibilityAdjustableAction { adjustment in
+                inspectedDay = min(series.horizon, max(0, day + (adjustment == .increment ? 1 : -1)))
+            }
             Group {
                 if inspectedDay != nil {
                     Text(reading).fontWeight(.semibold).monospacedDigit().foregroundStyle(Theme.ink)
@@ -416,11 +498,6 @@ struct WeightForecastView<GoalField: View>: View {
                 }
             }.font(.caption).frame(minHeight: 22)
         }
-    }
-
-    private func plotDay(_ x: CGFloat, width: CGFloat, horizon: Int) -> Int {
-        let fraction = min(1, max(0, (x - 6) / max(1, width - 12)))
-        return Int((fraction * CGFloat(horizon)).rounded())
     }
 
     private func drawPlot(_ context: inout GraphicsContext, size: CGSize, series: ForecastSeries,
