@@ -412,7 +412,7 @@ struct WeeklyReview: View {
             }
             if !validCalories { Text("Enter 1,500–5,000 kcal or clear the field.").font(.footnote).foregroundStyle(.red) }
             WeightForecastView(today: today, weight: proposal.referenceKg, maintenance: maintenance,
-                               calories: daily, goal: targetWeight, direction: direction, showPlan: $showGoal) {
+                               calories: daily, goal: targetWeight, direction: direction, pace: pace, showPlan: $showGoal) {
                 VStack(spacing: 3) {
                     Label("Goal", systemImage: "pencil").font(.caption2.weight(.semibold))
                     HStack(spacing: 3) {
@@ -459,7 +459,7 @@ struct WeeklyReview: View {
                 }
             }
             input("Maintenance, kcal/day", $baseline, .baseline, "goal.baseline")
-            Text("Used until your diary has enough data to estimate maintenance. Pace sets the starting calories. The forecast accounts for slowing progress.")
+            Text("The plan assumes a steady pace. The chart holds calories constant, so progress can slow. Review calories weekly to stay on pace.")
                 .font(.footnote).foregroundStyle(Theme.muted)
             HStack {
                 Text("Review day").font(.subheadline)

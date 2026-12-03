@@ -48,6 +48,19 @@ struct WeightHistory {
     }
 }
 
+/// Calendar time at the requested pace, independent of the calorie simulation.
+struct GoalTimeline {
+    let days: Int
+
+    init?(weight: Double?, goal: Double?, direction: CoachGoal, pace: Double) {
+        guard let weight, let goal, Coach.weightRange.contains(weight), Coach.weightRange.contains(goal),
+              (0.1...0.4).contains(pace), direction != .maintain,
+              direction == .lose ? weight > goal : weight < goal else { return nil }
+        // Cancel floating-point noise at whole-day boundaries (e.g. 77.2 − 77).
+        days = max(1, Int(ceil(abs(goal - weight) * 7 / pace - 1e-9)))
+    }
+}
+
 // Hall's linearised energy balance model for a sustained change in intake.
 // https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/
 struct WeightForecast {
@@ -119,6 +132,7 @@ struct WeightForecastView<GoalField: View>: View {
     let calories: Int?
     let goal: Double?
     let direction: CoachGoal
+    let pace: Double
 
     @Binding var showPlan: Bool
     @ViewBuilder let goalField: () -> GoalField
@@ -153,8 +167,19 @@ struct WeightForecastView<GoalField: View>: View {
                 .accessibilityValue(showDetails ? "Expanded" : "Collapsed")
             }
             if showDetails {
-                Text("This estimate uses [Chow and Hall’s model](https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/). It assumes you keep eating the selected calories and your activity stays the same. As your weight changes, so do your energy needs. Actual results may vary.")
+                Text("The plan divides the weight left to change by your weekly pace. Keeping that pace may require adjustments at weekly reviews. The chart uses [Chow and Hall’s model](https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/) with fixed calories and activity. As your weight changes, so do your energy needs. Both dates are estimates.")
                     .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            if let plan = GoalTimeline(weight: weight, goal: goal, direction: direction, pace: pace) {
+                let time = plan.days % 7 == 0 ? "\(plan.days / 7) wk" : "\(plan.days) d"
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Plan · " + PortionUnit.format(pace) + " kg/week")
+                    Spacer(minLength: 4)
+                    Text(date(after: plan.days) + " · " + time).fontWeight(.semibold)
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("forecast.plan")
             }
             if let forecast {
                 Text(headline(forecast.outcome))
@@ -205,7 +230,9 @@ struct WeightForecastView<GoalField: View>: View {
     private func headline(_ outcome: WeightForecast.Outcome) -> String {
         switch outcome {
         case .shortTerm: return "7-day scenario"
-        case .crossing(let day): return "Goal around " + date(after: day)
+        case .crossing(let day):
+            let intake = calories.map { $0.formatted(.number.locale(journalLocale)) } ?? ""
+            return "At " + intake + " kcal/day · " + date(after: day)
         case .later: return "Goal more than 2 years away"
         case .reached: return "Goal already reached"
         case .steady: return "Weight likely to stay steady"

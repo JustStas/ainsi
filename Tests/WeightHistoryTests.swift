@@ -99,6 +99,22 @@ final class WeightForecastTests: XCTestCase {
         try XCTUnwrap(WeightForecast(weight: 80, maintenance: 3000, calories: calories, goal: goal, direction: direction))
     }
 
+    func testPlanPaceAndFixedIntakeAreDifferentTimelines() throws {
+        let plan = try XCTUnwrap(GoalTimeline(weight: 77, goal: 72, direction: .lose, pace: 0.2))
+        XCTAssertEqual(plan.days, 175)
+        XCTAssertEqual(Day.key(Day.calendar.date(byAdding: .day, value: plan.days, to: Day.date("2026-12-03"))!), "2027-05-27")
+        let fixed = try XCTUnwrap(WeightForecast(weight: 77, maintenance: 2228.4, calories: 2010, goal: 72, direction: .lose))
+        XCTAssertEqual(fixed.outcome, .crossing(290))
+        XCTAssertEqual(GoalTimeline(weight: 72, goal: 77, direction: .gain, pace: 0.2)?.days, 175)
+        XCTAssertEqual(GoalTimeline(weight: 77.2, goal: 77, direction: .lose, pace: 0.2)?.days, 7)
+        XCTAssertEqual(GoalTimeline(weight: 77, goal: 76.75, direction: .lose, pace: 0.2)?.days, 9)
+        XCTAssertNil(GoalTimeline(weight: 77, goal: 77, direction: .lose, pace: 0.2))
+        XCTAssertNil(GoalTimeline(weight: 77, goal: 72, direction: .gain, pace: 0.2))
+        XCTAssertNil(GoalTimeline(weight: 77, goal: 72, direction: .maintain, pace: 0.2))
+        XCTAssertNil(GoalTimeline(weight: nil, goal: 72, direction: .lose, pace: 0.2))
+        XCTAssertNil(GoalTimeline(weight: 77, goal: 72, direction: .lose, pace: 0))
+    }
+
     func testLossSlowsAndDateUsesFirstWholeDayAcrossGoal() throws {
         let loss = try forecast(2560)
         XCTAssertEqual(loss.kg(at: 0), 80)

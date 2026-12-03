@@ -305,11 +305,14 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(goal.isHittable)
         let summary = app.staticTexts["forecast.summary"]
         let original = summary.label
+        let plan = app.descendants(matching: .any)["forecast.plan"]
+        XCTAssertTrue(plan.label.contains("25 wk"), plan.label)
         tap(goal)
         tap(app.buttons["weekly.clearValue"])
         goal.typeText("77.5")
-        XCTAssertTrue(summary.label.contains("Goal around"))
+        XCTAssertTrue(summary.label.contains("kcal/day"))
         XCTAssertNotEqual(summary.label, original)
+        XCTAssertTrue(plan.label.contains("88 d"), plan.label)
         tap(app.buttons["weekly.keyboard.done"])
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Editable goal"
@@ -434,11 +437,15 @@ final class RitmUITests: XCTestCase {
         let summary = app.staticTexts["forecast.summary"]
         XCTAssertTrue(summary.waitForExistence(timeout: 6))
         capture("Forecast")
-        XCTAssertTrue(summary.label.contains("Goal around"), summary.label)
+        let plan = app.descendants(matching: .any)["forecast.plan"]
+        let planDate = plan.label
+        XCTAssertTrue(planDate.contains("25 wk"), planDate)
+        XCTAssertTrue(summary.label.contains("kcal/day"), summary.label)
         let original = summary.label
         let energy = app.sliders["targets.energySlider"]
         energy.adjust(toNormalizedSliderPosition: 0.40)
         XCTAssertTrue(summary.label.contains("Moving away"), summary.label)
+        XCTAssertEqual(plan.label, planDate)
         tap(app.buttons["targets.suggested"])
         XCTAssertEqual(summary.label, original)
         let carb = app.buttons["weekly.highCarb"]
