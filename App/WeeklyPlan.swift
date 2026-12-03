@@ -3,6 +3,8 @@ import Foundation
 enum NutrientGuide: Equatable {
     case protein, fat, carbs, fiber
 
+    static let dailyFibreGrams = 30.0
+
     func grams(kg: Double?, calories: Int?) -> [Double] {
         switch self {
         case .protein:
@@ -14,7 +16,7 @@ enum NutrientGuide: Equatable {
             let caloriesPerGram = self == .fat ? 9.0 : 4.0
             return percentages.map { (Double(calories * $0) / (10 * caloriesPerGram)).rounded() / 10 }
         case .fiber:
-            return [30]
+            return [Self.dailyFibreGrams]
         }
     }
 }
@@ -106,6 +108,8 @@ struct WeeklyPlan: Codable, Equatable {
     var snapshots: [TargetSnapshot]
     var reviews: [WeeklyReviewRecord]
     var nextReviewDay: String
+    // Missing in older diaries. Once initialised, an empty target is intentional.
+    var didSetFibreDefault: Bool?
 
     func targets(on day: String) -> DailyTargets? {
         snapshots.filter { $0.effectiveDay <= day }

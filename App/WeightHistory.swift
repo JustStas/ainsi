@@ -112,7 +112,7 @@ struct WeightForecast {
 import Charts
 import SwiftUI
 
-struct WeightForecastView: View {
+struct WeightForecastView<GoalField: View>: View {
     let today: String
     let weight: Double?
     let maintenance: Double?
@@ -120,6 +120,8 @@ struct WeightForecastView: View {
     let goal: Double?
     let direction: CoachGoal
 
+    @Binding var showPlan: Bool
+    @ViewBuilder let goalField: () -> GoalField
     @State private var showDetails = false
 
     var body: some View {
@@ -129,6 +131,17 @@ struct WeightForecastView: View {
             HStack {
                 Text("Weight forecast").font(.subheadline.weight(.semibold))
                 Spacer()
+                Button {
+                    showPlan.toggle()
+                } label: {
+                    Label("Plan", systemImage: "slider.horizontal.3")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                .accessibilityLabel("Plan settings")
+                .accessibilityValue(showPlan ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("goal.settings")
                 Button {
                     showDetails.toggle()
                 } label: {
@@ -153,19 +166,23 @@ struct WeightForecastView: View {
                         .accessibilityIdentifier("forecast.warning")
                 }
                 graph(forecast)
-                HStack(alignment: .top) {
-                    reading("Today", forecast.start)
-                    Spacer()
-                    if let goal = forecast.goal {
-                        reading("Goal", goal, alignment: .center)
-                        Spacer()
-                    }
-                    reading(forecast.outcome == .shortTerm ? "After 7 days" : "Forecast · " + date(after: forecast.horizon),
-                            forecast.kg(at: forecast.horizon),
-                            alignment: .trailing)
-                }
             } else {
                 Text(missingMessage).font(.footnote).foregroundStyle(Theme.muted)
+            }
+            // Keep the goal field mounted while an incomplete input changes the forecast.
+            HStack(alignment: .top, spacing: 6) {
+                if let forecast {
+                    reading("Today", forecast.start)
+                    Spacer(minLength: 0)
+                }
+                if direction != .maintain {
+                    goalField()
+                }
+                if let forecast {
+                    Spacer(minLength: 0)
+                    reading(forecast.outcome == .shortTerm ? "After 7 days" : "Forecast · " + date(after: forecast.horizon),
+                            forecast.kg(at: forecast.horizon), alignment: .trailing)
+                }
             }
         }
         .foregroundStyle(Theme.ink)

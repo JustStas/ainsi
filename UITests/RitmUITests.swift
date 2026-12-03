@@ -293,6 +293,35 @@ final class RitmUITests: XCTestCase {
         start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.115)), withVelocity: .slow, thenHoldForDuration: 0.25)
     }
 
+    func testInlineGoalWeightChangesForecastAndPersists() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
+        app.launch()
+        reveal(app.buttons["weekly.open"], in: app)
+        tap(app.buttons["weekly.open"])
+        let goal = app.textFields["goal.weight"]
+        XCTAssertTrue(goal.waitForExistence(timeout: 4))
+        XCTAssertTrue(goal.isHittable)
+        let summary = app.staticTexts["forecast.summary"]
+        let original = summary.label
+        tap(goal)
+        tap(app.buttons["weekly.clearValue"])
+        goal.typeText("77.5")
+        XCTAssertTrue(summary.label.contains("Goal around"))
+        XCTAssertNotEqual(summary.label, original)
+        tap(app.buttons["weekly.keyboard.done"])
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Editable goal"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap(app.buttons["weekly.apply"])
+        tap(app.buttons["goal.edit"])
+        XCTAssertTrue(goal.waitForExistence(timeout: 5))
+        XCTAssertEqual(goal.value as? String, "77.5")
+        XCTAssertEqual(app.textFields["goal.fiber"].value as? String, "30")
+    }
+
     func testNutrientGuidesFollowCaloriesAndWeight() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -309,6 +338,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(guide("fat").label.contains("50.7"))
         XCTAssertTrue(guide("carbs").label.contains("256.5"))
         XCTAssertTrue(guide("fiber").label.contains("30 g"))
+        XCTAssertEqual(app.textFields["weekly.fiber"].value as? String, "30")
         app.sliders["targets.energySlider"].adjust(toNormalizedSliderPosition: 1)
         XCTAssertTrue(guide("fat").label.contains("111.1"))
         XCTAssertTrue(guide("carbs").label.contains("562.5"))
@@ -517,7 +547,7 @@ final class RitmUITests: XCTestCase {
         let app = launch()
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
-        for (field, value) in [("protein", "160"), ("fat", "60,5"), ("carbs", "220"), ("fiber", "30")] {
+        for (field, value) in [("protein", "160"), ("fat", "60,5"), ("carbs", "220")] {
             let input = app.textFields["goal." + field]
             reveal(input, in: app)
             enter(value, into: input)

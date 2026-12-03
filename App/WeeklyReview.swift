@@ -187,7 +187,9 @@ struct WeeklyReview: View {
 
     private var nextField: Field? {
         guard let editingField else { return nil }
-        return Field.allCases.drop(while: { $0 != editingField }).dropFirst().first { !isLocked($0) }
+        return Field.allCases.drop(while: { $0 != editingField }).dropFirst().first {
+            !isLocked($0) && ($0 != .baseline || showGoal)
+        }
     }
     @State private var customEnergy = false
     @State private var initialSettings: CoachSettings?
@@ -286,8 +288,9 @@ struct WeeklyReview: View {
                   previous.goalWeight != value.goalWeight else { return }
             let next = value == initialSettings ? proposal.coach.target :
                 Coach.result(weights: store.weights, calories: store.dailyCalories, settings: value, today: today).target
+            let preserveIntake = previous.goalWeight != value.goalWeight && daily != nil && daily != recommendation
             recommendation = next
-            if !customEnergy {
+            if !customEnergy && !preserveIntake {
                 let candidate = next ?? proposal.current.calories
                 if let candidate, daily != candidate { setEnergy(candidate, manual: false) }
                 if candidate == nil { calories = "" }
@@ -409,14 +412,38 @@ struct WeeklyReview: View {
             }
             if !validCalories { Text("Enter 1,500–5,000 kcal or clear the field.").font(.footnote).foregroundStyle(.red) }
             WeightForecastView(today: today, weight: proposal.referenceKg, maintenance: maintenance,
-                               calories: daily, goal: targetWeight, direction: direction)
-            Divider()
-            DisclosureGroup(isExpanded: $showGoal) {
+                               calories: daily, goal: targetWeight, direction: direction, showPlan: $showGoal) {
+                VStack(spacing: 3) {
+                    Label("Goal", systemImage: "pencil").font(.caption2.weight(.semibold))
+                    HStack(spacing: 3) {
+                        Text(weight.isEmpty ? "Set" : weight)
+                            .lineLimit(1).hidden().accessibilityHidden(true)
+                            .padding(.horizontal, 2)
+                            .overlay {
+                                TextField("Set", text: $weight)
+                                    .multilineTextAlignment(.trailing)
+                                    .keyboardType(.decimalPad)
+                                    .focused($editingField, equals: .weight)
+                                    .accessibilityLabel("Goal weight in kilograms")
+                                    .accessibilityIdentifier("goal.weight")
+                            }
+                        Text("kg")
+                    }
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .frame(minWidth: 60)
+                }
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+                .onTapGesture { editingField = .weight }
+            }
+            if direction != .maintain && !weight.isEmpty && targetWeight == nil {
+                Text("Enter a goal between 35 and 350 kg.").font(.footnote).foregroundStyle(.red)
+            }
+            if showGoal {
+                Divider()
                 goalControls
-            } label: {
-                Label(targetWeight.map { "Goal · " + PortionUnit.format($0) + " kg" } ?? "Goal & maintenance",
-                      systemImage: "scope")
-                    .font(.subheadline.bold()).foregroundStyle(Theme.accent)
             }
         }.panel()
     }
@@ -430,7 +457,6 @@ struct WeeklyReview: View {
                 Picker("Pace", selection: $pace) {
                     ForEach([0.1, 0.2, 0.3, 0.4], id: \.self) { Text(PortionUnit.format($0) + " kg/week").tag($0) }
                 }
-                input("Goal weight, kg", $weight, .weight, "goal.weight")
             }
             input("Maintenance, kcal/day", $baseline, .baseline, "goal.baseline")
             Text("Used until your diary has enough data to estimate maintenance. Pace sets the starting calories. The forecast accounts for slowing progress.")
@@ -444,7 +470,9 @@ struct WeeklyReview: View {
                     }
                 }.labelsHidden()
             }
-            if !validSettings { Text("Check your goal weight (35–350 kg) and maintenance (1,500–5,000 kcal).").foregroundStyle(.red).font(.footnote) }
+            if !baseline.isEmpty && !Coach.energyRange.contains(Int(baseline) ?? 0) {
+                Text("Enter maintenance between 1,500 and 5,000 kcal.").foregroundStyle(.red).font(.footnote)
+            }
         }.padding(.top, 10)
     }
 
@@ -529,7 +557,7 @@ struct WeeklyReview: View {
             HStack {
                 Text("Macros").font(.title3.bold())
                 Spacer()
-                if selected == nil, editedTargets.macros != nil {
+                if selected == nil, !protein.value.isEmpty || !fat.isEmpty || !carbs.isEmpty {
                     Text("Custom").font(.caption.bold()).foregroundStyle(Theme.muted)
                 }
             }

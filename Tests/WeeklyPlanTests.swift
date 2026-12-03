@@ -219,6 +219,34 @@ final class ProteinTargetInputTests: XCTestCase {
         }
     }
 
+    func testDefaultFibreStartsTodayAndRespectsChanges() throws {
+        try withDiary { diary, url in
+            XCTAssertTrue(diary.preparePlan(today: today))
+            XCTAssertEqual(diary.targets(on: today)?.macros?.fiber, 30)
+            XCTAssertEqual(diary.settings.macroTargets?.fiber, 30)
+            XCTAssertNil(diary.targets(on: "2026-12-01"))
+            XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: DailyTargets(), today: today))
+            let reopened = Diary(url: url)
+            XCTAssertTrue(reopened.preparePlan(today: "2026-12-03"))
+            XCTAssertNil(reopened.targets(on: "2026-12-03")?.macros?.fiber)
+        }
+        for prior in [nil, 0.0, 38.0] {
+            try withDiary { diary, url in
+                let original = DailyTargets(calories: 2120, macros: MacroTargets(protein: 140, fiber: prior))
+                XCTAssertTrue(diary.finishWeeklyReview(.apply, targets: original, today: "2026-12-01"))
+                let previous = try XCTUnwrap(diary.weeklyPlan)
+                let reopened = Diary(url: url)
+                XCTAssertTrue(reopened.preparePlan(today: today))
+                XCTAssertEqual(reopened.targets(on: "2026-12-01"), original)
+                var expected = original
+                expected.macros?.fiber = prior ?? 30
+                XCTAssertEqual(reopened.weeklyProposal(today: today).current, expected)
+                XCTAssertEqual(reopened.weeklyPlan?.reviews, previous.reviews)
+                XCTAssertEqual(reopened.weeklyPlan?.nextReviewDay, previous.nextReviewDay)
+            }
+        }
+    }
+
     func testLegacyPreparationSeedsTodayOnlyAndPersistsWeekday() throws {
         try withDiary(legacy: true) { diary, url in
             XCTAssertNil(diary.weeklyPlan)

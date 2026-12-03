@@ -389,11 +389,20 @@ enum DayLogStatus: String, Codable {
     }
     @discardableResult
     func preparePlan(today: String) -> Bool {
-        guard state.weeklyPlan == nil else { return true }
+        guard weeklyPlan?.didSetFibreDefault != true else { return true }
         guard validPlanDate(today) else { return false }
-        let plan = initialPlan(today: today, settings: settings)
+        var plan = weeklyPlan ?? initialPlan(today: today, settings: settings)
+        var targets = plan.targets(on: today) ?? initialTargets(today: today, settings: settings)
+        if targets.macros?.fiber == nil {
+            var macros = targets.macros ?? MacroTargets()
+            macros.fiber = NutrientGuide.dailyFibreGrams
+            targets.macros = macros
+            plan.setTargets(targets, on: today)
+        }
+        plan.didSetFibreDefault = true
         return update { next in
             next.weeklyPlan = plan
+            next.settings.macroTargets = targets.macros
             next.settings.reviewWeekday = resolvedWeekday(settings, today: today)
         }
     }
