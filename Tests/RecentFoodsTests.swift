@@ -2,6 +2,32 @@ import XCTest
 @testable import Ritm
 
 final class RecentFoodsTests: XCTestCase {
+    func testRecentSelectionSurvivesFavouriteSnapshotAndSearch() throws {
+        let food = Food(name: "Café toast", kcal: 220, restaurant: "Breakfast room")
+        let snapshot = RecentFoods.repeatFood(food)
+        let history = [LoggedFood(day: "2026-12-01", food: food)]
+        let original = try XCTUnwrap(RecentFoods.entries(in: history).first)
+        let starred = RecentFoods.entries(in: history, favourites: [snapshot])
+        XCTAssertEqual(starred.first?.id, original.id)
+        XCTAssertEqual(RecentFoods.matches(starred, query: "breakfast cafe").map(\.id), [original.id])
+        XCTAssertTrue(RecentFoods.matches(starred, query: "dinner").isEmpty)
+        XCTAssertEqual(RecentFoods.matches(starred, query: "").first?.food, snapshot)
+    }
+
+    @MainActor
+    func testRepeatingBreakfastCreatesIndependentSelectedDrafts() throws {
+        let breakfast = ["Tea", "Toast", "Milk"].map { Food(name: $0, kcal: 100) }
+        var drafts = RecentFoods.repeatDrafts(breakfast)
+        XCTAssertEqual(drafts.map(\.name), breakfast.map(\.name))
+        XCTAssertTrue(Set(drafts.map(\.id)).isDisjoint(with: breakfast.map(\.id)))
+        XCTAssertEqual(drafts.selectedDrafts.count, 3)
+        drafts[0].quantity = "0.5"
+        drafts[1].isExcluded = true
+        XCTAssertEqual(drafts.selectedDrafts.count, 2)
+        XCTAssertEqual(drafts[0].food?.multiplier, 0.5)
+        XCTAssertEqual(breakfast[0].multiplier, 1)
+    }
+
     @MainActor
     func testFavouriteSurvivesEditingAndDeletingOriginalWithoutChangingHealthRecords() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -147,5 +173,20 @@ final class RecentFoodsTests: XCTestCase {
         XCTAssertEqual(RecentFoods.entries(in: history).map(\.food.id), [food.id, unknown.id])
         XCTAssertTrue(RecentFoods.entries(in: history, query: "health").isEmpty)
         XCTAssertTrue(RecentFoods.entries(in: []).isEmpty)
+    }
+}
+
+extension RecentFoodsTests {
+    func testRejectedQualityAndDifferentRecipesStaySeparateInEitherOrder() {
+        let known = Food(name: "Soup", kcal: 300, quality: [:])
+        var unknown = RecentFoods.repeatFood(known)
+        unknown.rejectedQuality = ["sodiumMg"]
+        var recipe = RecentFoods.repeatFood(known)
+        recipe.ingredients = [FoodIngredient(name: "Peas", kcal: 30, protein: 2, fat: 0, carbs: 5)]
+        for (favourite, recent) in [(known, unknown), (unknown, known)] {
+            let history = [recent, recipe].map { LoggedFood(day: "2026-12-01", food: $0) }
+            let entries = RecentFoods.entries(in: history, favourites: [favourite])
+            XCTAssertEqual(entries.map(\.food), [favourite, recent, recipe])
+        }
     }
 }

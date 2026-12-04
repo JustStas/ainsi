@@ -60,6 +60,63 @@ final class ProteinTargetInputTests: XCTestCase {
 @MainActor final class WeeklyPlanTests: XCTestCase {
     private let today = "2026-12-02"
 
+    func testReachedGoalSuggestsMaintenanceWithoutRewritingAcceptedCalories() throws {
+        for direction in [CoachGoal.lose, .gain] {
+            try withDiary { diary, _ in
+                let losing = direction == .lose
+                diary.setWeight(losing ? 80.2 : 79.8, day: "2026-11-30")
+                diary.setWeight(losing ? 80.2 : 79.8, day: "2026-12-01")
+                let settings = CoachSettings(goal: direction, baseline: 2200, goalWeight: 80)
+                XCTAssertTrue(diary.setSettings(settings, today: today))
+                diary.setWeight(losing ? 79.3 : 80.7, day: today)
+                let proposal = diary.weeklyProposal(today: today)
+                let summary = GoalSummary(proposal: proposal, settings: settings, today: today)
+                XCTAssertTrue(summary.reached)
+                XCTAssertTrue(proposal.coach.goalReached)
+                XCTAssertEqual(proposal.coach.target, 2200)
+                XCTAssertEqual(proposal.suggested.calories, 2200)
+                XCTAssertEqual(summary.calories, losing ? 1980 : 2420)
+                XCTAssertNil(summary.goalDay)
+            }
+        }
+    }
+
+    func testManualStartingWeightCannotMarkRecordedGoalAsReached() throws {
+        try withDiary { diary, _ in
+            diary.setWeight(80, day: today)
+            let settings = CoachSettings(goal: .lose, baseline: 2200, goalWeight: 76,
+                                         planningWeight: PlanningWeight(day: today, kg: 75, reference: 80))
+            XCTAssertTrue(diary.setSettings(settings, today: today))
+            let proposal = diary.weeklyProposal(today: today)
+            let summary = GoalSummary(proposal: proposal, settings: settings, today: today)
+            XCTAssertFalse(summary.reached)
+            XCTAssertFalse(proposal.coach.goalReached)
+            XCTAssertNil(summary.goalDay)
+        }
+    }
+
+    func testSummaryOnlyDatesPlansThatCanBeDrawnThroughTheFinalReview() throws {
+        for (rate, maintenance, supported) in [(0.4, 2000, false), (0.2, 2000, true), (0.2, 1750, false)] {
+            try withDiary { diary, _ in
+                diary.setWeight(80, day: today)
+                let settings = CoachSettings(goal: .lose, rate: rate, baseline: maintenance, goalWeight: 76)
+                XCTAssertTrue(diary.setSettings(settings, today: today))
+                let proposal = diary.weeklyProposal(today: today)
+                XCTAssertEqual(proposal.coach.capped, rate == 0.4)
+                let summary = GoalSummary(proposal: proposal, settings: settings, today: today)
+                XCTAssertEqual(summary.goalDay != nil, supported)
+                XCTAssertEqual(summary.planLimited, !supported)
+                let calories = try XCTUnwrap(summary.calories)
+                let forecast = try XCTUnwrap(WeightForecast(weight: 80, maintenance: Double(maintenance),
+                                                            calories: calories, goal: 76, direction: .lose))
+                let plan = GoalTimeline(weight: 80, goal: 76, direction: .lose, pace: rate)
+                let series = ForecastSeries(forecast: forecast, plan: plan, maintenance: Double(maintenance),
+                                            calories: calories, pace: rate, direction: .lose, planned: true)
+                XCTAssertEqual(series != nil, supported)
+            }
+        }
+    }
+
     func testGoalSummaryMatchesPlanAndUsesAcceptedCalories() throws {
         try withDiary { diary, _ in
             diary.setWeight(77, day: today)
@@ -481,7 +538,7 @@ final class ProteinTargetInputTests: XCTestCase {
             XCTAssertEqual(restored.nutritionDays, 7)
             XCTAssertEqual(restored.coach.intakeDays, 28)
             XCTAssertEqual(restored.coach.averageIntake, 2320)
-            XCTAssertEqual(restored.coach.expenditure, 2320)
+            XCTAssertEqual(try XCTUnwrap(restored.coach.expenditure), 2400 - 80 * (1 - pow(0.5, 1.0 / 7)), accuracy: 0.001)
         }
     }
 
@@ -785,5 +842,33 @@ final class MacroPresetTests: XCTestCase {
         XCTAssertNil(MacroPreset.adjust(.fat, grams: 60, current: MacroTargets(protein: 100), calories: 2000))
         let impossible = MacroTargets(protein: 600, fat: 50, carbs: 20)
         XCTAssertNil(MacroPreset.adjust(.carbs, grams: 90, current: impossible, calories: 2000))
+    }
+}
+
+final class StartingMaintenanceTests: XCTestCase {
+    func testRestingEnergyAndActivityAreAppliedOnce() {
+        let male = StartingMaintenance(age: 30, height: 180, weight: 77, sex: .male, activity: .light)
+        XCTAssertEqual(male.kcal, 2800)
+        let female = StartingMaintenance(age: 30, height: 180, weight: 77, sex: .female, activity: .sedentary)
+        XCTAssertEqual(female.kcal, 2218)
+        XCTAssertNil(StartingMaintenance(age: 17, height: 180, weight: 77, sex: .male, activity: .light).kcal)
+        XCTAssertNil(StartingMaintenance(age: 30, height: .nan, weight: 77, sex: .male, activity: .light).kcal)
+        XCTAssertNil(StartingMaintenance(age: 30, height: 180, weight: .infinity, sex: .male, activity: .light).kcal)
+        XCTAssertNil(StartingMaintenance(age: 30, height: 180, weight: 330, sex: .male, activity: .active).kcal)
+    }
+
+    func testStartingEstimateFeedsGoalAndYieldsToDiary() throws {
+        let today = "2026-12-02"
+        let estimate = StartingMaintenance(age: 30, height: 180, weight: 77, sex: .male, activity: .light)
+        let settings = CoachSettings(goal: .lose, rate: 0.2, baseline: try XCTUnwrap(estimate.kcal))
+        let start = Coach.result(weights: [:], calories: [:], settings: settings, today: today)
+        XCTAssertEqual(start.target, 2580)
+        XCTAssertFalse(start.isAdaptive)
+        let days = (-28...0).map { Day.key(Day.calendar.date(byAdding: .day, value: $0, to: Day.date(today))!) }
+        let learned = Coach.result(weights: Dictionary(uniqueKeysWithValues: days.map { ($0, 77.0) }),
+                                   calories: Dictionary(uniqueKeysWithValues: days.map { ($0, 2400.0) }),
+                                   settings: settings, today: today)
+        XCTAssertTrue(learned.isAdaptive)
+        XCTAssertEqual(learned.target, 2180)
     }
 }

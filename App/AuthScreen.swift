@@ -15,17 +15,17 @@ struct LoginScreen: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 14) {
                         Image(systemName: auth.connected ? "checkmark.seal.fill" : "viewfinder.circle.fill")
-                            .font(.system(size: 38))
+                            .font(.largeTitle).accessibilityHidden(true)
                             .foregroundStyle(Theme.accent)
                         Text(auth.connected ? "ChatGPT connected" : "Food analysis")
                             .font(.title2.bold())
-                        Text("Food analysis and web search count towards your ChatGPT plan limits or use your credits.")
+                        Text("Analysis and web searches use your ChatGPT plan or credits.")
                             .foregroundStyle(Theme.muted)
                         if auth.connected, let current = auth.active {
                             Text(label(current)).font(.subheadline.weight(.medium))
-                            HStack {
+                            CardPair {
                                 Button("Sign in again") { signIn(current) }
-                                Spacer()
+                            } trailing: {
                                 Button("Sign out", role: .destructive) {
                                     act { try await auth.signOut() }
                                 }
@@ -35,6 +35,8 @@ struct LoginScreen: View {
                             Button { signIn(auth.active) } label: {
                                 Text("Continue with ChatGPT")
                                     .font(.headline)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 20)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 15)
                                     .background(.black, in: Capsule())
@@ -59,9 +61,10 @@ struct LoginScreen: View {
                             Button("Add a ChatGPT account") { signIn(nil, startNew: true) }
                         }.frame(maxWidth: .infinity, alignment: .leading).panel().disabled(auth.busy)
                     }
+                    BarcodeAnalysisPreference()
                     if auth.busy { ProgressView("Please wait…") }
                     if let error { Text(error).foregroundStyle(.red).font(.subheadline) }
-                    Text("When you request an analysis, OpenAI receives your description, selected photos, restaurant details and region. Your diary stays on this device and is shared across all connected accounts.")
+                    Text("Analysis sends your description, selected photos, restaurant details and region to OpenAI. Switching accounts keeps the same diary.")
                         .font(.footnote).foregroundStyle(Theme.muted)
                     Link("ChatGPT usage and settings", destination: URL(string: "https://chatgpt.com/#settings/Usage")!)
                         .font(.subheadline)

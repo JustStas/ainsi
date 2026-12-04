@@ -32,7 +32,7 @@ struct ProteinBasis: Codable, Equatable {
     }
 
     static func referenceKg(weights: [String: Double], today: String) -> Double? {
-        WeightHistory(weights: weights, through: today).days.last?.average.map { ($0 * 100).rounded() / 100 }
+        Coach.referenceKg(weights: weights, today: today)
     }
 }
 
@@ -109,6 +109,8 @@ struct GoalSummary {
     let balance: Int?
     let goalDay: String?
     let reached: Bool
+    let manualStart: Double?
+    let planLimited: Bool
 
     init(proposal: WeeklyProposal, settings: CoachSettings, today: String) {
         calories = proposal.current.calories
@@ -121,18 +123,22 @@ struct GoalSummary {
         } else {
             balance = nil
         }
-        let weight = settings.planningWeight?.value(on: today, reference: proposal.referenceKg) ?? proposal.referenceKg
-        guard settings.goal != .maintain, let weight, let goal = settings.goalWeight else {
-            reached = false
+        manualStart = settings.planningWeight?.value(on: today, reference: proposal.referenceKg)
+        reached = settings.goal.isReached(weight: proposal.referenceKg, goal: settings.goalWeight)
+        guard !reached, let weight = manualStart ?? proposal.referenceKg, let goal = settings.goalWeight,
+              let calories, let maintenance, let intake,
+              let forecast = WeightForecast(weight: weight, maintenance: maintenance, calories: calories,
+                                            goal: goal, direction: settings.goal) else {
             goalDay = nil
+            planLimited = false
             return
         }
-        reached = settings.goal == .lose ? weight <= goal : weight >= goal
-        // Match the editor's Plan scenario, including an overridden calorie target.
-        let pace = calories != proposal.coach.target && intake != nil
-            ? intake?.planRate(for: settings.goal) ?? 0 : settings.rate
-        let timeline = GoalTimeline(weight: weight, goal: goal, direction: settings.goal, pace: pace)
-        goalDay = timeline.flatMap { Day.calendar.date(byAdding: .day, value: $0.days, to: Day.date(today)) }.map(Day.key)
+        let pace = calories == proposal.coach.target ? settings.rate : intake.planRate(for: settings.goal) ?? 0
+        let plan = GoalTimeline(weight: weight, goal: goal, direction: settings.goal, pace: pace)
+        let weekly = ForecastSeries(forecast: forecast, plan: plan, maintenance: maintenance, calories: calories,
+                                    pace: pace, direction: settings.goal, planned: true)
+        planLimited = plan != nil && weekly == nil
+        goalDay = weekly.flatMap { Day.calendar.date(byAdding: .day, value: $0.horizon, to: Day.date(today)) }.map(Day.key)
     }
 }
 
@@ -344,5 +350,44 @@ enum MacroPreset: String, CaseIterable, Identifiable {
         result[keyPath: field.grams] = selected
         result[keyPath: balancing.grams] = other
         return result
+    }
+}
+
+/// One-time adult maintenance estimate. Only the resulting baseline enters the diary.
+struct StartingMaintenance {
+    enum Sex: String, CaseIterable { case female = "Female", male = "Male" }
+    enum Activity: Double, CaseIterable {
+        case sedentary = 1.4, light = 1.6, active = 1.8, veryActive = 2.0
+        var title: String {
+            switch self {
+            case .sedentary: "Sedentary"
+            case .light: "Lightly active"
+            case .active: "Active"
+            case .veryActive: "Very active"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .sedentary: "Mostly sitting, with little exercise."
+            case .light: "Mostly sitting, with some walking, cycling or exercise each week."
+            case .active: "On your feet much of the day or exercising regularly."
+            case .veryActive: "Physically demanding work or intensive daily training."
+            }
+        }
+    }
+
+    let age: Int
+    let height: Double
+    let weight: Double
+    let sex: Sex
+    let activity: Activity
+
+    var kcal: Int? {
+        guard (18...120).contains(age), (100...250).contains(height),
+              Coach.weightRange.contains(weight) else { return nil }
+        // Simplified Mifflin–St Jeor REE (PMID 2305711) × approximate physical activity level.
+        let resting = 10 * weight + 6.25 * height - 5 * Double(age) + (sex == .male ? 5 : -161)
+        let total = Int((resting * activity.rawValue).rounded())
+        return Coach.energyRange.contains(total) ? total : nil
     }
 }

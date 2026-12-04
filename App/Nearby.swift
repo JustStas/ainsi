@@ -11,6 +11,24 @@ struct Venue: Identifiable {
     let address: String
     let distance: CLLocationDistance
 
+    static func matches(_ venues: [Venue], query: String) -> [Venue] {
+        let terms = normalized(query).split(separator: " ")
+        guard !terms.isEmpty else { return venues }
+        return venues.filter { venue in
+            let text = normalized(venue.name + " " + venue.address)
+            return terms.allSatisfy { text.contains($0) }
+        }
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_GB"))
+            .filter { $0 != "'" && $0 != "’" }
+            .split { !$0.isLetter && !$0.isNumber }
+            .joined(separator: " ")
+    }
+}
+
+extension Venue {
     init?(item: MKMapItem, origin: CLLocation) {
         guard let name = item.name, !name.isEmpty, let point = item.placemark.location else { return nil }
         let mark = item.placemark
@@ -25,6 +43,9 @@ struct Venue: Identifiable {
 
 @MainActor
 private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
+    enum Recovery { case retry, settings, manual }
+    @Published var recovery = Recovery.retry
+    @Published var approximate = false
     @Published var venues: [Venue] = []
     @Published var message: String?
     @Published var status = "Finding your location…"
@@ -38,6 +59,16 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
     func start() {
         stop()
         message = nil
+        recovery = .retry
+        #if DEBUG && targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "testNearbyList") {
+            venues = [
+                Venue(name: "Bakery", city: "London", country: "GB", website: "", address: "West Street", distance: 35),
+                Venue(name: "Riverside Café", city: "London", country: "GB", website: "", address: "East Street", distance: 90)
+            ]
+            return
+        }
+        #endif
         venues = []
         status = "Finding your location…"
         location.delegate = self
@@ -55,8 +86,12 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
                 self.stop()
                 self.message = "The search timed out. Try again or enter the restaurant name and city manually."
             }
+        case .denied:
+            recovery = .settings
+            message = "Location access is off."
         default:
-            message = "Allow location access in iPhone Settings or enter the restaurant name and city manually."
+            recovery = .manual
+            message = "Location access is restricted."
         }
     }
 
@@ -71,19 +106,26 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        guard waitingForConsent, manager.authorizationStatus != .notDetermined else { return }
+        guard manager.authorizationStatus != .notDetermined,
+              waitingForConsent || (recovery == .settings && manager.authorizationStatus != .denied) else { return }
         start()
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard polling else { return }
         stop()
-        message = "Could not find your location. Enter the restaurant manually."
+        if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted {
+            start()
+        } else {
+            recovery = (error as? CLError)?.code == .network ? .retry : .manual
+            message = "Couldn’t find your location."
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard polling, let origin = locations.last else { return }
         polling = false
+        approximate = manager.accuracyAuthorization == .reducedAccuracy || origin.horizontalAccuracy > 100
         status = "Searching for restaurants and cafés…"
         let request = MKLocalPointsOfInterestRequest(center: origin.coordinate, radius: 1500)
         request.pointOfInterestFilter = MKPointOfInterestFilter(including: [.restaurant, .cafe, .bakery, .brewery])
@@ -95,10 +137,11 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
                 guard search === lookup else { return }
                 venues = result.mapItems.compactMap { Venue(item: $0, origin: origin) }
                     .sorted { $0.distance < $1.distance }
-                if venues.isEmpty { message = "No places found nearby. Enter the restaurant manually." }
+                if venues.isEmpty { recovery = .manual; message = "No places found nearby." }
             } catch {
                 guard search === lookup else { return }
-                message = "Apple Maps returned no results. Try again or enter the restaurant manually."
+                if (error as? MKError)?.code == .placemarkNotFound { recovery = .manual }
+                message = "Apple Maps couldn’t find nearby places."
             }
             stop()
         }
@@ -106,8 +149,12 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
 }
 
 struct Nearby: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var enterManually: () -> Void
     var select: (Venue) -> Void
+    @Environment(\.openURL) private var openURL
     @StateObject private var search = PlaceSearch()
+    @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -117,28 +164,38 @@ struct Nearby: View {
                     VStack(spacing: 16) {
                         Image(systemName: "mappin.slash").font(.title).foregroundStyle(Theme.accent)
                         Text(message).multilineTextAlignment(.center)
-                        Button("Try again", action: search.start)
-                            .buttonStyle(.bordered).accessibilityIdentifier("nearby.retry")
+                        Button("Enter manually") { enterManually(); dismiss() }
+                            .ritmActionStyle(prominent: true).accessibilityIdentifier("nearby.manual")
+                        if search.recovery == .retry {
+                            Button("Try again", action: search.start)
+                                .ritmActionStyle().accessibilityIdentifier("nearby.retry")
+                        } else if search.recovery == .settings {
+                            Button("Open Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                            }.ritmActionStyle().accessibilityIdentifier("nearby.settings")
+                        }
                     }.padding(32)
                 } else if search.venues.isEmpty {
                     ProgressView(search.status)
                 } else {
+                    let matches = Venue.matches(search.venues, query: query)
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            Text("Choose a place to look up its menu.")
-                                .font(.subheadline).foregroundStyle(Theme.muted)
-                            ForEach(search.venues) { venue in
+                            ForEach(matches) { venue in
                                 Button {
                                     select(venue)
                                     dismiss()
                                 } label: {
-                                    HStack {
+                                    let layout = typeSize.isAccessibilitySize
+                                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                                    layout {
                                         VStack(alignment: .leading, spacing: 5) {
                                             Text(venue.name).font(.headline)
                                             Text(venue.address).font(.caption).foregroundStyle(Theme.muted)
                                         }.multilineTextAlignment(.leading)
-                                        Spacer()
-                                        Text("\(Int(venue.distance.rounded())) m")
+                                        if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                                        Text(search.approximate ? "Nearby" : "\(Int(venue.distance.rounded())) m").fixedSize()
                                             .font(.subheadline.monospacedDigit()).foregroundStyle(Theme.accent)
                                     }.panel()
                                 }
@@ -147,6 +204,14 @@ struct Nearby: View {
                             }
                         }.padding()
                     }
+                    .overlay {
+                        if matches.isEmpty {
+                            ContentUnavailableView("No matching restaurants", systemImage: "magnifyingglass",
+                                                   description: Text("Try another name or address."))
+                        }
+                    }
+                    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                                prompt: "Name or address")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

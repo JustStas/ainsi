@@ -2,16 +2,14 @@ import XCTest
 @testable import Ritm
 
 final class EstimateDisplayTests: XCTestCase {
-    func testEstimatesRemainVisibleAfterSavingWithoutMarkingPublishedCalories() {
+    func testCaloriesUsePlainNumbersAndKeepIncompleteTotalsDistinct() {
         var food = Food(kcal: 673, fat: 18, sourceType: "label", estimatedFields: ["fat"])
         let mixed = DayNutrition(date: .now, foods: [food])
-        XCTAssertTrue(mixed.hasEstimates)
         XCTAssertEqual(mixed.energyDescription, "673 kcal")
         food.estimatedFields = ["fat", "kcal"]
         let estimated = DayNutrition(date: .now, foods: [food])
-        XCTAssertEqual(estimated.energyDescription, "≈673 kcal")
+        XCTAssertEqual(estimated.energyDescription, "673 kcal")
         let incomplete = DayNutrition(date: .now, foods: [food], status: .incomplete)
-        XCTAssertTrue(incomplete.hasEstimates)
         XCTAssertEqual(incomplete.energyDescription, "≥ 673 kcal")
     }
 }
@@ -59,6 +57,9 @@ final class OverviewTests: XCTestCase {
         XCTAssertEqual(incomplete.afterSaving([half]).amount(\.kcal), .partial(200))
         let fast = DayNutrition(date: .now, foods: [], status: .fasting)
         XCTAssertEqual(fast.afterSaving([half]).status, .recorded)
+        let retained = DayNutrition(date: .now, foods: [food], status: .fasting)
+        XCTAssertEqual(retained.afterSaving([half]).amount(\.kcal), .complete(0))
+        XCTAssertEqual(retained.afterSaving([half, Food(kcal: 20)]).amount(\.kcal), .complete(220))
     }
     func testBudgetDistinguishesRemainingOverAndUnknownIntake() {
         XCTAssertEqual(NutritionBudget(intake: .complete(800), target: 2200), .remaining(1400))
@@ -200,3 +201,213 @@ final class OverviewTests: XCTestCase {
         XCTAssertEqual(week.days.filter { !$0.foods.isEmpty }.map { Day.key($0.date) }, [localDay, importedDay])
     }
 }
+
+#if targetEnvironment(simulator)
+import SwiftUI
+
+/// Fixed dates, locale, scale, widths and OS keep differences attributable to app changes.
+/// Record missing baselines explicitly with TEST_RUNNER_RITM_RECORD=1, then review the PNGs.
+final class ReviewSnapshotTests: XCTestCase {
+    @MainActor func testReferenceCards() async throws {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        try XCTSkipUnless(os.majorVersion == 26 && os.minorVersion == 2, "Reference images are for iOS 26.2.")
+        let date = Day.date("2026-12-03")
+        let day = DayNutrition(date: date, foods: [Food(name: "Lunch", kcal: 730, protein: 44, fat: 32, carbs: 64, fiber: 4)])
+        for theme in [ColorScheme.light, .dark] {
+            let suffix = theme == .light ? "light" : "dark"
+            let header = JournalDateField(date: .constant(date), today: date, prefix: "test",
+                                          calendarIdentifier: "test.calendar", onCalendar: {})
+            try compare(header, theme: theme, name: "date-" + suffix)
+            let card = DayNutritionCard(nutrition: day, target: 2200,
+                                        macroTargets: MacroTargets(protein: 128, fat: 73, carbs: 257, fiber: 30),
+                                        isToday: true, onDiary: {}, onAdd: {})
+            try compare(card, theme: theme, name: "intake-" + suffix)
+            let controls = DayStatusActions(status: .incomplete, prefix: "test", hasFood: true, onSelect: { _ in })
+            try compare(controls, theme: theme, name: "status-" + suffix)
+        }
+    }
+
+    @MainActor private func compare<V: View>(_ content: V, theme: ColorScheme, name: String) throws {
+        let view = content.padding(16).frame(width: 375).background(Theme.bg).foregroundStyle(Theme.ink)
+            .tint(Theme.accent).environment(\.locale, journalLocale).environment(\.colorScheme, theme)
+            .dynamicTypeSize(.large).environment(\.displayScale, 2)
+        let host = UIHostingController(rootView: view)
+        host.safeAreaRegions = []
+        host.overrideUserInterfaceStyle = theme == .dark ? .dark : .light
+        let size = host.sizeThatFits(in: CGSize(width: 375, height: 1400))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
+        window.isHidden = false
+        defer { window.isHidden = true }
+        parent.addChild(host)
+        parent.view.addSubview(host.view)
+        host.didMove(toParent: parent)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        window.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
+        }
+        let actual = try XCTUnwrap(image.cgImage)
+        let pixels = try rgba(actual)
+        let first = pixels[0]
+        let varied = stride(from: 0, to: pixels.count, by: 4).filter { abs(Int(pixels[$0]) - Int(first)) > 20 }.count
+        guard varied > pixels.count / 1000 else { return XCTFail("Blank snapshot: " + name) }
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("ReferenceImages/iOS26.2")
+        // Native controls are rasterised at the host screen scale before the
+        // renderer downsamples them. Keep the SE and 3x reference sets distinct.
+        let references = scene.screen.scale == 2 ? directory.appendingPathComponent("2x") : directory
+        let path = references.appendingPathComponent(name + ".png")
+        if ProcessInfo.processInfo.environment["RITM_RECORD"] == "1" {
+            try FileManager.default.createDirectory(at: references, withIntermediateDirectories: true)
+            try XCTUnwrap(image.pngData()).write(to: path, options: .atomic)
+            return
+        }
+        let reference = try XCTUnwrap(UIImage(contentsOfFile: path.path)?.cgImage, "Missing reference for " + name)
+        let baseline = try rgba(reference)
+        let changed = zip(pixels, baseline).reduce(0) { sum, pair in
+            sum + (abs(Int(pair.0) - Int(pair.1)) > 12 ? 1 : 0)
+        }
+        if actual.width != reference.width || actual.height != reference.height || changed > pixels.count / 200 {
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name + "-actual"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTFail("Unexpected layout or colour change in " + name)
+        }
+    }
+
+    private func rgba(_ image: CGImage) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                                                   bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                                   space: CGColorSpaceCreateDeviceRGB(),
+                                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return bytes
+    }
+}
+#endif
+
+#if targetEnvironment(simulator)
+extension ReviewSnapshotTests {
+    // Exercising a fixed viewport lets us compare identical content across phone sizes
+    // without launching a second simulator. Actual hardware input remains a UI test.
+    @MainActor func testDiaryViewports() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["RITM_VIEWPORTS"] == "1")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let date = Day.date("2026-12-03")
+        diary.save([Food(name: "Wholegrain chicken, avocado and sun-dried tomato wrap with roasted vegetables",
+                         portion: "2 large wraps with garlic and coriander dressing", kcal: 12345)], day: Day.key(date))
+        let empty = Day.date("2026-12-02")
+        let phones = [(375, 667), (375, 812), (402, 874), (430, 932), (440, 956), (820, 730)]
+        for (width, height) in phones {
+            for (label, size) in [("base", DynamicTypeSize.large), ("xxxl", .xxxLarge),
+                                  ("ax4", .accessibility4), ("ax5", .accessibility5)] {
+                for selection in [date, empty] {
+                    let title = "\(width)x\(height)-\(label)-" + (selection == empty ? "empty" : "long")
+                    let content = DiaryScreen(date: .constant(selection), today: date, onCalendar: {},
+                                              onAdd: {}, onEdit: { _ in }, onRepeat: { _ in }, onCopy: { _ in })
+                        .environmentObject(diary).environment(\.locale, journalLocale)
+                        .environment(\.horizontalSizeClass, width > 700 ? .regular : .compact)
+                        .dynamicTypeSize(size).tint(Theme.accent)
+                    let host = UIHostingController(rootView: content)
+                    host.safeAreaRegions = []
+                    host.overrideUserInterfaceStyle = width == 430 || size == .accessibility5 ? .dark : .light
+                    host.traitOverrides.accessibilityContrast = size == .accessibility5 ? .high : .normal
+                    parent.addChild(host)
+                    parent.view.addSubview(host.view)
+                    host.didMove(toParent: parent)
+                    // Leave room for status, navigation and tab bars.
+                    host.view.frame = CGRect(x: 0, y: 0, width: width, height: height - (height == 667 ? 118 : 175))
+                    host.view.layoutIfNeeded()
+                    try await Task.sleep(for: .milliseconds(110))
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = 1
+                    let shot = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+                        XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
+                    }
+                    let file = XCTAttachment(image: shot)
+                    file.name = title
+                    file.lifetime = .keepAlways
+                    add(file)
+                    host.willMove(toParent: nil)
+                    host.view.removeFromSuperview()
+                    host.removeFromParent()
+                }
+            }
+        }
+    }
+}
+#endif
+
+#if targetEnvironment(simulator)
+extension ReviewSnapshotTests {
+    @MainActor func testDiaryQuantityColumnStaysAlignedWhenNameWraps() throws {
+        let meals = [
+            Food(name: "Protein tortilla wraps with sweet chilli sauce", kcal: 715, servingCount: 1),
+            Food(name: "Трюфели", kcal: 60, servingCount: 1),
+            Food(name: "Золотое суфле черносмородиновое", kcal: 63, gramsPerServing: 15, portionUnit: .grams),
+            Food(name: "Мишка косолапый", kcal: 69, servingCount: 1)
+        ]
+        for (width, size) in [(CGFloat(266), DynamicTypeSize.large), (312, .large), (345, .xxxLarge), (280, .accessibility5)] {
+            func render(_ food: Food) throws -> CGImage {
+                let row = DiaryFoodRow(food: food, showsChevron: true)
+                    .frame(width: width).padding(12).background(Theme.panel)
+                    .environment(\.colorScheme, .dark).dynamicTypeSize(size)
+                let renderer = ImageRenderer(content: row)
+                renderer.scale = 2
+                return try XCTUnwrap(renderer.cgImage)
+            }
+            var wrapped = meals[0]
+            // Two lines can still fit within the minimum 44-point tap target.
+            wrapped.name += " with avocado, roasted peppers and hummus"
+            let long = try render(wrapped)
+            var short = meals[0]
+            short.name = "Wrap"
+            let compact = try render(short)
+            XCTAssertGreaterThan(long.height, compact.height)
+            // A longer title may only change the height and the left column.
+            // The calorie and serving text have the same horizontal positions.
+            func rightColumn(_ image: CGImage) throws -> [Int] {
+                let bytes = try rgba(image)
+                return ((image.width - 200)..<image.width).map { x in
+                    var count = 0
+                    for y in 0..<image.height where bytes[(y * image.width + x) * 4 + 1] > 120 { count += 1 }
+                    return count
+                }
+            }
+            let first = try rightColumn(long), second = try rightColumn(compact)
+            XCTAssertGreaterThan(first.reduce(0, +), 250)
+            XCTAssertLessThan(zip(first, second).map { abs($0 - $1) }.reduce(0, +), first.reduce(0, +) / 5)
+            let list = VStack(spacing: 0) {
+                ForEach(meals) { meal in
+                    DiaryFoodRow(food: meal, showsChevron: true).padding(.vertical, 12)
+                    Divider()
+                }
+            }.frame(width: width).padding(16).background(Theme.panel)
+                .environment(\.colorScheme, .dark).dynamicTypeSize(size)
+            let attachment = XCTAttachment(image: try XCTUnwrap(ImageRenderer(content: list).uiImage))
+            attachment.name = "diary-column-\(Int(width))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}
+#endif

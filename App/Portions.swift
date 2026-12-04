@@ -51,6 +51,21 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
         return title
     }
 
+    var isHundredUnit: Bool { self == .hundredGrams || self == .hundredMillilitres }
+
+    var quantitySuffix: String { isHundredUnit ? "× " + title : title }
+
+    func equation(_ input: String, spoken: Bool = false) -> String? {
+        guard isHundredUnit, let value = Double(input.replacingOccurrences(of: ",", with: ".")),
+              value > 0, (value * 100).isFinite else { return nil }
+        let result = Self.format(value * 100)
+        if spoken {
+            let unit = self == .hundredGrams ? "grams" : "millilitres"
+            return "\(Self.format(value)) times 100 \(unit) equals \(result) \(unit)"
+        }
+        return "\(input) × \(title) = \(result) " + (self == .hundredGrams ? "g" : "mL")
+    }
+
     func display(_ quantity: Double) -> String {
         let amount = Self.format(quantity)
         switch self {
@@ -86,8 +101,6 @@ struct IngredientBreakdown: View {
         if !ingredients.isEmpty, multiplier.isFinite, multiplier > 0 {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Estimates for the selected quantity. Only the dish total is logged.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
                     ForEach(ingredients.indices, id: \.self) { index in
                         if index > 0 { Divider() }
                         row(ingredients[index])
@@ -121,7 +134,7 @@ struct IngredientBreakdown: View {
 
         return VStack(alignment: .leading, spacing: 4) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     name
                     Spacer(minLength: 0)
                     values

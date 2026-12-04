@@ -3,6 +3,39 @@ import ImageIO
 import UIKit
 import Vision
 
+/// Owns one add operation, independent of the dashboard's browsing date.
+struct CaptureSession {
+    private var explicitDay: String?
+    private var draftDay: String?
+    var note = ""
+    var restaurant = ""
+    var city = ""
+    var website = ""
+    var summary = ""
+    var photos: [CapturePhoto] = []
+    var drafts: [FoodDraft] = []
+
+    var pinned: Bool { explicitDay != nil || draftDay != nil }
+
+    func destination(for browsingDay: String) -> String {
+        explicitDay ?? draftDay ?? browsingDay
+    }
+
+    mutating func select(_ day: String) { explicitDay = day }
+
+    mutating func record(_ draft: CaptureDraft) {
+        draftDay = draft.isEmpty ? nil : draft.day
+    }
+
+    mutating func followDashboard() { explicitDay = nil }
+
+    func snapshot(for browsingDay: String, country: String, analysing: Bool) -> CaptureDraft {
+        CaptureDraft(day: destination(for: browsingDay), note: note, restaurant: restaurant, city: city,
+                     website: website, country: country, summary: summary, foods: drafts,
+                     photoIDs: photos.map(\.id), analysing: analysing)
+    }
+}
+
 /// Local state of the Add tab. Incomplete editor fields are meaningful even
 /// before they can be converted to diary entries.
 struct CaptureDraft: Codable, Equatable {
@@ -89,6 +122,48 @@ struct CaptureDraftStore {
             .appendingPathComponent(".\(diaryURL.lastPathComponent).draft", isDirectory: true)
     }
 
+    private init(directory: URL) { self.directory = directory }
+
+    private var archivePrefix: String { directory.lastPathComponent + ".saved." }
+
+    /// Preserve even unreadable data without decoding or copying a single photo.
+    @discardableResult
+    func park() throws -> Self {
+        let url = directory.deletingLastPathComponent()
+            .appendingPathComponent(archivePrefix + UUID().uuidString, isDirectory: true)
+        try FileManager.default.moveItem(at: directory, to: url)
+        notifyChange()
+        return Self(directory: url)
+    }
+
+    func parked() throws -> [Self] {
+        let urls = try FileManager.default.contentsOfDirectory(at: directory.deletingLastPathComponent(),
+                                                               includingPropertiesForKeys: [.creationDateKey])
+        return urls.filter {
+            $0.lastPathComponent.hasPrefix(archivePrefix) &&
+                UUID(uuidString: String($0.lastPathComponent.dropFirst(archivePrefix.count))) != nil
+        }.sorted {
+            let lhs = try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate
+            let rhs = try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate
+            return (lhs ?? .distantPast) > (rhs ?? .distantPast)
+        }.map { Self(directory: $0) }
+    }
+
+    func restore(_ saved: Self) throws {
+        guard saved.directory.lastPathComponent.hasPrefix(archivePrefix),
+              saved.directory.deletingLastPathComponent() == directory.deletingLastPathComponent()
+        else { throw CocoaError(.fileReadInvalidFileName) }
+        // moveItem refuses to overwrite another active draft.
+        try FileManager.default.moveItem(at: saved.directory, to: directory)
+        notifyChange()
+    }
+
+    func label(for code: String) throws -> Self {
+        guard let gtin = BarcodeCode.validated(code) else { throw CocoaError(.fileWriteInvalidFileName) }
+        return Self(directory: directory.deletingLastPathComponent()
+            .appendingPathComponent(directory.lastPathComponent + ".label." + gtin, isDirectory: true))
+    }
+
     func load() throws -> CaptureDraft? {
         guard let data = try read(manifest) else {
             // A first save may have been interrupted before publication.
@@ -108,6 +183,15 @@ struct CaptureDraftStore {
     }
 
     func save(_ draft: CaptureDraft, photos: [CapturePhoto]) throws {
+        try write(draft, photos: photos)
+        notifyChange()
+    }
+
+    private func notifyChange() {
+        NotificationCenter.default.post(name: .init("RitmSidecarChanged"), object: directory)
+    }
+
+    private func write(_ draft: CaptureDraft, photos: [CapturePhoto]) throws {
         try validate(draft)
         guard photos.map(\.id) == draft.photoIDs else { throw CocoaError(.fileWriteUnknown) }
         let data = try JSONEncoder().encode(draft)
@@ -137,7 +221,109 @@ struct CaptureDraftStore {
     func clear() throws {
         do {
             try FileManager.default.removeItem(at: directory)
+            notifyChange()
         } catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+
+    // Build 49 requires an array, even when there are no attachments.
+    // Ignore legacy JPEG data on decode. It must never reach local storage.
+    private struct CloudDraft: Codable {
+        var draft: CaptureDraft
+        let photos: [String] = []
+        enum CodingKeys: String, CodingKey { case draft, photos }
+        init(_ draft: CaptureDraft) { self.draft = draft }
+        init(from decoder: Decoder) throws {
+            draft = try decoder.container(keyedBy: CodingKeys.self).decode(CaptureDraft.self, forKey: .draft)
+        }
+    }
+
+    private static func portable(_ draft: CaptureDraft) throws -> Data? {
+        var copy = draft
+        copy.photoIDs = []
+        copy.analysing = false
+        guard !copy.isEmpty else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(CloudDraft(copy))
+    }
+
+    static func removingCloudPhotos(_ data: Data) throws -> Data? {
+        let incoming = try JSONDecoder().decode(CloudDraft.self, from: data)
+        return try portable(incoming.draft)
+    }
+
+    // Only the known suffixes can ever be used to address a file next to the diary.
+    private func destination(_ key: String) throws -> Self {
+        if key == "current" { return self }
+        if key.hasPrefix("saved."), let id = UUID(uuidString: String(key.dropFirst(6))),
+           key == "saved." + id.uuidString {
+            return Self(directory: directory.deletingLastPathComponent()
+                .appendingPathComponent(archivePrefix + id.uuidString, isDirectory: true))
+        }
+        let code = String(key.dropFirst(6))
+        guard key.hasPrefix("label."), BarcodeCode.validated(code) == code else {
+            throw CocoaError(.fileReadInvalidFileName)
+        }
+        return try label(for: code)
+    }
+
+    func cloudEntries() throws -> [String: Data] {
+        let names: [String]
+        do { names = try FileManager.default.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [:] }
+        let prefix = directory.lastPathComponent + "."
+        var entries = [String: Data]()
+        for name in names where name == directory.lastPathComponent || name.hasPrefix(prefix + "saved.") || name.hasPrefix(prefix + "label.") {
+            let key = name == directory.lastPathComponent ? "current" : String(name.dropFirst(prefix.count))
+            let store = try destination(key)
+            guard let manifest = try store.read(store.manifest) else { continue }
+            let draft = try JSONDecoder().decode(CaptureDraft.self, from: manifest)
+            try validate(draft)
+            entries[key] = try Self.portable(draft)
+        }
+        return entries
+    }
+
+    func applyCloudEntries(_ entries: [String: Data]) throws {
+        let existing = try cloudEntries()
+        guard existing != entries else { return }
+        // Check all manifests before replacing any local draft. Keep the source
+        // photos on this phone when a peer edits the same recognised meal.
+        let updates = try entries.compactMap { key, bytes -> (Self, CaptureDraft, Bool)? in
+            guard existing[key] != bytes else { return nil }
+            let target = try destination(key)
+            var incoming = try JSONDecoder().decode(CloudDraft.self, from: bytes).draft
+            incoming.photoIDs = []
+            incoming.analysing = false
+            try validate(incoming)
+            guard let prior = try target.read(target.manifest) else { return (target, incoming, false) }
+            let local = try JSONDecoder().decode(CaptureDraft.self, from: prior)
+            guard !local.photoIDs.isEmpty else { return (target, incoming, false) }
+            let matchingFood = !Set(local.foods.map(\.id)).isDisjoint(with: incoming.foods.map(\.id))
+            let matchingText = !local.note.isEmpty && local.note == incoming.note && local.day == incoming.day
+            if matchingFood || matchingText {
+                incoming.photoIDs = local.photoIDs
+                return (target, incoming, false)
+            }
+            return (target, incoming, true)
+        }
+        for (target, draft, parkLocal) in updates {
+            if parkLocal {
+                // An unrelated remote draft cannot borrow or destroy these photos.
+                let saved = directory.deletingLastPathComponent().appendingPathComponent(archivePrefix + UUID().uuidString, isDirectory: true)
+                try FileManager.default.moveItem(at: target.directory, to: saved)
+                notifyChange()
+            }
+            if draft.photoIDs.isEmpty {
+                try target.write(draft, photos: [])
+            } else {
+                try JSONEncoder().encode(draft).write(to: target.manifest, options: [.atomic, .completeFileProtection])
+            }
+        }
+        for key in existing.keys where entries[key] == nil {
+            try FileManager.default.removeItem(at: destination(key).directory)
+        }
+        NotificationCenter.default.post(name: .init("RitmDraftsImported"), object: directory)
     }
 
     private func validate(_ draft: CaptureDraft) throws {

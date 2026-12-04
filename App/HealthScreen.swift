@@ -4,146 +4,254 @@ struct HealthScreen: View {
     @EnvironmentObject private var store: Diary
     @EnvironmentObject private var health: HealthService
     @Environment(\.dismiss) private var dismiss
+    @State private var draft = HealthSettings()
+    @State private var loaded = false
+    @State private var applying = false
+    @State private var confirmSharing = false
+    @State private var discardChanges = false
+
+    private var changed: Bool { loaded && draft != store.healthSettings }
+    private var connected: Bool { store.healthSettings.enabled }
+    private var busy: Bool { applying || health.isSyncing }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Label("Weight and nutrition in one place", systemImage: "heart.fill")
-                        .font(.headline).foregroundStyle(Theme.accent)
-                    Text("Ritm reads weight and nutrition from the past 90 days. Data imported from Health is never sent to ChatGPT.")
-                    Text("Saving Apple Health settings excludes your entire diary from device backups, even after you turn off sync.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("health.backupNotice")
+                    if connected {
+                        Toggle("Sync enabled", isOn: setting(\.enabled))
+                            .accessibilityIdentifier("health.enabled")
+                    }
+                    Text("Read up to 90 days from other apps and share your Ritm entries with Health.")
                     if !health.available {
                         Text("Apple Health is unavailable on this device.").foregroundStyle(.secondary)
                     }
-                }
-
-                Section {
-                    Toggle("Weight", isOn: setting(\.readWeight))
-                        .accessibilityIdentifier("health.readWeight")
-                    Toggle("Calories, macros and fibre", isOn: setting(\.readNutrition))
-                        .accessibilityIdentifier("health.readNutrition")
-                } header: { Text("Read from Health") }
-                footer: {
-                    Text("Weight entries in Ritm take priority. On days with food entries in Ritm, only those entries count towards your nutrition totals.")
-                }
-
-                if store.healthSettings.readNutrition && store.healthSettings.enabled {
-                    Section {
-                        Picker("Nutrition source", selection: Binding(
-                            get: { store.healthSettings.nutritionSourceID ?? "" },
-                            set: { value in
-                                var settings = store.healthSettings
-                                settings.nutritionSourceID = value.isEmpty ? nil : value
-                                store.setHealthSettings(settings)
-                            })) {
-                            Text("Automatic for a single source").tag("")
-                            ForEach(store.healthSources) { source in
-                                Text(source.name).tag(source.id)
-                            }
-                            if let selected = store.healthSettings.nutritionSourceID,
-                               !store.healthSources.contains(where: { $0.id == selected }) {
-                                Text("Previous source · no data").tag(selected)
-                            }
-                        }
-                        .accessibilityIdentifier("health.source")
-                        if store.healthSources.count > 1 && store.healthSettings.nutritionSourceID == nil {
-                            Text("Choose one app to avoid counting the same meals twice.")
-                                .foregroundStyle(.orange)
-                        } else if store.healthSources.isEmpty {
-                            Text("No nutrition data available. Check permissions in Health and the export settings in the source app.")
-                                .foregroundStyle(.secondary)
-                        }
-                    } footer: {
-                        Text("Health provides daily nutrient totals. Food names may be unavailable.")
+                    if connected && health.needsWriteAccess {
+                        Label("Check Health access", systemImage: "exclamationmark.triangle")
+                            .font(.headline).accessibilityIdentifier("health.checkAccess")
+                        Text("Some writes are blocked. Allow access in Health → Profile → Apps → Ritm. Pending entries will retry when access returns.")
+                            .font(.footnote)
                     }
                 }
+                if !connected || draft.enabled {
+                    Section {
+                        Toggle("Weight", isOn: setting(\.readWeight)).accessibilityIdentifier("health.readWeight")
+                        Toggle("Calories, macros and fibre", isOn: setting(\.readNutrition))
+                            .accessibilityIdentifier("health.readNutrition")
+                    } header: { Text("Read from Health") }
+                    footer: { Text("Your Ritm meals take priority over other apps’ totals for the same day.") }
 
-                Section {
-                    Toggle("Weight from Ritm", isOn: setting(\.writeWeight))
-                        .accessibilityIdentifier("health.writeWeight")
-                    Toggle("Nutrition from Ritm", isOn: setting(\.writeNutrition))
-                        .accessibilityIdentifier("health.writeNutrition")
-                } header: { Text("Write to Health") }
-                footer: {
-                    Text("Ritm sends entries you’ve logged, including existing ones. Edits and deletions affect only Ritm’s entries in Health. If you log meals in two apps, export nutrition from just one.")
+                    if draft.readNutrition && connected { sources }
+
+                    Section {
+                        Toggle("Weight from Ritm", isOn: setting(\.writeWeight))
+                            .accessibilityIdentifier("health.writeWeight")
+                        Toggle("Nutrition from Ritm", isOn: setting(\.writeNutrition))
+                            .accessibilityIdentifier("health.writeNutrition")
+                    } header: { Text("Write to Health") }
+                    footer: {
+                        Text("Includes existing entries. Edits and deletions affect only Ritm records. Export each meal from one app to prevent duplicates.")
+                    }
+                    deviceSync
                 }
-
+                Section("iCloud") {
+                    Label(store.cloudStatus, systemImage: "icloud")
+                    Text("iCloud syncs meals, weight, goals, favourites, products, draft text and analysis results. Photos, Health imports and sign-in details are excluded.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
                 Section {
-                    if store.healthSettings.enabled {
-                        Toggle("Sync enabled", isOn: Binding(
-                            get: { store.healthSettings.enabled },
-                            set: { value in
-                                var settings = store.healthSettings
-                                settings.enabled = value
-                                store.setHealthSettings(settings)
-                            }))
-                        Button { Task { await health.synchronize(store) } } label: {
-                            Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .accessibilityIdentifier("health.sync")
-                        Button("Manage access") { Task { await health.requestPermissions(store) } }
-                        if let date = store.healthLastSync {
-                            LabeledContent("Last sync") {
-                                Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "en_GB"))))
-                            }
-                        }
-                        LabeledContent("Samples imported", value: String(store.healthSamples.count))
-                        if !store.healthPendingWrites.isEmpty {
-                            LabeledContent("Pending writes to Health", value: String(store.healthPendingWrites.count))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Device backups", systemImage: "exclamationmark.triangle").font(.headline)
+                        Text("Saving these settings excludes your entire diary from device backups, even after you turn off sync.")
+                            .font(.body.weight(.medium))
+                            .accessibilityIdentifier("health.backupNotice")
+                        Text(draft.syncRitm && (draft.enabled || !connected)
+                             ? "Health shares meals and weight. Your Ritm diary syncs separately through iCloud."
+                             : "Health keeps only the records you share. It can’t restore your full diary, goals, notes or photos.")
+                            .font(.subheadline)
+                    }
+                    .padding(.vertical, 6)
+                    if connected {
+                        Button("Save changes", action: requestSave)
+                            .disabled(!changed || (draft.enabled && !hasSelection))
+                            .accessibilityIdentifier("health.apply")
+                        if !changed {
+                            Button("Manage access") { apply() }
                         }
                     } else {
-                        Button { Task { await health.connect(store) } } label: {
+                        Button(action: requestSave) {
                             Label("Connect Apple Health", systemImage: "heart.text.clipboard")
                         }
                         .accessibilityIdentifier("health.connect")
-                        .disabled(!health.available)
+                        .disabled(!health.available || !hasSelection)
                     }
-                    if health.isSyncing {
-                        HStack { ProgressView(); Text("Syncing…") }
-                    }
+                    if busy { HStack { ProgressView(); Text(applying ? "Applying settings…" : "Syncing…") } }
                     if let error = health.error {
                         Text(error).foregroundStyle(.red).accessibilityIdentifier("health.error")
                     }
                 } footer: {
-                    Text("Ritm syncs when you open the app or edit your diary. iOS keeps read permissions private. If data is missing, check Health → Profile → Apps → Ritm. Turning off sync keeps your entries in Health.")
+                    Text("Turning off sync keeps existing Health records. iOS keeps read permissions private.")
                 }
-
-                if !health.writeStatus.isEmpty {
-                    Section("Permission to write to Health") {
-                        ForEach(HealthMetric.allCases, id: \.self) { metric in
-                            if let status = health.writeStatus[metric] {
-                                LabeledContent(metric.displayName, value: status)
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
+                if connected { syncStatus }
             }
-            .disabled(health.isSyncing)
+            .disabled(busy)
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .navigationTitle("Apple Health")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("health.close")
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(changed ? "Cancel" : "Done") {
+                        if changed { discardChanges = true } else { dismiss() }
+                    }.accessibilityIdentifier("health.close").disabled(applying)
                 }
+                if connected && changed {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", action: requestSave).disabled(busy || (draft.enabled && !hasSelection))
+                    }
+                }
+            }
+            .interactiveDismissDisabled(changed || applying)
+            .onAppear {
+                guard !loaded else { return }
+                draft = store.healthSettings
+                loaded = true
+            }
+            .confirmationDialog("Discard Health changes?", isPresented: $discardChanges, titleVisibility: .visible) {
+                Button("Discard changes", role: .destructive) { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            }
+            .alert("Share with Apple Health?", isPresented: $confirmSharing) {
+                Button("Apply settings") { apply() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(sharingSummary)
             }
         }
         .tint(Theme.accent)
     }
 
-    private func setting(_ path: WritableKeyPath<HealthSettings, Bool>) -> Binding<Bool> {
-        Binding(get: { store.healthSettings[keyPath: path] }, set: { value in
-            var settings = store.healthSettings
-            settings[keyPath: path] = value
-            store.setHealthSettings(settings)
-            if value && settings.enabled {
-                Task { await health.requestPermissions(store) }
+    private var hasSelection: Bool {
+        draft.readWeight || draft.readNutrition || draft.writeWeight || draft.writeNutrition
+    }
+
+    private var sharingSummary: String {
+        var parts = [String]()
+        if draft.readWeight || draft.readNutrition {
+            let types = [draft.readWeight ? "weight" : nil, draft.readNutrition ? "nutrition" : nil].compactMap { $0 }
+            parts.append("Read " + types.joined(separator: " and ") + " from Health.")
+        }
+        if draft.writeWeight || draft.writeNutrition {
+            let types = [draft.writeWeight ? "weigh-ins" : nil, draft.writeNutrition ? "nutrition" : nil].compactMap { $0 }
+            parts.append("Share existing and new " + types.joined(separator: " and ") + " with Health.")
+        }
+        if draft.syncRitm {
+            parts.append("Other apps with access can read meal names, portions and diet quality.")
+            if draft.shareDayLabels { parts.append("This includes day labels attached to meals.") }
+        }
+        parts.append("Health does not receive photos, notes, goals or labels on empty days. The entire diary will be excluded from device backups, even after you disconnect.")
+        return parts.joined(separator: " ")
+    }
+
+    @ViewBuilder private var sources: some View {
+        let available = store.healthSources
+        if available.count > 1 {
+            Section {
+                Picker("Nutrition source", selection: Binding(
+                    get: { draft.resolvedNutritionSource(in: available) },
+                    set: { draft.nutritionSourceID = $0 })) {
+                    Text("Choose an app").tag(String?.none).disabled(true)
+                    ForEach(available) { source in Text(source.name).tag(Optional(source.id)) }
+                }.accessibilityIdentifier("health.source")
+            } footer: {
+                if draft.resolvedNutritionSource(in: available) == nil {
+                    Text("Choose one app to avoid counting the same meals twice.")
+                }
             }
+        }
+    }
+
+    private var deviceSync: some View {
+        Section {
+            Toggle(isOn: Binding(get: { draft.syncRitm }, set: { value in
+                if value {
+                    draft.readWeight = true
+                    draft.readNutrition = true
+                    draft.writeWeight = true
+                    draft.writeNutrition = true
+                }
+                draft.syncRitm = value
+            })) {
+                Label("Share meals and weight via Health", systemImage: "arrow.triangle.2.circlepath.icloud")
+            }.accessibilityIdentifier("health.syncRitm")
+            if draft.syncRitm {
+                Toggle("Share day labels on Ritm meals", isOn: $draft.shareDayLabels)
+                    .accessibilityIdentifier("health.shareDayLabels")
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Use the same Apple Account and enable Health in iCloud on both phones. Requires all four options above.")
+                if draft.syncRitm {
+                    Text("Ritm shares meal names, portions and diet quality. Other apps with access can read these details.")
+                    if draft.shareDayLabels {
+                        Text("Day labels travel with Ritm meals and are visible to apps with access.")
+                    } else {
+                        Text("Day labels are not shared with Health.")
+                    }
+                    Text("Health permissions are specific to each iPhone.")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var syncStatus: some View {
+        Section("Current connection") {
+            if let date = store.healthLastSync {
+                LabeledContent("Last sync with Health") {
+                    Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "en_GB"))))
+                }
+            }
+            LabeledContent("Samples imported", value: String(store.healthSamples.count))
+            LabeledContent("Pending writes", value: String(store.healthPendingWrites.count))
+        }
+        if !health.writeStatus.isEmpty {
+            Section("Permission to write to Health") {
+                ForEach(HealthMetric.allCases, id: \.self) { metric in
+                    if let status = health.writeStatus[metric] {
+                        LabeledContent(metric.displayName, value: status)
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func requestSave() {
+        if !connected || (draft.syncRitm && !store.healthSettings.syncRitm) ||
+            (draft.shareDayLabels && !store.healthSettings.shareDayLabels) { confirmSharing = true }
+        else { apply() }
+    }
+
+    private func apply() {
+        guard !busy else { return }
+        if connected && !draft.enabled {
+            store.setHealthSettings(draft)
+            return
+        }
+        applying = true
+        Task { @MainActor in
+            defer { applying = false }
+            var proposed = draft
+            proposed.enabled = true
+            await health.requestPermissions(store, applying: proposed)
+            if store.healthSettings == proposed { draft = proposed }
+        }
+    }
+
+    private func setting(_ path: WritableKeyPath<HealthSettings, Bool>) -> Binding<Bool> {
+        Binding(get: { draft[keyPath: path] }, set: { value in
+            draft[keyPath: path] = value
+            if !value { draft.syncRitm = false }
         })
     }
 }

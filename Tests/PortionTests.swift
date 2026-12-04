@@ -2,11 +2,9 @@ import XCTest
 @testable import Ritm
 
 final class PiecePortionTests: XCTestCase {
-    private let root = "https://www.mcdonalds.com/gb/en-gb/product/"
     private var box: Food {
-        Food(name: "20 Chicken McNuggets® Sharebox®", kcal: 900, protein: 60,
-             sourceURL: root + "20-chicken-mcnuggets-sharebox.html", sourceType: "verified",
-             servingCount: 1, gramsPerServing: 360, portionWeightEstimated: true)
+        Food(name: "Vegetable dumplings", kcal: 900, protein: 60, sourceType: "label",
+             servingCount: 1, gramsPerServing: 360, portionWeightEstimated: true, piecesPerServing: 20)
     }
 
     func testSixOfTwentyConvertsWithoutDriftAndSurvivesEditingAndReopening() throws {
@@ -26,11 +24,11 @@ final class PiecePortionTests: XCTestCase {
             XCTAssertEqual(draft.quantity, "6")
         }
         let logged = try XCTUnwrap(draft.food)
-        XCTAssertEqual(logged.sourceType, "verified")
+        XCTAssertEqual(logged.sourceType, "label")
         XCTAssertEqual(logged.portionDisplay, "6 pieces")
         XCTAssertEqual([logged].total(\.protein).value, 18)
         draft = FoodDraft(logged)
-        draft.name = "Nuggets"
+        draft.name = "Dumplings"
         draft.kcal = "800"
         let edited = try XCTUnwrap(draft.food)
         XCTAssertEqual(edited.sourceType, "manual")
@@ -49,7 +47,8 @@ final class PiecePortionTests: XCTestCase {
         boxes.kcal = 1800
         boxes.protein = 120
         var order = FoodDraft.recognized([boxes, Food(name: "Dip", kcal: 45), Food(name: "Fries", kcal: 330)])
-        order[0].isExcluded = false
+        order[1].isExcluded = true
+        order[2].isExcluded = true
         XCTAssertTrue(order[0].selectUnit(.piece))
         XCTAssertEqual(order[0].quantity, "40")
         order[0].quantity = "6"
@@ -60,37 +59,82 @@ final class PiecePortionTests: XCTestCase {
         XCTAssertEqual(eaten.first?.portionDisplay, "6 pieces")
     }
 
-    func testPiecesRequireMatchingTableHeadingAndProductPage() throws {
-        for count in [6, 9] {
-            var item = box
-            item.name = "\(count) Piece Chicken McNuggets®"
-            item.sourceURL = root + "chicken-mcnuggets-\(count)-pieces.html"
-            var draft = FoodDraft(item)
+    func testExplicitPiecesWorkForAnyVenueAndSource() {
+        for source in ["label", "menu", "manual", "estimate", "official"] {
+            let food = Food(name: "Tasting plate", kcal: 320, sourceType: source,
+                            restaurant: "Corner Kitchen", servingCount: 2, piecesPerServing: 7)
+            var draft = FoodDraft(food)
             XCTAssertTrue(draft.selectUnit(.piece))
-            XCTAssertEqual(draft.quantity, String(count))
+            XCTAssertEqual(draft.quantity, "14")
         }
-        for name in ["Chicken McNuggets", "9 Piece Chicken McNuggets", "20 g Chicken McNuggets",
-                     "20 Chicken McNuggets Sharebox with dips", "PP Skinny Pepperoni (60g P)"] {
-            var item = box
-            item.name = name
-            XCTAssertFalse(FoodDraft(item).availableUnits.contains(.piece))
+    }
+
+    func testInvalidOrMissingCountsNeverTurnNutritionOrNamesIntoPieces() {
+        for count: Int? in [nil, 0, -1, 1001] {
+            let food = Food(name: "20 g cocoa (60g P)", kcal: 120, sourceType: "label",
+                            servingCount: 1, piecesPerServing: count)
+            XCTAssertFalse(FoodDraft(food).availableUnits.contains(.piece))
         }
-        for source in ["unknown", "manual", "menu", "estimate", "official"] {
-            var item = box
-            item.sourceType = source
-            var draft = FoodDraft(item)
-            draft.kcal = "910"
-            XCTAssertFalse(FoodDraft(try XCTUnwrap(draft.food)).availableUnits.contains(.piece))
+    }
+
+    func testOldVerifiedPackPortionsSurviveReloadAndRename() throws {
+        for heading in ["7 Piece Dumplings", "7 Dumplings Box"] {
+            let legacy = Food(name: heading, kcal: 420, sourceType: "verified", multiplier: 3.0 / 7,
+                              servingCount: 1, portionUnit: .piece)
+            let saved = try JSONDecoder().decode(Food.self, from: JSONEncoder().encode(legacy))
+            XCTAssertEqual(saved.portionDisplay, "3 pieces")
+            var draft = FoodDraft(saved)
+            draft.name = "Dinner"
+            XCTAssertEqual(try XCTUnwrap(draft.food).portionDisplay, "3 pieces")
         }
-        var item = box
-        item.sourceURL = root + "chicken-mcnuggets-9-pieces.html"
-        XCTAssertFalse(FoodDraft(item).availableUnits.contains(.piece))
-        item.sourceURL = nil
-        XCTAssertFalse(FoodDraft(item).availableUnits.contains(.piece))
+        let mass = Food(name: "20 g cocoa", kcal: 120, sourceType: "verified", servingCount: 1)
+        XCTAssertFalse(FoodDraft(mass).availableUnits.contains(.piece))
     }
 }
 
 final class PortionTests: XCTestCase {
+    func testQualityEstimatePreservesLatestPortionAndPublishedValues() throws {
+        let product = Food(name: "Oat drink", portion: "2 cups", kcal: 240, protein: 4, fat: 6, carbs: 36,
+                           sodium: 240, sourceType: "openfoodfacts", multiplier: 0.25,
+                           servingCount: 2, millilitresPerServing: 250, publishedQuality: ["calciumMg": 600])
+        let snapshot = FoodDraft(product)
+        XCTAssertTrue(snapshot.needsQualityEstimate)
+        var draft = snapshot
+        XCTAssertTrue(draft.selectUnit(.millilitres))
+        draft.quantity = "100"
+        draft.isExcluded = true
+        var response = product
+        response.quality = ["potassiumMg": 420]
+        response.plantFoods = ["oat"]
+        let enriched = try XCTUnwrap(draft.enriched(with: response, requestedFor: snapshot))
+        XCTAssertFalse(enriched.needsQualityEstimate, "Sparse results must not trigger repeat enrichment")
+        var complete = response
+        complete.quality = Dictionary(uniqueKeysWithValues: MealSchema.QualityKey.allCases.map { ($0.rawValue, 0.0) })
+        complete.fiber = 4
+        XCTAssertFalse(FoodDraft(complete).needsQualityEstimate)
+        XCTAssertEqual(enriched.isExcluded, true)
+        XCTAssertEqual(enriched.quantity, "100")
+        response.multiplier = 0.2
+        response.portionUnit = .millilitres
+        XCTAssertEqual(enriched.food, response)
+        let resumed = try JSONDecoder().decode(FoodDraft.self, from: JSONEncoder().encode(enriched))
+        XCTAssertEqual(resumed.food, response)
+    }
+
+    func testQualityEstimateRejectsEditedFoodAndMismatchedResults() throws {
+        var draft = FoodDraft(Food(name: "Bean soup", kcal: 160))
+        let snapshot = draft
+        var result = try XCTUnwrap(draft.food)
+        XCTAssertNil(draft.enriched(with: result, requestedFor: snapshot))
+        result.quality = ["ironMg": 2]
+        draft.name = "Tomato soup"
+        XCTAssertNil(draft.enriched(with: result, requestedFor: snapshot))
+        result.id = UUID()
+        XCTAssertNil(snapshot.enriched(with: result, requestedFor: snapshot))
+        XCTAssertFalse(FoodDraft(Food()).needsQualityEstimate)
+        XCTAssertFalse(FoodDraft(Food(name: "Imported", kcal: 300, sourceType: "apple_health")).needsQualityEstimate)
+    }
+
     func testMacroDisplayRoundsAfterScalingAndPreservesSourceAndEdits() throws {
         let food = Food(name: "Soup", kcal: 150, protein: 8.7, fat: 0.4, carbs: 12.5, fiber: 1.75)
         var draft = FoodDraft(food)
@@ -125,12 +169,12 @@ final class PortionTests: XCTestCase {
         XCTAssertFalse(draft.alreadyLogged([omitted.original]))
     }
 
-    func testSharedOrderStartsEmptyAndKeepsOnlyChosenQuantitiesThroughRemovalAndRelaunch() throws {
+    func testSharedOrderStartsFullySelectedAndKeepsOnlyChosenQuantitiesThroughRemovalAndRelaunch() throws {
         let items = [Food(name: "Burgers", kcal: 970, servingCount: 2), Food(name: "Fries", kcal: 320),
                      Food(name: "Unidentified dip")]
         var order = FoodDraft.recognized(items)
-        XCTAssertTrue(order.selectedDrafts.isEmpty)
-        order[0].isExcluded = false
+        XCTAssertEqual(order.selectedDrafts, order)
+        order[2].isExcluded = true
         order[0].quantity = "1"
         order.remove(at: 1)
         let resumed = try JSONDecoder().decode([FoodDraft].self, from: JSONEncoder().encode(order))
@@ -461,6 +505,7 @@ final class FoodCorrectionTests: XCTestCase {
         let wrap = Food(name: "Wrap", kcal: 730, protein: 44, sourceType: "estimate", servingCount: 1, gramsPerServing: 280)
         var drafts = FoodDraft.recognized([wrap, Food(name: "Soup", kcal: 200), Food(name: "Tea", kcal: 5)])
         let soup = drafts[1]
+        drafts[0].isExcluded = true
         drafts[0].quantity = "0.5"
         drafts[0].protein = "45"
         let first = try XCTUnwrap(drafts[0].correction("  High-protein tortilla  ", summary: "Three dishes"))
@@ -489,5 +534,64 @@ final class FoodCorrectionTests: XCTestCase {
         draft.quantity = "2"
         XCTAssertNil(draft.corrected(with: Food(name: "Wrap", kcal: 700), request: request))
         XCTAssertEqual(draft.food?.kcal, 730)
+    }
+}
+
+extension PortionTests {
+    func testManualFatConflictKeepsInputUntilCorrected() throws {
+        var draft = FoodDraft(Food(name: "Soup", kcal: 300))
+        draft.fat = "5"
+        draft.saturatedFat = "8"
+        XCTAssertNotNil(draft.problem)
+        XCTAssertNil(draft.food)
+        XCTAssertNil(draft.correctionInput)
+        XCTAssertEqual(draft.saturatedFat, "8")
+        draft.saturatedFat = "3"
+        var reopened = FoodDraft(try XCTUnwrap(draft.food))
+        XCTAssertEqual(reopened.saturatedFat, "3")
+        reopened.fat = "2"
+        XCTAssertNil(reopened.food)
+        reopened.fat = "3"
+        XCTAssertEqual(reopened.food?.saturatedFat, 3)
+    }
+
+    func testManualQualityKeepsZeroAndUnknownDistinctAcrossEnrichment() throws {
+        var draft = FoodDraft(Food(name: "Soup", kcal: 300, fat: 10, carbs: 20, fiber: 6, sugars: 4, saturatedFat: 2, sodium: 200))
+        draft[quality: .freeSugarsG] = "0"
+        draft[quality: .fruitVegG] = "80,5"
+        draft[quality: .legumesG] = "0"
+        draft[quality: .juiceMl] = "0"
+        let saved = try XCTUnwrap(draft.food)
+        XCTAssertNil(saved.quality)
+        XCTAssertEqual(QualityReport.sum(.produce, [saved]).value, 80.5)
+        XCTAssertEqual(QualityReport.sum(.freeSugar, [saved]).value, 0)
+        XCTAssertNotNil(QualityReport(days: [DayNutrition(date: .now, foods: [saved])]).score)
+        let json = #"{"name":"Soup","quantity":1,"kcal":300,"quality":[{"key":"freeSugarsG","amount":3},{"key":"fruitVegG","amount":10},{"key":"ironMg","amount":2}]}"#
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+        var reopened = FoodDraft(try Analyzer.mergeQuality([line], into: saved))
+        XCTAssertEqual(reopened[quality: .fruitVegG], "80.5")
+        XCTAssertEqual(reopened[quality: .freeSugarsG], "0")
+        reopened[quality: .freeSugarsG] = "5"
+        XCTAssertNil(reopened.food)
+        reopened[quality: .freeSugarsG] = ""
+        XCTAssertNil(QualityReport.sum(.freeSugar, [try XCTUnwrap(reopened.food)]).value)
+    }
+
+    func testRecipeBreakdownSurvivesPortionAndSpellingChangesOnly() throws {
+        let cheese = FoodIngredient(name: "Cheese", kcal: 80, protein: 4, fat: 6, carbs: 1)
+        let source = Food(name: "Toast", kcal: 200, ingredients: [cheese])
+        var draft = FoodDraft(RecentFoods.repeatFood(source))
+        draft.quantity = "0.5"
+        draft.name = "Toastie"
+        XCTAssertEqual(draft.food?.ingredients, source.ingredients)
+        draft.kcal = "120"
+        XCTAssertNil(draft.food?.ingredients)
+        XCTAssertEqual(source.ingredients, [cheese])
+    }
+
+    func testHundredUnitEquationsDescribeMultiplierAndConvertedAmount() {
+        XCTAssertEqual(PortionUnit.hundredGrams.equation("2"), "2 × 100 g = 200 g")
+        XCTAssertEqual(PortionUnit.hundredMillilitres.equation("0,5"), "0,5 × 100 mL = 50 mL")
+        XCTAssertNil(PortionUnit.grams.equation("2"))
     }
 }

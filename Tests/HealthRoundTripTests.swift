@@ -58,11 +58,41 @@ import XCTest
             }
         }
 
+        var settings = diary.healthSettings
+        settings.syncRitm = true
+        diary.setHealthSettings(settings)
+        let mirrorURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: mirrorURL) }
+        let mirror = Diary(url: mirrorURL)
+        mirror.setHealthSettings(settings)
+        food.quality = ["freeSugarsG": 4]
         diary.save([food], day: foodDay)
         diary.setWeight(71, day: weightDay)
         await service.synchronize(diary)
         XCTAssertNil(service.error)
         XCTAssertTrue(diary.healthPendingWrites.isEmpty)
+
+        await service.synchronize(mirror)
+        let mirrored = try XCTUnwrap(mirror.effectiveFoods(foodDay).first { $0.id == food.id })
+        XCTAssertEqual(mirrored.name, food.name)
+        XCTAssertEqual(mirrored.quality?["freeSugarsG"], 4)
+        XCTAssertEqual(mirror.weights[weightDay], 71)
+        XCTAssertTrue(mirror.healthPendingWrites.isEmpty)
+
+        // Restrict the reverse metadata update to the single synthetic meal.
+        try XCTSkipUnless(mirror.foods(foodDay).map(\.id) == [food.id],
+                          "The test day already contains another Ritm meal.")
+        diary.setLogStatus(.incomplete, day: foodDay)
+        await service.synchronize(diary)
+        await service.synchronize(mirror)
+        XCTAssertEqual(mirror.logStatus(foodDay), .incomplete)
+        XCTAssertNil(mirror.dailyCalories[foodDay])
+        mirror.setLogStatus(nil, day: foodDay)
+        await service.synchronize(mirror)
+        await service.synchronize(diary)
+        XCTAssertEqual(diary.logStatus(foodDay), .recorded)
+        XCTAssertEqual(diary.dailyCalories[foodDay], 320)
+        XCTAssertTrue(mirror.healthPendingWrites.isEmpty)
 
         var initialVersions: [String: Int] = [:]
         for fixture in samples {
@@ -95,11 +125,18 @@ import XCTest
             XCTAssertGreaterThan(version, initial)
         }
 
+        await service.synchronize(mirror)
+        XCTAssertEqual(mirror.effectiveFoods(foodDay).first { $0.id == food.id }?.quality?["freeSugarsG"], 2)
+        XCTAssertEqual(mirror.weights[weightDay], 72)
+
         diary.delete(food, day: foodDay)
         diary.setWeight(nil, day: weightDay)
         await service.synchronize(diary)
         XCTAssertNil(service.error)
         XCTAssertTrue(diary.healthPendingWrites.isEmpty)
+        await service.synchronize(mirror)
+        XCTAssertFalse(mirror.effectiveFoods(foodDay).contains { $0.id == food.id })
+        XCTAssertNil(mirror.weights[weightDay])
         for fixture in samples {
             let records = try await fixture.read(in: store)
             XCTAssertTrue(records.isEmpty)

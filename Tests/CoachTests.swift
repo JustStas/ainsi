@@ -88,10 +88,55 @@ final class CoachTests: XCTestCase {
         }
     }
 
-    func testRisingIntakeMovesTargetAndFutureDaysAreIgnored() {
+    func testRisingIntakeMovesTargetAndFutureDaysAreIgnored() throws {
         let result = run(weights: { $0 > 0 ? 100 : 80 },
                          calories: { $0 < -14 ? 2000 : ($0 < 0 ? 2400 : 8000) })
-        XCTAssertEqual(result.target, 2200)
+        XCTAssertEqual(result.averageIntake, 2200)
+        let expenditure = try XCTUnwrap(result.expenditure)
+        XCTAssertGreaterThan(expenditure, 2000)
+        XCTAssertLessThan(expenditure, 2200)
+        XCTAssertEqual(result.target, Int((expenditure / 10).rounded()) * 10)
+        XCTAssertEqual(result, run(calories: { $0 < -14 ? 2000 : 2400 }))
+    }
+
+    func testExpenditureSmoothsOncePerObservationAndCorrectedHistoryReplays() throws {
+        let weights: (Int) -> Double? = { $0 >= -15 ? 80 : nil }
+        let calories: (Int) -> Double? = { $0 == -1 ? 3900 : 2400 }
+        let result = run(weights: weights, calories: calories)
+        XCTAssertEqual(result.averageIntake, 2500)
+        XCTAssertEqual(try XCTUnwrap(result.expenditure), 2400 + 100 * (1 - pow(0.5, 1.0 / 7)), accuracy: 0.001)
+        XCTAssertEqual(result, run(weights: weights, calories: calories))
+        XCTAssertEqual(run(weights: weights).expenditure, 2400)
+        XCTAssertEqual(run(weights: { $0 >= -14 ? 80 : nil }, calories: calories).expenditure,
+                       2400 + 1500.0 / 14)
+    }
+
+    func testOneWeekBetweenMeasurementsHalvesTheGapAndWaitingDoesNotReapply() throws {
+        let calories: (Int) -> Double? = { $0 < -7 ? 2400 : 2700 }
+        let result = run(weights: { (-21 ... -7).contains($0) || $0 == 0 ? 80 : nil }, calories: calories)
+        XCTAssertEqual(result.averageIntake, 2500)
+        XCTAssertEqual(try XCTUnwrap(result.expenditure), 2450, accuracy: 0.001)
+        let later = run(weights: { (-24 ... -10).contains($0) || $0 == -3 ? 80 : nil },
+                        calories: { $0 < -10 ? 2400 : 2700 })
+        XCTAssertEqual(later.expenditure, result.expenditure)
+    }
+
+    func testSmoothingCannotMaskAnOutOfBoundsCurrentEstimate() {
+        let result = run(calories: { $0 == -1 ? 20_000 : 4900 })
+        XCTAssertNil(result.target)
+        XCTAssertFalse(result.isAdaptive)
+    }
+
+    func testSmoothingResetsAfterLongWeighInBreak() {
+        var weights = [String: Double]()
+        var calories = [String: Double]()
+        for day in -50...0 {
+            if day <= -22 || day >= -14 { weights[key(day)] = 80 }
+            calories[key(day)] = day < -14 ? 3000 : 2200
+        }
+        let result = Coach.result(weights: weights, calories: calories, settings: CoachSettings(), today: today)
+        XCTAssertEqual(result.totalDays, 14)
+        XCTAssertEqual(result.expenditure, 2200)
     }
 
     func testLatestMorningWeightClosesPriorDayOnly() {
@@ -123,6 +168,14 @@ final class CoachTests: XCTestCase {
         XCTAssertFalse(run(weights: { $0 <= -19 || $0 >= -10 ? 80 : nil }).isAdaptive)
     }
 
+    func testGoalProgressUsesRecentAverageEvenWhenLongTrendDisagrees() {
+        let settings = CoachSettings(goal: .lose, goalWeight: 80)
+        let result = run(settings, weights: { $0 == 0 ? 78.1 : 80.2 })
+        XCTAssertEqual(result.trend.last?.kg, 80.2)
+        XCTAssertTrue(result.goalReached)
+        XCTAssertEqual(result.target, 2400)
+    }
+
     func testSingleSpikeDoesNotTriggerWeightGoal() {
         let settings = CoachSettings(goal: .lose, goalWeight: 79)
         XCTAssertEqual(run(settings, weights: { $0 == 0 ? 77 : 80 }).target, 2180)
@@ -137,5 +190,26 @@ final class CoachTests: XCTestCase {
         XCTAssertNil(run(CoachSettings(goal: .gain, rate: .nan)).target)
         XCTAssertNil(run(weights: { _ in .infinity }).target)
         XCTAssertNil(run(calories: { _ in .nan }).target)
+    }
+}
+
+extension CoachTests {
+    func testColdStartWithPlanningWeightCanSuggestWithoutLoggingAWeighIn() {
+        var settings = CoachSettings(goal: .lose, rate: 0.2, baseline: 2800, goalWeight: 72)
+        settings.planningWeight = PlanningWeight(day: today, kg: 77, reference: nil)
+        let estimate = run(settings, weights: { _ in nil })
+        XCTAssertEqual(estimate.target, 2580)
+        XCTAssertFalse(estimate.goalReached)
+        XCTAssertTrue(estimate.points.isEmpty)
+    }
+
+    func testLongHistoryDoesNotShiftWithoutNewMeasurements() {
+        let weights = Dictionary(uniqueKeysWithValues: (-60...0).map { (key($0), 80.0) })
+        let meals = Dictionary(uniqueKeysWithValues: (-60..<0).map { (key($0), Double(2600 + $0 * 5)) })
+        let now = Coach.result(weights: weights, calories: meals, settings: CoachSettings(), today: today)
+        let later = Coach.result(weights: weights, calories: meals, settings: CoachSettings(), today: key(4))
+        XCTAssertNotNil(now.expenditure)
+        XCTAssertEqual(now.expenditure, later.expenditure)
+        XCTAssertEqual(now.averageIntake, later.averageIntake)
     }
 }

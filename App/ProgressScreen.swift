@@ -28,32 +28,45 @@ struct ProgressScreen: View {
         let goalWeight = day == today ? store.settings.goalWeight.flatMap { Coach.weightRange.contains($0) ? $0 : nil } : nil
         let history = WeightHistory(weights: store.weights, through: day, range: range)
         return VStack(alignment: .leading, spacing: 13) {
-            HStack {
+            CardPair(alignment: .center) {
                 Text("Weight history").font(.title3.bold())
-                Spacer()
+            } trailing: {
                 if day != today || store.weights[day] != nil {
-                    Button(store.localWeights[day] == nil ? "Log weight" : "Edit weight", action: onEdit)
-                        .font(.subheadline.weight(.semibold)).ritmActionStyle()
+                    Button(store.isHealthWeight(day) ? "View weight" : (store.localWeights[day] == nil ? "Log weight" : "Edit weight"), action: onEdit)
+                        .font(.subheadline.weight(.semibold)).ritmActionStyle().frame(minHeight: 44)
                         .accessibilityIdentifier("weight.add")
                 }
             }
             if let last = history.days.last(where: { $0.weight != nil }), let value = last.weight {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Weighed on \(shortDate(last.day))").font(.subheadline).foregroundStyle(Theme.muted)
-                        Text("\(kg(value)) kg").font(.system(.largeTitle, design: .rounded, weight: .bold))
-                        if let source = store.healthWeightSource(last.day) {
-                            Label(source, systemImage: "heart.fill")
-                                .font(.caption).foregroundStyle(Theme.muted)
+                let weighed = Text("Weighed on \(shortDate(last.day))")
+                    .font(.subheadline).foregroundStyle(Theme.muted)
+                let current = Text("\(kg(value)) kg")
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
+                let caption = Text("7-day average").font(.subheadline).foregroundStyle(Theme.muted)
+                let average = Text(history.days.last?.average.map { "\(kg($0)) kg" } ?? "—")
+                    .font(.headline.monospacedDigit()).foregroundStyle(Theme.accent)
+                    .accessibilityIdentifier("weight.average")
+                ViewThatFits(in: .horizontal) {
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                        GridRow(alignment: .firstTextBaseline) {
+                            weighed.fixedSize().frame(maxWidth: .infinity, alignment: .leading)
+                            caption.fixedSize().gridColumnAlignment(.trailing)
+                        }
+                        GridRow(alignment: .firstTextBaseline) {
+                            current.fixedSize()
+                            average.fixedSize()
                         }
                     }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text("7-day average").font(.caption).foregroundStyle(Theme.muted)
-                        Text(history.days.last?.average.map { "\(kg($0)) kg" } ?? "—")
-                            .font(.headline).foregroundStyle(Theme.accent)
-                            .accessibilityIdentifier("weight.average")
+                    VStack(alignment: .leading, spacing: 4) {
+                        weighed
+                        current.minimumScaleFactor(0.65).fixedSize(horizontal: false, vertical: true)
+                        caption.padding(.top, 4)
+                        average
                     }
+                }
+                if let source = store.healthWeightSource(last.day) {
+                    Label(source, systemImage: "heart.fill")
+                        .font(.caption).foregroundStyle(Theme.muted)
                 }
             } else {
                 Text("No weigh-ins in this period.")
@@ -82,6 +95,7 @@ struct ProgressScreen: View {
 }
 
 private struct WeightGraph: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let history: WeightHistory
     let goalWeight: Double?
     let end: Date
@@ -104,7 +118,7 @@ private struct WeightGraph: View {
                 .lineStyle(StrokeStyle(lineWidth: 1.5))
                 .annotation(position: .top, alignment: .trailing) {
                     Text(marker)
-                        .font(.caption2.bold()).foregroundStyle(Theme.accent)
+                        .font(.caption2.bold()).foregroundStyle(Theme.hero)
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .background(Theme.lime, in: Capsule())
                 }
@@ -165,7 +179,8 @@ private struct WeightGraph: View {
         .padding(.top, 16)
         .accessibilityLabel("Weight history: 7-day moving average and weigh-ins. The vertical line marks " + (isToday ? "today, " : "") + shortDate(Day.key(end)))
         .accessibilityIdentifier("weight.chart")
-        HStack(spacing: 14) {
+        let keyLayout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 14))
+        keyLayout {
             HStack(spacing: 5) {
                 Circle().fill(Theme.muted.opacity(0.65)).frame(width: 6, height: 6)
                 Text("Weigh-ins")
@@ -175,9 +190,6 @@ private struct WeightGraph: View {
                 Text("7-day average")
             }
         }.font(.caption).foregroundStyle(Theme.muted)
-        Text("Dashes mark days without a weigh-in.")
-            .font(.caption).foregroundStyle(Theme.muted)
-            .accessibilityIdentifier("weight.chart.legend")
         if let goalWeight {
             Text("Goal weight \(kg(goalWeight)) kg")
                 .font(.caption).foregroundStyle(Theme.muted)
@@ -189,8 +201,12 @@ private struct WeightGraph: View {
 struct WeightEditor: View {
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var date: Date
     @State private var text: String
+    @State private var initialWeight: Double?
+    @State private var newMeasurement = false
+    private var viewingHealth: Bool { store.isHealthWeight(key) && !newMeasurement }
     @State private var confirmDeletion = false
     @State private var showingDate = false
     @State private var saveError: String?
@@ -200,12 +216,16 @@ struct WeightEditor: View {
     init(day: String, weight: Double?) {
         _date = State(initialValue: min(Date(), Day.date(day)))
         _text = State(initialValue: weight.map(kg) ?? "")
+        _initialWeight = State(initialValue: weight)
     }
 
     var body: some View {
         Form {
             Section {
-                HStack {
+                let dateLayout = typeSize >= .xxLarge
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout())
+                dateLayout {
                     Button {
                         editing = false
                         showingDate = true
@@ -223,28 +243,40 @@ struct WeightEditor: View {
                     .disabled(Day.calendar.isDateInToday(date))
                     .accessibilityIdentifier("weight.date.returnToday")
                 }
-                    .onChange(of: key) { old, new in
-                        if let existing = store.localWeights[new] { text = kg(existing) }
-                        else if store.localWeights[old] != nil { text = "" }
+                .onChange(of: key) { old, new in
+                    initialWeight = store.weights[new]
+                    newMeasurement = false
+                    if let existing = initialWeight { text = kg(existing) }
+                    else if store.weights[old] != nil { text = "" }
+                }
+                if viewingHealth, let value = store.weights[key] {
+                    LabeledContent("Weight", value: "\(kg(value)) kg")
+                        .accessibilityIdentifier("weight.imported")
+                    Button("Log a new weigh-in") {
+                        newMeasurement = true
+                        initialWeight = value
+                        text = ""
+                        editing = true
                     }
-                LabeledContent("Weight, kg") {
-                    TextField("0.0", text: $text)
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing).focused($editing)
-                        .accessibilityIdentifier("weight.value")
+                    .accessibilityIdentifier("weight.new")
+                } else {
+                    LabeledContent("Weight, kg") {
+                        TextField("0.0", text: $text)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing).focused($editing)
+                            .accessibilityIdentifier("weight.value")
+                    }
                 }
             } footer: {
-                if !text.isEmpty && parseWeight(text) == nil {
+                if !viewingHealth && !text.isEmpty && parseWeight(text) == nil {
                     Text("Enter a weight between 35 and 350 kg.")
-                } else if store.localWeights[key] != nil {
-                    Text("This date already has a weigh-in. Saving will update it.")
                 } else if let source = store.healthWeightSource(key) {
-                    Text("Weight from \(source). Enter a weight to add your own measurement for this date.")
-                } else {
-                    Text("Try weighing yourself at a consistent time, such as before breakfast.")
+                    Text("Current weight from \(source). A new weigh-in takes priority in Ritm.")
+                } else if store.localWeights[key] != nil {
+                    Text("Saving replaces this weigh-in.")
                 }
             }
-            if store.localWeights[key] != nil {
+            if store.localWeights[key] != nil && !store.isHealthWeight(key) {
                 Button("Delete weigh-in", role: .destructive) { confirmDeletion = true }
                     .confirmationDialog("Delete weigh-in for \(shortDate(key))?", isPresented: $confirmDeletion,
                                         titleVisibility: .visible) {
@@ -265,11 +297,11 @@ struct WeightEditor: View {
                     guard let weight = parseWeight(text) else { return }
                     save(weight)
                 }
-                .disabled(parseWeight(text) == nil)
+                .disabled(viewingHealth || parseWeight(text) == nil || parseWeight(text) == initialWeight)
                 .accessibilityIdentifier("weight.save")
             }
         }
-        .onAppear { editing = true }
+        .onAppear { editing = !viewingHealth }
         .safeAreaInset(edge: .bottom) {
             if let saveError {
                 Text(saveError).font(.footnote).foregroundStyle(.red)
@@ -283,7 +315,14 @@ struct WeightEditor: View {
     }
 
     private func save(_ value: Double?) {
-        store.setWeight(value, day: key)
+        guard initialWeight == store.weights[key] else {
+            initialWeight = store.weights[key]
+            saveError = "This weigh-in changed. Review the latest value before saving."
+            text = initialWeight.map(kg) ?? ""
+            newMeasurement = false
+            return
+        }
+        store.setWeight(value, day: key, explicitlyReplacing: newMeasurement)
         if let message = store.error {
             saveError = message
             store.error = nil

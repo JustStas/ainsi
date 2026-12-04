@@ -35,6 +35,34 @@ final class DiaryStripTests: XCTestCase {
 }
 
 @MainActor final class DiaryTests: XCTestCase {
+    func testSourceLinksStayWithTheirFoodAcrossPortionChangesSavingAndReuse() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = Diary(url: file)
+        let day = "2026-12-04"
+        let page = "https://files.parent.example/menu.pdf?branch=4#page=7"
+        let second = "https://files.parent.example/nutrition/tea"
+        var drafts = FoodDraft.recognized([
+            Food(name: "Toast", kcal: 250, sourceURL: page, sourceType: "menu"),
+            Food(name: "Tea", kcal: 30, sourceURL: second, sourceType: "official"),
+            Food(name: "Pear", kcal: 80, sourceType: "estimate")
+        ])
+        drafts[0].quantity = "0.5"
+        let items = try drafts.map { try XCTUnwrap($0.food) }
+        store.save(items, day: day)
+        let restored = Diary(url: file).foods(day)
+        for item in items {
+            let saved = try XCTUnwrap(restored.first { $0.id == item.id })
+            XCTAssertEqual(RecentFoods.repeatFood(saved).sourceLink?.absoluteString, item.sourceURL)
+        }
+    }
+
+    func testInvalidSavedWebReferencesAreNotTappable() {
+        for raw in ["http://example.com", "javascript:alert(1)", "https:///menu", "https://user@example.com"] {
+            XCTAssertNil(Food(sourceURL: raw).sourceLink)
+        }
+    }
+
     func testMoveUpdatesTheSameHealthIdentityAndClearsDestinationFast() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -173,6 +201,12 @@ final class DiaryStripTests: XCTestCase {
         XCTAssertEqual(restored.healthPendingWrites, writes)
 
         restored.setLogStatus(.fasting, day: day, overridingFood: true)
+        var renamed = item
+        renamed.name = "Late lunch"
+        restored.save([renamed], day: day)
+        XCTAssertEqual(restored.logStatus(day), .fasting)
+        XCTAssertEqual(restored.dailyCalories[day], 0)
+        XCTAssertEqual(Diary(url: url).effectiveFoods(day), [renamed])
         restored.save([Food(name: "Snack", kcal: 100)], day: day)
         XCTAssertEqual(restored.logStatus(day), .recorded)
         XCTAssertEqual(restored.dailyCalories[day], 700)

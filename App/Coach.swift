@@ -3,6 +3,15 @@ import Foundation
 enum CoachGoal: String, Codable, CaseIterable {
     case lose, maintain, gain
 
+    func isReached(weight: Double?, goal: Double?) -> Bool {
+        guard let weight, let goal, Coach.weightRange.contains(weight), Coach.weightRange.contains(goal) else { return false }
+        switch self {
+        case .lose: return weight <= goal
+        case .gain: return weight >= goal
+        case .maintain: return false
+        }
+    }
+
     var name: String {
         switch self {
         case .lose: return "Lose"
@@ -79,25 +88,116 @@ enum Coach {
     static let energyRange = 1500...5000
     private static let kcalPerKg = 7700.0
 
+    // Use the same two-decimal average as the editable starting weight.
+    static func referenceKg(weights: [String: Double], today: String) -> Double? {
+        let date = Day.date(today)
+        let recent = (-6...0).compactMap { offset -> Double? in
+            guard let day = Day.calendar.date(byAdding: .day, value: offset, to: date),
+                  let kg = weights[Day.key(day)], weightRange.contains(kg) else { return nil }
+            return kg
+        }
+        guard !recent.isEmpty else { return nil }
+        return (recent.reduce(0, +) / Double(recent.count) * 100).rounded() / 100
+    }
+
     static func result(weights: [String: Double], calories: [String: Double],
                        settings: CoachSettings, today: String) -> CoachResult {
-        var result = CoachResult()
+        var history = [WeightPoint]()
         let calendar = Calendar(identifier: .gregorian)
         let date = Day.date(today)
         var meals = [Int: Double]()
-        for offset in -28...0 {
+        // Up to six days since the latest weigh-in, then two 28-day windows.
+        for offset in -62...0 {
             let day = Day.key(calendar.date(byAdding: .day, value: offset, to: date)!)
             if let weight = weights[day], weightRange.contains(weight) {
-                result.points.append(WeightPoint(day: day, offset: offset, kg: weight))
+                history.append(WeightPoint(day: day, offset: offset, kg: weight))
             }
             if let intake = calories[day], (0...20_000).contains(intake) {
                 meals[offset] = intake
             }
         }
 
+        let anchor = max(history.last?.offset ?? 0, -6)
+        var result = observation(points: history.filter { $0.offset >= anchor - 28 }, meals: meals, end: 0)
+        // Progress is based on recorded weigh-ins, even if the longer trend
+        // rules out a calorie recommendation or the user previews a different start.
+        if settings.goalWeight != nil, settings.goal != .maintain {
+            result.goalReached = settings.goal.isReached(weight: referenceKg(weights: weights, today: today),
+                                                         goal: settings.goalWeight)
+        }
+        if !result.explanation.isEmpty { return result }
+        if let current = result.expenditure, let latest = result.points.last {
+            result.expenditure = smoothed(current, latest: latest, history: history, meals: meals)
+        }
+        if let goalWeight = settings.goalWeight, settings.goal != .maintain {
+            // A planning weight can seed today's suggestion, never the recorded progress.
+            let recent = result.points.last.map { $0.offset >= -6 } ?? false
+            let start = settings.planningWeight?.value(on: today, reference: nil)
+            let canStart = settings.baseline != nil && start.map {
+                weightRange.contains($0) && !settings.goal.isReached(weight: $0, goal: goalWeight)
+            } == true
+            guard weightRange.contains(goalWeight), recent || canStart else {
+                result.explanation = "To check your progress toward your goal weight, add a weigh-in from the past week."
+                return result
+            }
+        }
+        guard let maintenance = result.expenditure ?? settings.baseline.map(Double.init) else {
+            result.explanation = "Estimate maintenance or enter it in plan settings."
+            return result
+        }
+        let goal = result.goalReached ? .maintain : settings.goal
+        guard goal == .maintain || (0.1...0.4).contains(settings.rate) else {
+            result.explanation = "Choose a rate of weight change in your goal settings."
+            return result
+        }
+        let adjustment = goal == .maintain ? 0 : settings.rate * kcalPerKg / 7
+        let capped = min(adjustment, 0.15 * maintenance)
+        let target = maintenance + (goal == .lose ? -capped : capped)
+        let limits = Double(energyRange.lowerBound)...Double(energyRange.upperBound)
+        guard limits.contains(maintenance), limits.contains(target) else {
+            result.explanation = "The estimate is outside the model's range (1,500–5,000 kcal). Check your entries and selected rate."
+            return result
+        }
+        result.target = Int((target / 10).rounded()) * 10
+        result.capped = capped < adjustment
+        result.isAdaptive = result.expenditure != nil
+        if !result.isAdaptive {
+            result.explanation = "Your goal uses your starting maintenance calories."
+        }
+        return result
+    }
+
+    // Replay up to four weeks of estimates from the diary. Only a fresh weigh-in closes
+    // a new observation, so opening a review or editing a goal never advances the filter.
+    private static func smoothed(_ current: Double, latest: WeightPoint, history: [WeightPoint],
+                                 meals: [Int: Double]) -> Double {
+        let bounds = Double(energyRange.lowerBound)...Double(energyRange.upperBound)
+        guard bounds.contains(current) else { return current }
+        var recent = [(day: Int, value: Double)]()
+        var next = latest.offset
+        for point in history.reversed() where point.offset < latest.offset {
+            guard point.offset >= latest.offset - 28, next - point.offset <= 7 else { break }
+            let points = history.filter { ($0.offset >= point.offset - 28) && ($0.offset <= point.offset) }
+            guard let value = observation(points: points, meals: meals, end: point.offset).expenditure,
+                  bounds.contains(value) else { continue }
+            recent.append((point.offset, value))
+            next = point.offset
+        }
+        guard var estimate = recent.popLast() else { return current }
+        // A seven-day half-life gives a week of new data half the weight, regardless
+        // of whether the user weighed themselves daily or just once that week.
+        for sample in recent.reversed() + [(day: latest.offset, value: current)] {
+            let alpha = 1 - pow(0.5, Double(sample.day - estimate.day) / 7)
+            estimate = (sample.day, estimate.value + alpha * (sample.value - estimate.value))
+        }
+        return estimate.value
+    }
+
+    private static func observation(points: [WeightPoint], meals: [Int: Double], end: Int) -> CoachResult {
+        var result = CoachResult(points: points)
         // Use the longest well-covered period ending on a recent morning weigh-in.
         var series = result.points
-        if let last = series.last, last.offset >= -6 {
+        if let last = series.last, last.offset >= end - 6 {
             for index in result.points.indices {
                 let candidate = Array(result.points[index...])
                 let start = candidate[0].offset
@@ -137,37 +237,6 @@ enum Coach {
             if let intake = result.averageIntake {
                 result.expenditure = intake - slope * kcalPerKg
             }
-        }
-        if let goalWeight = settings.goalWeight, settings.goal != .maintain {
-            guard weightRange.contains(goalWeight), let last = series.last, last.offset >= -6 else {
-                result.explanation = "To check your progress toward your goal weight, add a weigh-in from the past week."
-                return result
-            }
-            let reference = result.trend.last?.kg ?? median(series.filter { $0.offset >= -6 }.map(\.kg))
-            result.goalReached = settings.goal == .lose ? reference <= goalWeight : reference >= goalWeight
-        }
-        guard let maintenance = result.expenditure ?? settings.baseline.map(Double.init) else {
-            result.explanation = "There isn't enough data yet. You can enter a starting maintenance calorie target."
-            return result
-        }
-        let goal = result.goalReached ? .maintain : settings.goal
-        guard goal == .maintain || (0.1...0.4).contains(settings.rate) else {
-            result.explanation = "Choose a rate of weight change in your goal settings."
-            return result
-        }
-        let adjustment = goal == .maintain ? 0 : settings.rate * kcalPerKg / 7
-        let capped = min(adjustment, 0.15 * maintenance)
-        let target = maintenance + (goal == .lose ? -capped : capped)
-        let limits = Double(energyRange.lowerBound)...Double(energyRange.upperBound)
-        guard limits.contains(maintenance), limits.contains(target) else {
-            result.explanation = "The estimate is outside the model's range (1,500–5,000 kcal). Check your entries and selected rate."
-            return result
-        }
-        result.target = Int((target / 10).rounded()) * 10
-        result.capped = capped < adjustment
-        result.isAdaptive = result.expenditure != nil
-        if !result.isAdaptive {
-            result.explanation = "There isn't enough data yet. Your goal uses the maintenance calories you entered."
         }
         return result
     }

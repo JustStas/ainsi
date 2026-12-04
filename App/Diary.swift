@@ -3,7 +3,7 @@ import Combine
 import Darwin
 
 // Estimated contributions for the entire original line, before Food.multiplier.
-struct FoodIngredient: Codable, Equatable {
+struct FoodIngredient: Codable, Hashable {
     var name: String
     var grams: Double?
     var kcal, protein, fat, carbs: Double
@@ -48,21 +48,37 @@ struct Food: Codable, Identifiable, Equatable {
     var millilitresPerServing: Double?
     var portionWeightEstimated: Bool?
     var portionUnit: PortionUnit?
-    // Preserve the table heading when an edit changes the name or nutrition to manual.
+    // Older diary entries stored the original heading when a pack was renamed.
     var verifiedPackName: String?
     var ingredients: [FoodIngredient]?
+    var piecesPerServing: Int?
+    // Original line totals. Published values take precedence over model estimates.
+    var quality: [String: Double]?
+    var rejectedQuality: [String]?
+    var publishedQuality: [String: Double]?
+    var plantFoods: [String]?
+    var productIngredients: String?
+    var fromRitmDevice: Bool?
 
-    var piecesPerServing: Int? {
-        guard let heading = sourceType == "verified" ? name : (sourceType == "manual" ? verifiedPackName : nil),
-              let sourceURL else { return nil }
-        let page = "https://www.mcdonalds.com/gb/en-gb/product/"
-        let product = heading.replacingOccurrences(of: "®", with: "").lowercased()
-        switch product {
-        case "20 chicken mcnuggets sharebox" where sourceURL == page + "20-chicken-mcnuggets-sharebox.html": return 20
-        case "9 piece chicken mcnuggets" where sourceURL == page + "chicken-mcnuggets-9-pieces.html": return 9
-        case "6 piece chicken mcnuggets" where sourceURL == page + "chicken-mcnuggets-6-pieces.html": return 6
-        default: return nil
-        }
+    var sourceLink: URL? {
+        guard let sourceURL, let url = URL(string: sourceURL), url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+
+    var resolvedPiecesPerServing: Int? {
+        if let piecesPerServing { return (1...1000).contains(piecesPerServing) ? piecesPerServing : nil }
+
+        // Legacy verified packs predate explicit counts. A number on its own
+        // (including a serving weight or a nutrition claim) isn't a piece count.
+        guard let heading = sourceType == "verified" ? name : (sourceType == "manual" ? verifiedPackName : nil)
+        else { return nil }
+        let words = heading.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard words.count >= 2, let count = Int(words[0]), (1...1000).contains(count),
+              ["piece", "pieces"].contains(words[1]) ||
+              (words.last?.hasSuffix("box") == true && !["g", "kg", "ml", "oz", "kcal"].contains(words[1]))
+        else { return nil }
+        return count
     }
 
     var portionDisplay: String {
@@ -70,7 +86,7 @@ struct Food: Codable, Identifiable, Equatable {
         let hasStructuredSize = servingCount != nil || gramsPerServing != nil || millilitresPerServing != nil
         if hasStructuredSize || (portionUnit != nil && unit != .percent),
            let baseline = unit.baselineQuantity(servingCount: servingCount, grams: gramsPerServing,
-                                                millilitres: millilitresPerServing, pieces: piecesPerServing) {
+                                                millilitres: millilitresPerServing, pieces: resolvedPiecesPerServing) {
             let consumed = baseline * multiplier
             if consumed.isFinite, consumed > 0 { return unit.display(consumed) }
         }
@@ -108,6 +124,8 @@ struct Food: Codable, Identifiable, Equatable {
 struct Analysis {
     var items: [Food]
     var summary: String
+    var searched = false
+    var quantityChanged = false
 }
 
 extension Array where Element == Food {
@@ -133,16 +151,24 @@ enum Day {
 enum DayLogStatus: String, Codable {
     case recorded, incomplete, notLogged, fasting, unresolved
 
+    func afterSavingFood(addingNew: Bool) -> Self {
+        if self == .incomplete || (self == .fasting && !addingNew) { return self }
+        return .recorded
+    }
+
     fileprivate var isEmptyDayDecision: Bool { self == .notLogged || self == .fasting }
 }
 
 @MainActor final class Diary: ObservableObject {
     struct State: Codable, Equatable {
+        var cloud: CloudIndex?
+        var storageID: UUID?
         var meals = [String: [Food]]()
         var weights = [String: Double]()
         var settings = CoachSettings()
         var health: HealthState?
         var dayExceptions: [String: DayLogStatus]?
+        var dayDecisions: [String: HealthDayDecision]?
         var weeklyPlan: WeeklyPlan?
         var favourites: [Food]?
 
@@ -159,6 +185,22 @@ enum DayLogStatus: String, Codable {
         }
 
         mutating func setException(_ status: DayLogStatus?, day: String) {
+            guard status != dayExceptions?[day] else { return }
+            let change = HealthDayDecision(status: status, after: dayDecisions?[day])
+            applyDecision(change, day: day)
+            guard health?.settings.shareDayLabels == true else { return }
+            let local = meals[day] ?? []
+            for item in local {
+                health?.recordFood(item, day: day, decision: change)
+            }
+            // A remote-only day can carry the label on its actual Ritm energy sample.
+            if local.isEmpty { health?.recordRemoteDecision(change, day: day) }
+        }
+
+        mutating func applyDecision(_ change: HealthDayDecision, day: String) {
+            if dayDecisions == nil { dayDecisions = [:] }
+            dayDecisions?[day] = change
+            let status = change.status
             var exceptions = dayExceptions ?? [:]
             exceptions[day] = status
             dayExceptions = exceptions.isEmpty ? nil : exceptions
@@ -168,13 +210,14 @@ enum DayLogStatus: String, Codable {
             guard let existing = dayExceptions, existing.values.contains(where: \.isEmptyDayDecision) else { return }
             let imports = nutritionImports
             let priorImports = previous.nutritionImports
+            let priorDevices = previous.health?.deviceMeals ?? [:]
             let remaining = existing.filter { day, status in
                 guard status.isEmptyDayDecision, imports[day] != nil else { return true }
                 // Only an empty day that just acquired food loses its status.
                 // Refreshing an already populated day must preserve a confirmed fast.
-                return previous.meals[day]?.isEmpty == false || priorImports[day] != nil
+                return previous.meals[day]?.isEmpty == false || priorDevices[day]?.isEmpty == false || priorImports[day] != nil
             }
-            dayExceptions = remaining.isEmpty ? nil : remaining
+            for day in existing.keys where remaining[day] == nil { setException(nil, day: day) }
         }
     }
 
@@ -183,36 +226,65 @@ enum DayLogStatus: String, Codable {
     private struct HealthDays {
         let timeZone: TimeZone
         let nutrition: [String: HealthNutrition]
+        let deviceMeals: [String: [Food]]
         let weights: [String: HealthSample]
     }
 
     private var cachedHealthDays: HealthDays?
     private var healthDays: HealthDays? {
-        guard let health = state.health, health.settings.enabled else { return nil }
+        guard let health = state.health, health.displaysData else { return nil }
         let timeZone = Day.calendar.timeZone
         if let cachedHealthDays, cachedHealthDays.timeZone == timeZone { return cachedHealthDays }
-        let days = HealthDays(timeZone: timeZone, nutrition: health.nutritionByDay, weights: health.weightsByDay)
+        let days = HealthDays(timeZone: timeZone, nutrition: health.nutritionByDay, deviceMeals: health.deviceMeals, weights: health.weightsByDay)
         cachedHealthDays = days
         return days
     }
 
     private let url: URL
-    private var readFailed = false
+    @Published private(set) var readFailed = false
+    @Published private(set) var deletedEntry: Food?
+    private var deletion: (day: String, index: Int, decision: HealthDayDecision?, status: DayLogStatus?)?
+
+    private var stateRevision: UInt64 = 0
     @Published private var state = State() {
         didSet {
-            if state.health?.settings != oldValue.health?.settings || state.health?.samples != oldValue.health?.samples {
+            stateRevision &+= 1
+            if state.health?.settings != oldValue.health?.settings || state.health?.samples != oldValue.health?.samples ||
+                state.health?.deviceSamples != oldValue.health?.deviceSamples {
                 cachedHealthDays = nil
             }
         }
     }
     @Published var error: String?
+    @Published private(set) var cloudRevision = 0
+    @Published var cloudStatus = "Checking iCloud…"
+    var cloudState: State { state }
+    func commitCloud(_ next: State) throws {
+        guard !readFailed else { throw CocoaError(.fileReadUnknown) }
+        guard next != state else { return }
+        try persist(next)
+        let pendingChanged = next.health?.pending != state.health?.pending
+        state = next
+        if pendingChanged { localRevision += 1 }
+    }
     @Published private(set) var localRevision = 0
     var localWeights: [String: Double] { state.weights }
     var weights: [String: Double] {
-        localWeights.merging(healthDays?.weights.mapValues(\.value) ?? [:]) { local, _ in local }
+        var result = localWeights
+        for (day, sample) in healthDays?.weights ?? [:] where result[day] == nil || sample.syncID != nil {
+            result[day] = sample.value
+        }
+        return result
     }
     var settings: CoachSettings { state.settings }
-    var captureDraftStore: CaptureDraftStore { CaptureDraftStore(diaryURL: url) }
+    var storageID: UUID? { state.storageID }
+    private func storageURL(_ id: UUID?) -> URL {
+        guard let id else { return url }
+        return url.deletingLastPathComponent().appendingPathComponent(".ritm-" + id.uuidString, isDirectory: true)
+            .appendingPathComponent(url.lastPathComponent)
+    }
+    var barcodeStore: BarcodeStore { BarcodeStore(diaryURL: storageURL(storageID)) }
+    var captureDraftStore: CaptureDraftStore { CaptureDraftStore(diaryURL: storageURL(storageID)) }
     var weeklyPlan: WeeklyPlan? { state.weeklyPlan }
     var favourites: [Food] { state.favourites ?? [] }
     var loggedFoods: [LoggedFood] {
@@ -220,17 +292,21 @@ enum DayLogStatus: String, Codable {
             (state.meals[day] ?? []).reversed().map { LoggedFood(day: day, food: $0) }
         }
     }
+    var hasHealthConfiguration: Bool { state.health != nil }
     var healthSettings: HealthSettings { state.health?.settings ?? HealthSettings() }
     var healthSources: [HealthSource] { state.health?.sources ?? [] }
     var healthSamples: [HealthSample] { state.health?.samples ?? [] }
     var healthPendingWrites: [HealthWrite] {
         state.health?.pending.values.sorted { $0.version < $1.version } ?? []
     }
+    func isCurrentHealthWrite(_ write: HealthWrite) -> Bool {
+        state.health?.pending[write.id]?.version == write.version
+    }
     var healthLastSync: Date? { state.health?.lastSync }
 
     var dailyCalories: [String: Double] {
         let imports = healthDays?.nutrition ?? [:]
-        let days = Set(state.meals.keys).union(imports.keys).union((state.dayExceptions ?? [:]).keys)
+        let days = Set(state.meals.keys).union((healthDays?.deviceMeals ?? [:]).keys).union(imports.keys).union((state.dayExceptions ?? [:]).keys)
         var calories = [String: Double]()
         for day in days {
             let local = foods(day)
@@ -252,7 +328,10 @@ enum DayLogStatus: String, Codable {
         return calories
     }
 
-    func foods(_ day: String) -> [Food] { state.meals[day] ?? [] }
+    func foods(_ day: String) -> [Food] {
+        let local = state.meals[day] ?? []
+        return local + (healthDays?.deviceMeals[day] ?? [])
+    }
 
     func isFavourite(_ food: Food) -> Bool {
         favouriteIndex(for: food) != nil
@@ -284,7 +363,7 @@ enum DayLogStatus: String, Codable {
         return healthDays?.nutrition[day]?.food
     }
     func healthWeightSource(_ day: String) -> String? {
-        guard localWeights[day] == nil else { return nil }
+        guard localWeights[day] == nil || healthDays?.weights[day]?.syncID != nil else { return nil }
         return healthDays?.weights[day]?.sourceName
     }
     func isHealthWeight(_ day: String) -> Bool { healthWeightSource(day) != nil }
@@ -297,30 +376,44 @@ enum DayLogStatus: String, Codable {
 
     init(url: URL = URL.documentsDirectory.appendingPathComponent("diary.json")) {
         self.url = url
+        loadDiary(initial: true)
+    }
+
+    func retryRead() {
+        guard readFailed else { return }
+        loadDiary(initial: false)
+    }
+
+    private func loadDiary(initial: Bool) {
         do {
             let saved = try JSONDecoder().decode(State.self, from: Data(contentsOf: url))
             if saved.health != nil { try Self.excludeFromBackup(url) }
             state = saved
-        } catch let e as CocoaError where e.code == .fileReadNoSuchFile {
+            readFailed = false
+            error = nil
+        } catch let e as CocoaError where initial && e.code == .fileReadNoSuchFile {
         } catch {
             readFailed = true
             self.error = "The diary couldn't be opened. Your data is still saved and editing is disabled."
         }
     }
     @discardableResult
-    private func update(_ change: (inout State) -> Void) -> Bool {
+    private func update(initializingPlan: Bool = false, _ change: (inout State) -> Void) -> Bool {
         guard !readFailed else {
-            error = "The diary is unavailable. Restart the app."
+            error = "Unlock your iPhone and retry opening the diary."
             return false
         }
         var next = state
         change(&next)
         guard next != state else { return true }
         do {
+            let portable = next.versionChanges(from: state, initializingPlan: initializingPlan)
             try persist(next)
-            let changedLocalRecords = next.meals != state.meals || next.weights != state.weights
+            let changedLocalRecords = next.meals != state.meals || next.weights != state.weights ||
+                (next.dayDecisions != state.dayDecisions && next.health?.pending != state.health?.pending)
             state = next
             if changedLocalRecords { localRevision += 1 }
+            if portable { cloudRevision += 1 }
             return true
         } catch {
             self.error = "Changes couldn't be saved. Check the available storage."
@@ -329,22 +422,34 @@ enum DayLogStatus: String, Codable {
     }
 
     private func persist(_ next: State) throws {
-        let data = try JSONEncoder().encode(next)
-        let options: Data.WritingOptions = [.atomic, .completeFileProtection]
         guard next.health != nil else {
-            try data.write(to: url, options: options)
+            try JSONEncoder().encode(next).write(to: url, options: [.atomic, .completeFileProtection])
             return
         }
+        let replacement = try Self.stage(next, at: url)
+        defer { try? FileManager.default.removeItem(at: replacement.deletingLastPathComponent()) }
+        try publish(replacement)
+    }
 
+    private nonisolated static func stage(_ next: State, at url: URL) throws -> URL {
+        let data = try JSONEncoder().encode(next)
         // Protect the replacement before publishing it at the diary path.
         let staging = url.deletingLastPathComponent().appendingPathComponent(".diary-\(UUID())", isDirectory: true)
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: staging, withIntermediateDirectories: false)
-        defer { try? fileManager.removeItem(at: staging) }
-        try Self.excludeFromBackup(staging)
-        let replacement = staging.appendingPathComponent(url.lastPathComponent)
-        try data.write(to: replacement, options: options)
-        try Self.excludeFromBackup(replacement)
+        do {
+            try Self.excludeFromBackup(staging)
+            let replacement = staging.appendingPathComponent(url.lastPathComponent)
+            try data.write(to: replacement, options: [.atomic, .completeFileProtection])
+            try Self.excludeFromBackup(replacement)
+            return replacement
+        } catch {
+            try? fileManager.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    private func publish(_ replacement: URL) throws {
         try replacement.withUnsafeFileSystemRepresentation { source in
             try url.withUnsafeFileSystemRepresentation { destination in
                 guard let source, let destination else { throw POSIXError(.EINVAL) }
@@ -355,7 +460,7 @@ enum DayLogStatus: String, Codable {
         }
     }
 
-    private static func excludeFromBackup(_ path: URL) throws {
+    private nonisolated static func excludeFromBackup(_ path: URL) throws {
         var path = path
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -377,22 +482,52 @@ enum DayLogStatus: String, Codable {
                 next.meals[source]?.removeAll { $0.id == items[0].id }
             }
             var entries = next.meals[day] ?? []
+            let previousCount = entries.count
             for item in items {
                 if let i = entries.firstIndex(where: { $0.id == item.id }) { entries[i] = item }
                 else { entries.append(item) }
             }
             next.meals[day] = entries
-            if next.dayExceptions?[day]?.isEmptyDayDecision == true { next.setException(nil, day: day) }
-            for item in items { next.health?.recordFood(item, day: day) }
+            if let decision = next.dayExceptions?[day], decision.isEmptyDayDecision,
+               decision.afterSavingFood(addingNew: entries.count > previousCount) == .recorded {
+                next.setException(nil, day: day)
+            }
+            for item in items { next.health?.recordFood(item, day: day, decision: next.dayDecisions?[day]) }
         }
     }
     func delete(_ item: Food, day: String) {
-        update { next in
-            if let saved = next.meals[day]?.first(where: { $0.id == item.id }) {
-                next.meals[day]?.removeAll { $0.id == item.id }
-                next.health?.recordFood(saved, day: day, deleted: true)
-            }
+        guard let entries = state.meals[day], let index = entries.firstIndex(where: { $0.id == item.id }) else { return }
+        let saved = entries[index]
+        let previous = (day, index, state.dayDecisions?[day], state.dayExceptions?[day])
+        guard update({ next in
+            next.meals[day]?.remove(at: index)
+            next.health?.recordFood(saved, day: day, deleted: true)
+        }) else { return }
+        deletion = previous
+        deletedEntry = saved
+    }
+
+    func forgetDeletion() {
+        deletion = nil
+        deletedEntry = nil
+    }
+
+    func undoDeletion() {
+        guard let deletedEntry, let deletion else { return }
+        guard !state.meals.values.contains(where: { $0.contains(where: { $0.id == deletedEntry.id }) }) else {
+            forgetDeletion()
+            return
         }
+        let day = deletion.day
+        if update({ next in
+            let index = min(deletion.index, next.meals[day]?.count ?? 0)
+            next.meals[day, default: []].insert(deletedEntry, at: index)
+            // Never roll back a day decision made after deletion.
+            if next.dayDecisions?[day] == deletion.decision {
+                next.setException(deletion.status, day: day)
+            }
+            next.health?.recordFood(deletedEntry, day: day, decision: next.dayDecisions?[day])
+        }) { forgetDeletion() }
     }
 
     func setLogStatus(_ status: DayLogStatus?, day: String, overridingFood: Bool = false) {
@@ -417,11 +552,15 @@ enum DayLogStatus: String, Codable {
         case .notLogged, .fasting, .unresolved: break
         }
     }
-    func setWeight(_ value: Double?, day: String) {
-        update {
+    func setWeight(_ value: Double?, day: String, explicitlyReplacing: Bool = false) {
+        // Re-saving an unchanged local field must not supersede a newer Health value.
+        if !explicitlyReplacing, value == state.weights[day] || value == weights[day] { return }
+        let replacingRemoteOnly = explicitlyReplacing && value == state.weights[day] && value != weights[day]
+        let saved = update {
             $0.weights[day] = value
             $0.health?.recordWeight(value, day: day)
         }
+        if saved && replacingRemoteOnly { localRevision += 1 }
     }
     @discardableResult
     func preparePlan(today: String) -> Bool {
@@ -436,7 +575,7 @@ enum DayLogStatus: String, Codable {
             plan.setTargets(targets, on: today)
         }
         plan.didSetFibreDefault = true
-        return update { next in
+        return update(initializingPlan: true) { next in
             next.weeklyPlan = plan
             next.settings.macroTargets = targets.macros
             next.settings.reviewWeekday = resolvedWeekday(settings, today: today)
@@ -478,7 +617,7 @@ enum DayLogStatus: String, Codable {
                 macroMessage = "Protein uses your latest 7-day average weight. Other macro targets stay the same."
             }
         }
-        if canAdapt, let target = coach.target, current.calories != target {
+        if (canAdapt || coach.goalReached), let target = coach.target, current.calories != target {
             suggested.calories = target
             let adapted = WeeklyPlan.adaptingMacros(suggested.macros, to: target)
             suggested.macros = adapted.macros
@@ -639,16 +778,56 @@ enum DayLogStatus: String, Codable {
             var health = next.health ?? HealthState()
             let oldSettings = health.settings
             health.settings = value
-            if value.enabled, value.writeNutrition, !oldSettings.enabled || !oldSettings.writeNutrition {
+            if value.enabled { health.reconnect() }
+            if !value.shareDayLabels { health.forgetRemoteChanges() }
+            if !value.syncRitm {
+                health.deviceSamples = nil
+                health.deviceSnapshotDate = nil
+            }
+            let exportChanged = !oldSettings.enabled || !oldSettings.writeNutrition ||
+                oldSettings.syncRitm != value.syncRitm || oldSettings.shareDayLabels != value.shareDayLabels
+            if value.enabled, value.writeNutrition, exportChanged {
                 for (day, meals) in next.meals {
-                    for food in meals { health.recordFood(food, day: day) }
+                    if next.dayDecisions?[day] == nil, let status = next.dayExceptions?[day] {
+                        next.applyDecision(HealthDayDecision(status: status, after: nil), day: day)
+                    }
+                    for food in meals { health.recordFood(food, day: day, decision: next.dayDecisions?[day]) }
                 }
             }
             if value.enabled, value.writeWeight, !oldSettings.enabled || !oldSettings.writeWeight {
-                for (day, weight) in next.weights { health.recordWeight(weight, day: day) }
+                let remote = health.weightsByDay
+                for (day, weight) in next.weights where remote[day]?.syncID == nil {
+                    health.recordWeight(weight, day: day)
+                }
             }
             next.health = health
             next.clearEmptyDayDecisionsForImports(previous: state)
+        }
+    }
+
+    @discardableResult
+    func applyRitmSnapshot(_ samples: [HealthSample], at date: Date) -> Bool {
+        update { next in
+            guard var health = next.health, health.settings.enabled, health.settings.syncRitm else { return }
+            guard health.deviceSnapshotDate.map({ $0 <= date }) ?? true else { return }
+            let priorDays = health.deviceMeals
+            let local = Set(next.meals.values.joined().map { "food." + $0.id.uuidString + ".energy" })
+            let index = next.cloud
+            let visible = samples.filter { !local.contains($0.syncID ?? "") && (index?.owner == nil || index?.owns($0) != true) }
+            health.replaceDeviceSamples(visible, at: date)
+            var labelled = Set<String>()
+            for sample in samples where health.settings.shareDayLabels && health.settings.readNutrition && sample.metric == .energy {
+                guard let meal = sample.meal, let change = meal.decision,
+                      change.isValid, sample.syncVersion.map({ $0 > 0 }) == true,
+                      Day.key(Day.date(meal.day)) == meal.day else { continue }
+                labelled.insert(meal.day)
+                guard change.isNewer(than: next.dayDecisions?[meal.day]) else { continue }
+                next.applyDecision(change, day: meal.day)
+            }
+            next.health = health
+            for day in health.deviceMeals.keys where priorDays[day] == nil && next.meals[day]?.isEmpty != false && !labelled.contains(day) {
+                if next.dayExceptions?[day]?.isEmptyDayDecision == true { next.setException(nil, day: day) }
+            }
         }
     }
 
@@ -665,7 +844,43 @@ enum DayLogStatus: String, Codable {
 
     @discardableResult
     func acknowledgeHealthWrite(_ write: HealthWrite) -> Bool {
-        update { $0.health?.acknowledge(write) }
+        acknowledgeHealthWrites([write])
+    }
+
+    @discardableResult
+    func acknowledgeHealthWrites(_ writes: [HealthWrite]) -> Bool {
+        guard !writes.isEmpty else { return true }
+        return update { next in
+            for write in writes { next.health?.acknowledge(write) }
+        }
+    }
+
+    // The only main-actor file operation on the normal batch path is the atomic rename.
+    // If a user edits while encoding, rebase the acknowledgements on the new state.
+    static let healthBatchSize = 256
+    func persistHealthBatch(_ writes: [HealthWrite]) async -> Bool {
+        guard !writes.isEmpty else { return true }
+        guard !readFailed, state.health != nil else { return false }
+        for _ in 0..<2 {
+            let revision = stateRevision
+            let snapshot = state
+            do {
+                let (next, replacement) = try await Task.detached(priority: .utility) { [url] in
+                    var next = snapshot
+                    for write in writes { next.health?.acknowledge(write) }
+                    return (next, try Self.stage(next, at: url))
+                }.value
+                defer { try? FileManager.default.removeItem(at: replacement.deletingLastPathComponent()) }
+                guard stateRevision == revision else { continue }
+                try publish(replacement)
+                state = next
+                return true
+            } catch {
+                self.error = "Changes couldn't be saved. Check the available storage."
+                return false
+            }
+        }
+        return acknowledgeHealthWrites(writes)
     }
 
     @discardableResult

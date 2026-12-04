@@ -14,7 +14,7 @@ struct FoodCorrection: Encodable {
 struct FoodDraft: Identifiable, Codable, Equatable {
     let original: Food
     var id: UUID { original.id }
-    // Absent in older drafts. Require an explicit choice for newly scanned orders.
+    // A non-nil flag keeps order controls visible even after removing rows.
     var isExcluded: Bool?
     // Stored only while reviewing a meal. Never copied into diary or Health records.
     private(set) var correctionComments: [String]?
@@ -29,10 +29,81 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     // A nil override preserves the source. An empty override clears its value.
     private var sugarsEdit: String?
     private var saturatedFatEdit: String?
+    private var qualityEdits: [String: String]?
+    private var discardIngredients: Bool?
+
+    // Published values (including explicit zero) take precedence during enrichment.
+    // Keep estimates separate so opening the editor never confirms a model guess.
+    subscript(quality key: MealSchema.QualityKey) -> String {
+        get { qualityEdits?[key.rawValue] ?? Self.format(original.publishedQuality?[key.rawValue]) }
+        set {
+            let field = key.rawValue
+            var edits = qualityEdits ?? [:]
+            edits[field] = newValue == Self.format(original.publishedQuality?[field]) ? nil : newValue
+            qualityEdits = edits.isEmpty ? nil : edits
+        }
+    }
+
+    var removeIngredients: Bool {
+        get { discardIngredients == true }
+        set { discardIngredients = newValue ? true : nil }
+    }
+
+    var recipeNutritionChanged: Bool {
+        number(kcal, preserving: original.kcal) != original.kcal ||
+        number(protein, preserving: original.protein) != original.protein ||
+        number(fat, preserving: original.fat) != original.fat ||
+        number(carbs, preserving: original.carbs) != original.carbs ||
+        number(fiber, preserving: original.fiber) != original.fiber
+    }
+
+    var nutrientConflict: String? {
+        if let saturated = number(saturatedFat, preserving: original.saturatedFat),
+           let total = number(fat, preserving: original.fat), saturated > total + 1e-8 {
+            return "Saturated fat exceeds total fat. Check both amounts in More nutrients and Fat."
+        }
+        if let free = number(self[quality: .freeSugarsG], preserving: original.publishedQuality?["freeSugarsG"]) {
+            if let total = number(sugars, preserving: original.sugars), free > total + 1e-8 {
+                return "Free sugars exceed total sugars. Check both in More nutrients."
+            }
+            if let total = number(carbs, preserving: original.carbs), free > total + 1e-8 {
+                return "Free sugars exceed carbs. Check Free sugars in More nutrients or adjust Carbs."
+            }
+        }
+        return nil
+    }
+
     private enum SaltEdit: Codable, Equatable {
         case grams(String), sodiumMg(String)
     }
     private var saltEdit: SaltEdit?
+    var needsQualityEstimate: Bool {
+        guard let food, food.sourceType != "apple_health" else { return false }
+        return food.quality == nil || food.rejectedQuality?.isEmpty == false || food.protein == nil || food.carbs == nil || food.fat == nil
+    }
+
+    var canFillMissingNutrients: Bool {
+        guard let food, food.sourceType != "apple_health" else { return false }
+        return needsQualityEstimate || food.fiber == nil
+    }
+
+    // A change in how much was eaten doesn't change the original serving
+    // analysed by ChatGPT. Discard the response if the recipe itself changed.
+    func enriched(with result: Food, requestedFor snapshot: FoodDraft) -> FoodDraft? {
+        guard var current = food, let requested = snapshot.food, result.id == id,
+              result.quality != nil, canFillMissingNutrients else { return nil }
+        current.multiplier = requested.multiplier
+        current.portionUnit = requested.portionUnit
+        guard current == requested else { return nil }
+        var updated = FoodDraft(result)
+        updated.unit = unit
+        updated.quantity = quantity
+        updated.convertedAmount = convertedAmount
+        updated.isExcluded = isExcluded
+        updated.correctionComments = correctionComments
+        return updated
+    }
+
     var sugars: String {
         get { sugarsEdit ?? Self.format(original.sugars) }
         set { sugarsEdit = newValue == Self.format(original.sugars) ? nil : newValue }
@@ -106,7 +177,7 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         let preferred = item.portionUnit ?? .serving
         let selection = [preferred, .serving, .percent].lazy.compactMap { unit -> (PortionUnit, Double)? in
             guard let baseline = unit.baselineQuantity(servingCount: item.servingCount, grams: item.gramsPerServing,
-                                                       millilitres: item.millilitresPerServing, pieces: item.piecesPerServing),
+                                                       millilitres: item.millilitresPerServing, pieces: item.resolvedPiecesPerServing),
                   (baseline * item.multiplier).isFinite else { return nil }
             return (unit, baseline)
         }.first ?? (.percent, 100)
@@ -139,7 +210,7 @@ struct FoodDraft: Identifiable, Codable, Equatable {
             if item.restaurant.isEmpty { item.restaurant = restaurant }
             var draft = FoodDraft(item)
             draft.correctionComments = []
-            if items.count >= 3 { draft.isExcluded = true }
+            if items.count >= 3 { draft.isExcluded = false }
             return draft
         }
     }
@@ -151,12 +222,44 @@ struct FoodDraft: Identifiable, Codable, Equatable {
                               previousComments: correctionComments ?? [], summary: summary)
     }
 
-    func corrected(with result: Food, request: FoodCorrection) -> FoodDraft? {
+    func ingredientChanges(from previous: FoodDraft) -> [String] {
+        guard let old = previous.original.ingredients, var remaining = original.ingredients else { return [] }
+        var removed = [String]()
+        var changed = [String]()
+        for row in old {
+            guard let index = remaining.firstIndex(where: { $0.name.caseInsensitiveCompare(row.name) == .orderedSame }) else {
+                removed.append("Removed " + row.name)
+                continue
+            }
+            let update = remaining.remove(at: index)
+            guard let oldGrams = row.grams, let newGrams = update.grams else { continue }
+            let before = (oldGrams * (previous.consumedMultiplier ?? 1)).formatted(.number.precision(.fractionLength(0...1)))
+            let after = (newGrams * (consumedMultiplier ?? 1)).formatted(.number.precision(.fractionLength(0...1)))
+            if before != after { changed.append(update.name + " " + before + " → " + after + " g") }
+        }
+        return removed + remaining.map { "Added " + $0.name } + changed
+    }
+
+    func corrected(with result: Food, request: FoodCorrection, quantityChanged: Bool = false) -> FoodDraft? {
         guard correctionInput == request.current, request.previousComments == (correctionComments ?? []),
               request.current.ingredients == nil || result.ingredients?.isEmpty == false else { return nil }
         var item = result
         item.id = id
         item.multiplier = request.current.multiplier
+        let current = request.current
+        if quantityChanged {
+            item.servingCount = item.servingCount ?? current.servingCount
+            item.piecesPerServing = item.piecesPerServing ?? current.resolvedPiecesPerServing
+        } else {
+            item.servingCount = current.servingCount ?? item.servingCount
+            item.piecesPerServing = current.resolvedPiecesPerServing ?? item.piecesPerServing
+        }
+        let keepMeasurements = !quantityChanged && (current.gramsPerServing != nil || current.millilitresPerServing != nil)
+        if keepMeasurements || (item.gramsPerServing == nil && item.millilitresPerServing == nil) {
+            item.gramsPerServing = request.current.gramsPerServing
+            item.millilitresPerServing = request.current.millilitresPerServing
+            item.portionWeightEstimated = request.current.portionWeightEstimated
+        }
         item.portionUnit = unit
         if item.restaurant.isEmpty { item.restaurant = request.current.restaurant }
         var updated = FoodDraft(item)
@@ -192,7 +295,7 @@ struct FoodDraft: Identifiable, Codable, Equatable {
 
     private func baselineQuantity(for unit: PortionUnit) -> Double? {
         unit.baselineQuantity(servingCount: original.servingCount, grams: servingMass, millilitres: servingVolume,
-                              pieces: unit == .piece ? original.piecesPerServing : nil)
+                              pieces: unit == .piece ? original.resolvedPiecesPerServing : nil)
     }
 
     var availableUnits: [PortionUnit] {
@@ -247,6 +350,10 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         guard [sugars, saturatedFat].allSatisfy({
             trimmed($0).isEmpty || number($0, limit: 10_000) != nil
         }) else { return "Check total sugars and saturated fat in More nutrients." }
+        if let qualityEdits, qualityEdits.values.contains(where: {
+            !trimmed($0).isEmpty && number($0, limit: 10_000) == nil
+        }) { return "Enter a value between 0 and 10,000 in More nutrients or leave it blank." }
+        if let nutrientConflict { return nutrientConflict }
         if !trimmed(sodium).isEmpty || !trimmed(salt).isEmpty {
             guard let sodiumMg, (0...4_000_000).contains(sodiumMg) else {
                 return "Check salt or sodium in More nutrients."
@@ -282,10 +389,23 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         item.sugars = number(sugars, limit: 10_000, preserving: original.sugars)
         item.saturatedFat = number(saturatedFat, limit: 10_000, preserving: original.saturatedFat)
         item.sodium = sodiumMg
-        if item != original {
-            if original.sourceType == "verified", original.piecesPerServing != nil {
-                item.verifiedPackName = original.name
+        if removeIngredients || recipeNutritionChanged { item.ingredients = nil }
+        if let qualityEdits {
+            var published = original.publishedQuality ?? [:]
+            var rejected = Set(original.rejectedQuality ?? [])
+            for (field, input) in qualityEdits {
+                published[field] = number(input, limit: 10_000)
+                item.quality?[field] = nil
+                // An analysed food otherwise treats an omitted key as zero.
+                if published[field] == nil && item.quality != nil { rejected.insert(field) }
             }
+            item.publishedQuality = published.isEmpty ? nil : published
+            item.rejectedQuality = rejected.isEmpty ? nil : rejected.sorted()
+        }
+        item.revalidateQuality()
+        if item != original {
+            item.piecesPerServing = original.resolvedPiecesPerServing
+            item.verifiedPackName = nil
             item.sourceType = "manual"
             item.estimatedFields = original.unchangedEstimatedFields(in: item)
             if original.sourceType != "manual" && !original.note.isEmpty {

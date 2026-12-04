@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import Vision
 import XCTest
@@ -7,6 +8,64 @@ import XCTest
 final class CaptureDraftTests: XCTestCase {
     private let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var store: CaptureDraftStore { CaptureDraftStore(diaryURL: url) }
+
+    func testParkingOldDraftPreservesPhotosAndProtectsCurrentDraft() throws {
+        defer { try? store.clear() }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
+        let photo = CapturePhoto(image: image)
+        let old = CaptureDraft(day: "2026-12-01", note: "Breakfast", photoIDs: [photo.id])
+        try store.save(old, photos: [photo])
+        let saved = try store.park()
+        defer { try? saved.clear() }
+        XCTAssertNil(try store.load())
+        XCTAssertEqual(try store.parked().map(\.directory.lastPathComponent), [saved.directory.lastPathComponent])
+        XCTAssertEqual(try saved.photos(for: old).first?.jpeg, photo.jpeg)
+        let fresh = CaptureDraft(day: "2026-12-02", note: "Lunch")
+        try store.save(fresh, photos: [])
+        XCTAssertThrowsError(try store.restore(saved))
+        XCTAssertEqual(try store.load(), fresh)
+        try store.clear()
+        try store.restore(saved)
+        XCTAssertEqual(try store.load(), old)
+        XCTAssertEqual(try store.photos(for: old).first?.jpeg, photo.jpeg)
+        XCTAssertTrue(try store.parked().isEmpty)
+    }
+
+    func testDamagedDraftCanBeKeptWhileStartingNewMeal() throws {
+        defer { try? store.clear() }
+        try store.save(CaptureDraft(day: "2026-12-01", note: "Toast"), photos: [])
+        try Data("broken".utf8).write(to: store.directory.appendingPathComponent("draft.json"))
+        let saved = try store.park()
+        defer { try? saved.clear() }
+        try store.save(CaptureDraft(day: "2026-12-02", note: "Other"), photos: [])
+        XCTAssertEqual(try store.load()?.note, "Other")
+        XCTAssertThrowsError(try saved.load())
+        XCTAssertEqual(try store.parked().count, 1)
+    }
+
+    func testSessionDatesProtectEnteredContentAndFollowUnpinnedDay() {
+        var session = CaptureSession()
+        XCTAssertEqual(session.destination(for: "2026-12-01"), "2026-12-01")
+        XCTAssertEqual(session.destination(for: "2026-12-02"), "2026-12-02")
+        session.select("2026-12-01")
+        session.record(CaptureDraft(day: "2026-12-01"))
+        XCTAssertEqual(session.destination(for: "2026-12-02"), "2026-12-01")
+        session = CaptureSession()
+        session.record(CaptureDraft(day: "2026-12-01", note: "Dinner"))
+        XCTAssertEqual(session.destination(for: "2026-12-02"), "2026-12-01")
+        session.record(CaptureDraft(day: "2026-12-01"))
+        XCTAssertEqual(session.destination(for: "2026-12-02"), "2026-12-02")
+    }
+
+    func testBarcodeLabelDraftIsIsolatedAndRejectsUntrustedCode() throws {
+        let label = try store.label(for: "4006381333931")
+        defer { try? label.clear() }
+        XCTAssertThrowsError(try store.label(for: "../test"))
+        try label.save(CaptureDraft(day: "2026-12-01", note: "Label"), photos: [])
+        XCTAssertEqual(try label.load()?.note, "Label")
+        XCTAssertNil(try store.load())
+        XCTAssertTrue(try store.parked().isEmpty)
+    }
 
     func testReviewRestoresDateProvenanceConversionsAndUnfinishedEdits() throws {
         defer { try? store.clear() }
@@ -180,4 +239,85 @@ final class ReceiptPrivacyTests: XCTestCase {
         }
     }
     #endif
+}
+
+extension CaptureDraftTests {
+    func testEditorBindingSurvivesReorderRemovalAndPostSaveReset() {
+        let first = FoodDraft(Food(name: "Noodles", kcal: 800))
+        let second = FoodDraft(Food(name: "Soup", kcal: 100))
+        var session = CaptureSession()
+        session.drafts = [first, second]
+        let drafts = Binding(get: { session.drafts }, set: { session.drafts = $0 })
+        let field = drafts.editor(for: first).quantity
+        session.drafts.swapAt(0, 1)
+        field.wrappedValue = "0,4"
+        XCTAssertEqual(session.drafts[1].quantity, "0,4")
+        session.drafts.removeLast()
+        field.wrappedValue = "2"
+        XCTAssertEqual(session.drafts, [second])
+        session = CaptureSession()
+        XCTAssertEqual(field.wrappedValue, first.quantity)
+        field.wrappedValue = "0"
+        XCTAssertTrue(session.drafts.isEmpty)
+    }
+}
+
+extension CaptureDraftTests {
+    func testCloudDraftsRestoreActiveParkedAndLabelTextButKeepPhotosLocal() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = CaptureDraftStore(diaryURL: root.appendingPathComponent("a"))
+        let target = CaptureDraftStore(diaryURL: root.appendingPathComponent("b"))
+        XCTAssertTrue(try source.cloudEntries().isEmpty)
+        let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10)).image { _ in })
+        let draft = CaptureDraft(day: "2026-12-01", note: "Breakfast", photoIDs: [photo.id])
+        try source.save(draft, photos: [photo])
+        try source.park()
+        try source.save(draft, photos: [photo])
+        try source.label(for: "4006381333931").save(draft, photos: [photo])
+        let entries = try source.cloudEntries()
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(try source.cloudEntries(), entries)
+        let unexpected = expectation(forNotification: .init("RitmSidecarChanged"), object: nil)
+        unexpected.isInverted = true
+        try target.applyCloudEntries(entries)
+        var portable = draft
+        portable.photoIDs = []
+        for bytes in entries.values {
+            XCTAssertNil(bytes.range(of: photo.jpeg.base64EncodedData()))
+            XCTAssertNil(bytes.range(of: Data(photo.id.uuidString.utf8)))
+        }
+        XCTAssertEqual(try source.photos(for: draft).first?.jpeg, photo.jpeg)
+        XCTAssertEqual(try target.load(), portable)
+        XCTAssertTrue(try target.photos(for: draft).isEmpty)
+        XCTAssertEqual(try target.label(for: "4006381333931").load(), portable)
+        XCTAssertEqual(try target.parked().first?.load(), portable)
+        XCTAssertEqual(try target.cloudEntries(), entries)
+        XCTAssertThrowsError(try target.applyCloudEntries(["../bad": try XCTUnwrap(entries.values.first)]))
+        XCTAssertThrowsError(try target.applyCloudEntries(["current": Data([0])]))
+        XCTAssertEqual(try target.cloudEntries(), entries)
+        try target.applyCloudEntries([:])
+        XCTAssertTrue(try target.cloudEntries().isEmpty)
+        wait(for: [unexpected], timeout: 0.05)
+    }
+}
+
+extension CaptureDraftTests {
+    func testPhotoOnlyDraftSurvivesIncomingUnrelatedMeal() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = CaptureDraftStore(diaryURL: root.appendingPathComponent("local"))
+        let remote = CaptureDraftStore(diaryURL: root.appendingPathComponent("remote"))
+        let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 10, height: 10)).image { _ in })
+        let draft = CaptureDraft(day: "2026-12-01", photoIDs: [photo.id])
+        try local.save(draft, photos: [photo])
+        XCTAssertTrue(try local.cloudEntries().isEmpty)
+        try remote.save(CaptureDraft(day: draft.day, note: "Tea"), photos: [])
+        try local.applyCloudEntries(remote.cloudEntries())
+        XCTAssertEqual(try local.load()?.note, "Tea")
+        XCTAssertTrue(try local.photos(for: draft).isEmpty)
+        let saved = try XCTUnwrap(local.parked().first)
+        XCTAssertEqual(try saved.photos(for: draft).first?.jpeg, photo.jpeg)
+        XCTAssertEqual(try local.cloudEntries(), try remote.cloudEntries())
+    }
 }

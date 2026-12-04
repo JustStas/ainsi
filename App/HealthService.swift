@@ -19,18 +19,43 @@ enum HealthWritePermission {
     var ownSourceID: String { get }
     func requestAuthorization(toShare: Set<HealthMetric>, read: Set<HealthMetric>) async throws
     func writePermission(for metric: HealthMetric) -> HealthWritePermission
+    func changes(for metrics: Set<HealthMetric>) -> AsyncStream<Void>
     func readSamples(for metrics: Set<HealthMetric>, from start: Date, through end: Date) async throws -> [HealthSample]
+    func readRitmSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample]
     func write(_ write: HealthWrite) async throws
+}
+
+extension HealthBackend {
+    func readRitmSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample] {
+        try await readSamples(for: metrics, from: .distantPast, through: end)
+    }
+}
+
+private extension HealthSample {
+    var hasRitmIdentity: Bool {
+        guard let syncID, let syncVersion, syncVersion > 0, syncVersion < Int.max,
+              metric.accepts(value) else { return false }
+        let parts = syncID.split(separator: ".", omittingEmptySubsequences: false)
+        if metric == .weight {
+            guard parts.count == 2, parts[0] == "weight", parts[1].utf8.count == 10 else { return false }
+            let day = String(parts[1])
+            return Day.key(Day.date(day)) == day
+        }
+        return parts.count == 3 && parts[0] == "food" && parts[2] == metric.rawValue &&
+               UUID(uuidString: String(parts[1])) != nil
+    }
 }
 
 @MainActor final class HealthService: ObservableObject {
     @Published private(set) var isSyncing = false
+    @Published private(set) var needsWriteAccess = false
     @Published private(set) var error: String?
     @Published private(set) var writeStatus: [HealthMetric: String] = [:]
 
     private let backend: any HealthBackend
     private var requestingPermissions = false
     private var needsSync = false
+    private var needsWrites = false
 
     var available: Bool { backend.available }
 
@@ -38,13 +63,25 @@ enum HealthWritePermission {
         self.backend = backend ?? AppleHealthBackend()
     }
 
+    // Absence of a configuration is distinct from deliberately turning sync off.
+    func startAutomatically(_ diary: Diary) async {
+        guard available, !diary.readFailed else { return }
+        if diary.hasHealthConfiguration {
+            await synchronize(diary)
+            return
+        }
+        var settings = HealthSettings()
+        settings.syncRitm = true
+        await requestPermissions(diary, applying: settings)
+    }
+
     func connect(_ diary: Diary) async {
         await requestPermissions(diary)
     }
 
-    func requestPermissions(_ diary: Diary) async {
+    func requestPermissions(_ diary: Diary, applying proposed: HealthSettings? = nil) async {
         guard available, !requestingPermissions else { return }
-        let settings = diary.healthSettings
+        let settings = proposed ?? diary.healthSettings
         let toShare = writeMetrics(settings)
         let read = readMetrics(settings)
         guard !toShare.isEmpty || !read.isEmpty else {
@@ -63,11 +100,11 @@ enum HealthWritePermission {
         }
         requestingPermissions = false
 
-        if !settings.enabled {
-            var current = diary.healthSettings
+        if proposed != nil || !settings.enabled {
+            var current = proposed ?? diary.healthSettings
             current.enabled = true
             diary.setHealthSettings(current)
-            guard diary.healthSettings.enabled else {
+            guard diary.healthSettings == current else {
                 error = "Could not save Apple Health settings."
                 return
             }
@@ -75,8 +112,33 @@ enum HealthWritePermission {
         await synchronize(diary)
     }
 
+    // SwiftUI cancels this task when the diary's Health settings change.
+    func observeChanges(_ diary: Diary) async {
+        let settings = diary.healthSettings
+        let metrics = readMetrics(settings)
+        guard available, settings.enabled, !metrics.isEmpty, !Task.isCancelled else { return }
+        var pending: Task<Void, Never>?
+        defer { pending?.cancel() }
+        for await _ in backend.changes(for: metrics) {
+            guard !Task.isCancelled, settings == diary.healthSettings else { return }
+            pending?.cancel()
+            pending = Task {
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                guard !Task.isCancelled, settings == diary.healthSettings else { return }
+                // Don't cancel a running refresh when the next notification arrives.
+                pending = nil
+                await synchronize(diary, includeWrites: false)
+            }
+        }
+    }
+
     func synchronize(_ diary: Diary) async {
+        await synchronize(diary, includeWrites: true)
+    }
+
+    private func synchronize(_ diary: Diary, includeWrites: Bool) async {
         guard available, diary.healthSettings.enabled, !requestingPermissions else { return }
+        needsWrites = needsWrites || includeWrites
         if isSyncing {
             needsSync = true
             return
@@ -85,36 +147,84 @@ enum HealthWritePermission {
         defer { isSyncing = false }
         repeat {
             needsSync = false
-            await synchronizeOnce(diary)
+            let send = needsWrites
+            needsWrites = false
+            await synchronizeOnce(diary, includeWrites: send)
         } while needsSync && diary.healthSettings.enabled && !requestingPermissions
     }
 
-    private func synchronizeOnce(_ diary: Diary) async {
+    private func synchronizeOnce(_ diary: Diary, includeWrites: Bool) async {
         let permissions = Dictionary(uniqueKeysWithValues: HealthMetric.allCases.map {
             ($0, backend.writePermission(for: $0))
         })
         writeStatus = permissions.mapValues(\.label)
+        needsWriteAccess = writeMetrics(diary.healthSettings).contains { permissions[$0] == .denied }
 
         var writeFailed = false
         var writeBlocked = false
-        for write in diary.healthPendingWrites {
+        var acknowledged = [HealthWrite]()
+        func flush() async {
+            if await !diary.persistHealthBatch(acknowledged) { writeFailed = true }
+            acknowledged.removeAll(keepingCapacity: true)
+        }
+        // HealthKit also reports our own saves. Notifications only refresh the
+        // snapshots, so an echo cannot retry a failed or unacknowledged write.
+        let queued = includeWrites ? diary.healthPendingWrites : []
+        var remoteEnergy: [HealthSample]?
+        for write in queued {
             let settings = diary.healthSettings
-            guard settings.enabled, !requestingPermissions else { return }
+            guard settings.enabled, !requestingPermissions, !Task.isCancelled else { break }
+            if acknowledged.count >= Diary.healthBatchSize {
+                await flush()
+                guard diary.healthSettings == settings, !requestingPermissions, !Task.isCancelled else { break }
+            }
+            guard diary.isCurrentHealthWrite(write) else { continue }
             guard writeMetrics(settings).contains(write.metric) else { continue }
             guard permissions[write.metric] == .authorized else {
                 writeBlocked = true
                 continue
             }
             do {
-                try await backend.write(write)
-                if !diary.acknowledgeHealthWrite(write) { writeFailed = true }
+                var outbound = write
+                if let base = write.remoteBaseVersion {
+                    guard settings.shareDayLabels else { continue }
+                    if remoteEnergy == nil {
+                        remoteEnergy = try await backend.readRitmSamples(for: [.energy], through: .now)
+                    }
+                    guard diary.healthSettings == settings, diary.isCurrentHealthWrite(write) else { continue }
+                    // Never restore a deleted meal or send stale quantities just to change its label.
+                    let latest = remoteEnergy?.filter {
+                        $0.sourceID == backend.ownSourceID && $0.syncID == write.id && $0.metric == .energy
+                    }.max { ($0.syncVersion ?? 0) < ($1.syncVersion ?? 0) }
+                    if let version = latest?.syncVersion, version < base {
+                        // A lagging mirror cannot confirm or supersede this decision.
+                        writeFailed = true
+                        continue
+                    }
+                    guard let latest, let version = latest.syncVersion, version < Int.max / 2,
+                          var meal = latest.meal, meal.day == write.meal?.day,
+                          let decision = write.meal?.decision, decision.isNewer(than: meal.decision) else {
+                        acknowledged.append(write)
+                        continue
+                    }
+                    // A newer portion may have arrived while this phone was offline.
+                    // Only overlay the decision, preserving every live meal field.
+                    meal.decision = decision
+                    outbound = HealthWrite(id: write.id, metric: .energy, value: latest.value, date: latest.date,
+                                           version: max(version + 1, write.version), meal: meal)
+                }
+                if !settings.syncRitm || write.metric != .energy { outbound.meal = nil }
+                if !settings.shareDayLabels { outbound.meal?.decision = nil }
+                try await backend.write(outbound)
+                acknowledged.append(write)
             } catch {
                 writeFailed = true
             }
         }
 
+        await flush()
         let settings = diary.healthSettings
-        guard settings.enabled, !requestingPermissions else { return }
+        guard settings.enabled, !requestingPermissions, !Task.isCancelled else { return }
         let now = Date.now
         let metrics = readMetrics(settings)
         var readFailed = false
@@ -140,9 +250,34 @@ enum HealthWritePermission {
             } catch {
                 readFailed = true
             }
+            if diary.healthSettings.enabled && diary.healthSettings.syncRitm && !requestingPermissions {
+                guard readMetrics(diary.healthSettings) == metrics else {
+                    needsSync = true
+                    return
+                }
+                do {
+                    let history = try await backend.readRitmSamples(for: metrics, through: now)
+                    let current = diary.healthSettings
+                    guard current.enabled, !requestingPermissions else { return }
+                    guard current.syncRitm, readMetrics(current) == metrics else {
+                        needsSync = true
+                        return
+                    }
+                    let source = backend.ownSourceID
+                    let own = history.filter {
+                        $0.sourceID == source && metrics.contains($0.metric) && $0.date <= now &&
+                        $0.date.timeIntervalSinceReferenceDate.isFinite && $0.hasRitmIdentity
+                    }
+                    if !diary.applyRitmSnapshot(own, at: now) { cacheFailed = true }
+                } catch {
+                    readFailed = true
+                }
+            }
         }
 
         guard diary.healthSettings.enabled, !requestingPermissions else { return }
+        // A read-only refresh cannot certify a pending export or clear its error.
+        if !includeWrites, !diary.healthPendingWrites.isEmpty, !readFailed, !cacheFailed { return }
         switch (readFailed, writeFailed, cacheFailed) {
         case (true, true, _):
             error = "Could not import Apple Health data or send some entries. Try syncing again."
@@ -175,9 +310,22 @@ enum HealthWritePermission {
 }
 
 @MainActor private final class AppleHealthBackend: HealthBackend {
+    private static let mealKey = "local.ration.Ritm.meal.v1"
     private lazy var store = HKHealthStore()
     var available: Bool { HKHealthStore.isHealthDataAvailable() }
     var ownSourceID: String { HKSource.default().bundleIdentifier }
+
+    func changes(for metrics: Set<HealthMetric>) -> AsyncStream<Void> {
+        let descriptors = metrics.map { HKQueryDescriptor(sampleType: $0.quantityType, predicate: nil) }
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let query = HKObserverQuery(queryDescriptors: descriptors) { _, _, completion, error in
+            defer { completion() }
+            if error == nil { continuation.yield(()) }
+        }
+        continuation.onTermination = { [store] _ in store.stop(query) }
+        store.execute(query)
+        return stream
+    }
 
     func requestAuthorization(toShare: Set<HealthMetric>, read: Set<HealthMetric>) async throws {
         let shareTypes = Set<HKSampleType>(toShare.map(\.quantityType))
@@ -196,6 +344,20 @@ enum HealthWritePermission {
 
     func readSamples(for metrics: Set<HealthMetric>, from start: Date, through end: Date) async throws -> [HealthSample] {
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        return try await samples(for: metrics, matching: predicate, withIdentity: false)
+    }
+
+    func readRitmSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample] {
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            HKQuery.predicateForObjects(from: HKSource.default()),
+            HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier),
+            HKQuery.predicateForSamples(withStart: nil, end: end, options: .strictStartDate)
+        ])
+        return try await samples(for: metrics, matching: predicate, withIdentity: true)
+    }
+
+    private func samples(for metrics: Set<HealthMetric>, matching predicate: NSPredicate,
+                         withIdentity: Bool) async throws -> [HealthSample] {
         var imported: [HealthSample] = []
         for metric in HealthMetric.allCases where metrics.contains(metric) {
             let query = HKSampleQueryDescriptor(
@@ -205,8 +367,16 @@ enum HealthWritePermission {
             let samples = try await query.result(for: store)
             imported.append(contentsOf: samples.map { sample in
                 let source = sample.sourceRevision.source
-                return HealthSample(id: sample.uuid, metric: metric, value: sample.quantity.doubleValue(for: metric.unit),
-                                    date: sample.startDate, sourceID: source.bundleIdentifier, sourceName: source.name)
+                var item = HealthSample(id: sample.uuid, metric: metric, value: sample.quantity.doubleValue(for: metric.unit),
+                                        date: sample.startDate, sourceID: source.bundleIdentifier, sourceName: source.name)
+                guard withIdentity, source.bundleIdentifier == ownSourceID, let metadata = sample.metadata else { return item }
+                item.syncID = metadata[HKMetadataKeySyncIdentifier] as? String
+                item.syncVersion = metadata[HKMetadataKeySyncVersion] as? Int
+                if metric == .energy, item.hasRitmIdentity, let json = metadata[Self.mealKey] as? String,
+                   json.utf8.count <= HealthMeal.metadataLimit {
+                    item.meal = try? JSONDecoder().decode(HealthMeal.self, from: Data(json.utf8))
+                }
+                return item
             })
         }
         return imported
@@ -216,17 +386,22 @@ enum HealthWritePermission {
         let metric = write.metric
         let type = metric.quantityType
         if let value = write.value {
-            let metadata: [String: Any] = [
+            var metadata: [String: Any] = [
                 HKMetadataKeySyncIdentifier: write.id,
                 HKMetadataKeySyncVersion: NSNumber(value: write.version)
             ]
+            if metric == .energy, let json = write.meal?.encodedMetadata() {
+                metadata[Self.mealKey] = json
+            }
             let sample = HKQuantitySample(type: type, quantity: HKQuantity(unit: metric.unit, doubleValue: value),
                                           start: write.date, end: write.date, metadata: metadata)
             try await store.save(sample)
         } else {
             let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
                 HKQuery.predicateForObjects(from: HKSource.default()),
-                HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier, allowedValues: [write.id])
+                HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier, allowedValues: [write.id]),
+                HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncVersion, operatorType: .lessThanOrEqualTo,
+                                            value: NSNumber(value: write.deletionCeiling))
             ])
             _ = try await store.deleteObjects(of: type, predicate: predicate)
         }

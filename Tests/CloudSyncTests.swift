@@ -1,0 +1,228 @@
+import XCTest
+import CloudKit
+@testable import Ritm
+
+@MainActor private final class MemoryCloud: CloudTransport {
+    var user = "A"
+    var data: Data?
+    var saves = 0
+    var conflict: (() -> Void)?
+    func account() async throws -> String { user }
+    func fetch() async throws -> CloudSnapshot { CloudSnapshot(data: data) }
+    func save(_ value: Data, replacing snapshot: CloudSnapshot) async throws {
+        if let conflict {
+            self.conflict = nil
+            conflict()
+            throw CKError(.serverRecordChanged)
+        }
+        XCTAssertEqual(data, snapshot.data)
+        saves += 1
+        data = value
+    }
+}
+
+@MainActor final class CloudSyncTests: XCTestCase {
+    let day = "2026-12-03"
+
+    override func setUp() {
+        super.setUp()
+        // The test host may already have a region from a previous UI run.
+        // Start each fresh-device fixture without that extra cloud record.
+        let previousRegion = UserDefaults.standard.string(forKey: "foodRegion")
+        UserDefaults.standard.removeObject(forKey: "foodRegion")
+        addTeardownBlock {
+            UserDefaults.standard.set(previousRegion, forKey: "foodRegion")
+        }
+    }
+
+    private func diary() throws -> Diary {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return Diary(url: dir.appendingPathComponent("diary.json"))
+    }
+
+    func testFirstLaunchMergeOfflineEditsAndDeletion() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        try await sync.exchange(a)
+        XCTAssertEqual(db.saves, 0)
+        let meal = Food(name: "Rice", kcal: 123)
+        a.save([meal], day: day)
+        a.toggleFavourite(meal)
+        a.setWeight(78, day: day)
+        a.setLogStatus(.incomplete, day: day)
+        XCTAssertTrue(a.setSettings(CoachSettings(baseline: 2400), today: day))
+        try await sync.exchange(a)
+        try await sync.exchange(b)
+        XCTAssertEqual(b.foods(day), [meal])
+        XCTAssertEqual(b.settings, a.settings)
+        XCTAssertEqual(b.weeklyPlan, a.weeklyPlan)
+        XCTAssertEqual(b.localWeights[day], 78)
+        XCTAssertEqual(b.logStatus(day), .incomplete)
+        XCTAssertTrue(b.isFavourite(meal))
+        XCTAssertEqual(db.saves, 1)
+        b.delete(meal, day: day)
+        b.toggleFavourite(meal)
+        let other = Food(name: "Tea", kcal: 1)
+        a.save([other], day: day)
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        try await sync.exchange(b)
+        XCTAssertEqual(a.foods(day), [other])
+        XCTAssertEqual(b.foods(day), [other])
+        XCTAssertTrue(a.favourites.isEmpty)
+    }
+
+    func testRejectsAccountSwitchAndBrokenArchive() async throws {
+        let a = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        a.save([Food(name: "Milk", kcal: 56)], day: day)
+        try await sync.exchange(a)
+        db.user = "B"
+        db.data = nil
+        do { try await sync.exchange(a); XCTFail() } catch {}
+        XCTAssertNil(db.data)
+        db.user = "A"
+        db.data = Data([1,2])
+        do { try await sync.exchange(a); XCTFail() } catch {}
+        XCTAssertEqual(db.saves, 1)
+        XCTAssertEqual(a.foods(day).count, 1)
+    }
+
+    func testConflictRetriesWithBothMeals() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        a.save([Food(name: "Rice", kcal: 123)], day: day)
+        try await sync.exchange(a)
+        let racingWrite = db.data
+        db.data = nil
+        db.conflict = { db.data = racingWrite }
+        b.save([Food(name: "Tea", kcal: 1)], day: day)
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        XCTAssertEqual(Set(a.foods(day).map(\.name)), ["Rice","Tea"])
+    }
+}
+
+extension CloudSyncTests {
+    func testCloudRestoresEditableMealWithoutHealthDuplicatesOrResurrection() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        let meal = Food(name: "Bread", kcal: 81)
+        a.save([meal], day: day)
+        try await sync.exchange(a)
+        var settings = HealthSettings(enabled: true)
+        settings.syncRitm = true
+        b.setHealthSettings(settings)
+        let sample = HealthSample(id: UUID(), metric: .energy, value: 81, date: Day.date(day),
+                                  sourceID: "ritm", sourceName: "Ritm", syncID: "food.\(meal.id.uuidString).energy",
+                                  syncVersion: 1, meal: HealthMeal(meal, day: day))
+        XCTAssertTrue(b.applyRitmSnapshot([sample], at: .now))
+        XCTAssertEqual(b.foods(day).first?.sourceType, "apple_health")
+        try await sync.exchange(b)
+        XCTAssertEqual(b.foods(day), [meal])
+        XCTAssertTrue(b.healthPendingWrites.isEmpty)
+        a.delete(meal, day: day)
+        try await sync.exchange(a)
+        try await sync.exchange(b)
+        XCTAssertTrue(b.applyRitmSnapshot([sample], at: .now))
+        XCTAssertTrue(b.foods(day).isEmpty)
+    }
+
+    func testDraftAndBarcodeRestoreThenClearWithNoReupload() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        let draft = CaptureDraft(day: day, note: "Breakfast")
+        try a.captureDraftStore.save(draft, photos: [])
+        try a.barcodeStore.save(Food(name: "Milk", kcal: 56), code: "4006381333931")
+        try await sync.exchange(a)
+        try await sync.exchange(b)
+        XCTAssertEqual(try b.captureDraftStore.load(), draft)
+        XCTAssertEqual(b.barcodeStore.load("4006381333931")?.name, "Milk")
+        XCTAssertEqual(db.saves, 1)
+        try b.captureDraftStore.applyCloudEntries([:])
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        XCTAssertNil(try a.captureDraftStore.load())
+        XCTAssertEqual(db.saves, 2)
+    }
+}
+
+extension CloudSyncTests {
+    func testPhotosStayLocalUntilLoggedAndResultsSyncWithoutThem() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { _ in })
+        var draft = CaptureDraft(day: day, photoIDs: [photo.id], analysing: true)
+        try a.captureDraftStore.save(draft, photos: [photo])
+        try await sync.exchange(a)
+        XCTAssertNil(db.data)
+        draft.foods = [FoodDraft(Food(name: "Rice", kcal: 123))]
+        draft.analysing = false
+        try a.captureDraftStore.save(draft, photos: [photo])
+        try await sync.exchange(a)
+        let bytes = try XCTUnwrap(db.data)
+        XCTAssertNil(bytes.range(of: photo.jpeg.base64EncodedData()))
+        XCTAssertNil(bytes.range(of: Data(photo.id.uuidString.utf8)))
+        try await sync.exchange(b)
+        var portable = draft
+        portable.photoIDs = []
+        XCTAssertEqual(try b.captureDraftStore.load(), portable)
+        portable.note = "Updated"
+        try b.captureDraftStore.save(portable, photos: [])
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        let local = try XCTUnwrap(a.captureDraftStore.load())
+        XCTAssertEqual(local.note, "Updated")
+        XCTAssertEqual(try a.captureDraftStore.photos(for: local).first?.jpeg, photo.jpeg)
+        try a.captureDraftStore.clear()
+        try await sync.exchange(a)
+        try await sync.exchange(b)
+        XCTAssertNil(try b.captureDraftStore.load())
+        XCTAssertTrue(try a.captureDraftStore.photos(for: draft).isEmpty)
+    }
+
+    func testLegacyAssetIsRewrittenEvenOnFreshDeviceWithoutImportingJPEG() async throws {
+        struct Legacy: Encodable { var draft: CaptureDraft; var photos: [Data] }
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        var draft = CaptureDraft(day: day, note: "My meal")
+        try a.captureDraftStore.save(draft, photos: [])
+        try await sync.exchange(a)
+        var root = try XCTUnwrap(PropertyListSerialization.propertyList(from: XCTUnwrap(db.data), format: nil) as? [String: Any])
+        let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { _ in })
+        draft.photoIDs = [photo.id]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let old = try encoder.encode(Legacy(draft: draft, photos: [photo.jpeg]))
+        root["values"] = ["draft.current": ["file": ["_0": old]]]
+        db.data = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        try await sync.exchange(b)
+        XCTAssertEqual(db.saves, 2)
+        XCTAssertNil(try XCTUnwrap(db.data).range(of: photo.jpeg.base64EncodedData()))
+        XCTAssertEqual(try b.captureDraftStore.load()?.note, draft.note)
+        XCTAssertEqual(try b.captureDraftStore.load()?.photoIDs, [])
+        XCTAssertTrue(try b.captureDraftStore.photos(for: draft).isEmpty)
+        try await sync.exchange(b)
+        XCTAssertEqual(db.saves, 2)
+    }
+}
+
+extension CloudSyncTests {
+    func testAutomaticFirstLaunchPlanCannotReplaceExistingCloudGoals() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        XCTAssertTrue(a.setSettings(CoachSettings(baseline: 2400), today: day))
+        try await sync.exchange(a)
+        XCTAssertTrue(b.preparePlan(today: "2026-12-04"))
+        try await sync.exchange(b)
+        XCTAssertEqual(b.settings, a.settings)
+        XCTAssertEqual(b.weeklyPlan, a.weeklyPlan)
+        XCTAssertEqual(db.saves, 1)
+        XCTAssertTrue(b.setSettings(CoachSettings(baseline: 2600), today: "2026-12-04"))
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        XCTAssertEqual(a.settings.baseline, 2600)
+    }
+}

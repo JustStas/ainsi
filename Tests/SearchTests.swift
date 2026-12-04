@@ -99,13 +99,12 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(try stream.finish(), "hello")
         XCTAssertTrue(stream.sources.contains("https://example.org/menu"))
     }
-    @MainActor func testLiveBigMac() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVE"] == "1")
-        let f = try await UKMenu.fetch(slug: "big-mac")
-        XCTAssertTrue((400...650).contains(f.kcal ?? 0))
-        XCTAssertNotNil(f.fiber)
-        XCTAssertTrue(f.name.contains("Big Mac"))
-        print("Live UK menu", f)
+    func testKnownVenueRequiresAWebSearchForTextAndPhotoInputs() throws {
+        for images in [[Data](), [Data([1])]] {
+            let request = try Analyzer.requestInput(images: images, note: "Soup", restaurant: "Harbour Cafe",
+                                                    country: "AU", city: "Sydney", website: "")
+            XCTAssertEqual(request.payload(model: "test")["tool_choice"] as? String, "required")
+        }
     }
 }
 
@@ -139,7 +138,7 @@ extension SearchTests {
         let result = try await Analyzer.analyze(images: photos, note: "The menu screenshot describes the burger in the same order.",
                                                 restaurant: "", country: "GB", city: "", website: "")
         XCTAssertEqual(result.items.count, 6)
-        XCTAssertTrue(result.summary.contains("Web search completed."))
+        XCTAssertTrue(result.searched)
         let burgers = result.items.filter { $0.name.localizedCaseInsensitiveContains("Smokey Robinson") }
         XCTAssertEqual(burgers.count, 1)
         let burger = try XCTUnwrap(burgers.first)
@@ -177,7 +176,7 @@ extension SearchTests {
             let jpeg = try fixtureJPEG(folder: folder, name: filename)
             let result = try await Analyzer.analyze(image: jpeg, note: "", restaurant: "", country: "GB", city: "", website: "")
             XCTAssertEqual(result.items.count, count, filename)
-            XCTAssertTrue(result.summary.contains("Web search completed."))
+            XCTAssertTrue(result.searched)
             XCTAssertTrue(result.items.contains { $0.name.localizedCaseInsensitiveContains("Smokey Robinson") })
             if let burger = result.items.first(where: { $0.name.localizedCaseInsensitiveContains("Smokey Robinson") }) {
                 XCTAssertEqual(burger.sourceType, "menu")
@@ -195,7 +194,7 @@ extension SearchTests {
                 XCTAssertNotNil(item.carbs, item.name)
                 XCTAssertNotNil(item.fiber, item.name)
                 XCTAssertGreaterThan(item.kcal ?? 0, 0, item.name)
-                XCTAssertTrue(["menu", "estimate", "official", "verified"].contains(item.sourceType))
+                XCTAssertTrue(["menu", "estimate", "official", "merchant", "label"].contains(item.sourceType))
                 if item.sourceType == "menu" || item.sourceType == "estimate" {
                     XCTAssertFalse(item.estimatedFields?.isEmpty ?? true, item.name)
                     XCTAssertFalse(item.note.isEmpty, item.name)
@@ -214,21 +213,22 @@ extension SearchTests {
         try stream.consume(#"data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"{final}"}]}]}}"#)
         XCTAssertEqual(try stream.finish(), "{final}")
     }
-    func testRestaurantWithoutSearchKeepsClearlyLabelledEstimate() async throws {
+    func testRestaurantWithoutSearchKeepsEstimateMetadataWithoutInventingANote() async throws {
         let json = #"{"name":"Pizza","market":"GB","sourceType":"estimate","kcal":550}"#
         let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
         let item = await Analyzer.review(line, restaurant: "Roma", country: "GB", stream: ResponseStream())
         XCTAssertEqual(item.kcal, 550)
         XCTAssertEqual(item.sourceType, "estimate")
         XCTAssertNil(item.sourceURL)
-        XCTAssertFalse(item.note.isEmpty)
+        XCTAssertEqual(item.estimatedFields, ["kcal"])
+        XCTAssertTrue(item.note.isEmpty)
     }
     func testPartialMenuKeepsPublishedCaloriesAndLabelsEstimatedMacros() async throws {
-        let json = #"{"name":"Smokey Robinson","restaurant":"Patty&Bun","market":"GB","sourceType":"official","sourceURL":"https://pattyandbun.co.uk/menu/","kcal":850,"protein":40,"fat":50,"carbs":60,"fiber":3,"estimatedFields":["protein","fat","carbs","fiber"],"note":"Ккал из меню; БЖУ оценены по составу и предполагаемой массе."}"#
+        let json = #"{"name":"Grilled sandwich","restaurant":"Oak & Pine","market":"GB","standard":true,"quantity":1,"sourceType":"official","sourceURL":"https://oakandpine.co.uk/menu/","kcal":850,"protein":40,"fat":50,"carbs":60,"fiber":3,"estimatedFields":["protein","fat","carbs","fiber"],"note":"Ккал из меню; БЖУ оценены по составу и предполагаемой массе."}"#
         let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
         var stream = ResponseStream()
-        try stream.consume(#"data: {"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"sources":[{"url":"https://pattyandbun.co.uk/menu/"}]}}}"#)
-        let item = await Analyzer.review(line, restaurant: "Patty&Bun", country: "GB", stream: stream)
+        try stream.consume(#"data: {"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"sources":[{"url":"https://oakandpine.co.uk/menu/"}]}}}"#)
+        let item = await Analyzer.review(line, restaurant: "Oak & Pine", country: "GB", stream: stream)
         XCTAssertEqual(item.kcal, 850)
         XCTAssertEqual(item.protein, 40)
         XCTAssertEqual(item.sourceType, "menu")
@@ -246,7 +246,7 @@ extension SearchTests {
         XCTAssertNil(item.protein)
         XCTAssertEqual(item.sourceType, "official")
     }
-    func testNativeTableWinsOverEstimateAndOnlyExplicitGapsAreFilled() throws {
+    func testExistingValuesWinOverEstimatesAndOnlyExplicitGapsAreFilled() throws {
         var table = Food()
         table.kcal = 509
         table.protein = 26
@@ -262,12 +262,12 @@ extension SearchTests {
         XCTAssertEqual(item.estimatedFields, ["fat", "fiber"])
         XCTAssertEqual(item.sourceType, "verified")
     }
-    func testMatchingNonUKChainMenuCanMixPublishedAndEstimatedValues() async throws {
-        let json = #"{"name":"Big Mac","restaurant":"McDonald's","market":"US","quantity":1,"standard":true,"sourceType":"menu","sourceURL":"https://www.mcdonalds.com/us/en-us/product/big-mac.html","kcal":590,"protein":25,"fiber":3,"estimatedFields":["fiber"]}"#
+    func testMatchingMenuCanMixPublishedAndEstimatedValues() async throws {
+        let json = #"{"name":"Grilled sandwich","restaurant":"Oak Grill","market":"US","quantity":1,"standard":true,"sourceType":"menu","sourceURL":"https://oakgrill.example/us/sandwich","kcal":590,"protein":25,"fiber":3,"estimatedFields":["fiber"]}"#
         let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
         var stream = ResponseStream()
-        try stream.consume(#"data: {"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"sources":[{"url":"https://www.mcdonalds.com/us/en-us/product/big-mac.html"}]}}}"#)
-        let item = await Analyzer.review(line, restaurant: "McDonald's", country: "US", stream: stream)
+        try stream.consume(#"data: {"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"sources":[{"url":"https://oakgrill.example/us/sandwich"}]}}}"#)
+        let item = await Analyzer.review(line, restaurant: "Oak Grill", country: "US", stream: stream)
         XCTAssertEqual(item.kcal, 590)
         XCTAssertEqual(item.fiber, 3)
         XCTAssertEqual(item.estimatedFields, ["fiber"])
@@ -284,7 +284,8 @@ extension SearchTests {
         XCTAssertEqual(item.estimatedFields, ["protein", "fiber"])
         XCTAssertNil(item.sourceURL)
         let wrongMarket = await Analyzer.review(line, restaurant: "Example", country: "US", stream: ResponseStream())
-        XCTAssertNil(wrongMarket.protein)
+        XCTAssertEqual(wrongMarket.protein, 40)
+        XCTAssertNil(wrongMarket.kcal)
     }
     func testMenuCitationAllowsPageFragmentAndTrailingSlash() async throws {
         let json = #"{"name":"Burger","market":"GB","sourceType":"menu","sourceURL":"https://example.org/menu/#burgers","kcal":850,"estimatedFields":["kcal"]}"#
@@ -309,6 +310,13 @@ extension SearchTests {
         XCTAssertNil(item.sourceURL)
     }
 
+    func testUnsearchedMenuKeepsOnlyUsefulFoodNotes() async throws {
+        let json = #"{"name":"Soup","sourceType":"estimate","kcal":190,"note":"Assumes a 300 ml bowl."}"#
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+        let item = await Analyzer.review(line, restaurant: "Corner Cafe", country: "GB", stream: ResponseStream())
+        XCTAssertEqual(item.note, "Assumes a 300 ml bowl.")
+    }
+
     func testDescriptionWithoutPhotosCannotClaimVisibleLabel() async throws {
         let json = #"{"name":"Soup","market":"GB","sourceType":"label","kcal":190,"protein":8,"note":"Фото подтверждает калорийность."}"#
         let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
@@ -317,36 +325,37 @@ extension SearchTests {
         XCTAssertEqual(item.kcal, 190)
         XCTAssertEqual(item.protein, 8)
         XCTAssertEqual(item.estimatedFields, ["kcal", "protein"])
-        XCTAssertFalse(item.note.isEmpty)
-        XCTAssertFalse(item.note.contains("Фото подтверждает"))
+        XCTAssertTrue(item.note.isEmpty)
         XCTAssertNil(item.sourceURL)
     }
 
-    func testDescriptionCannotUseLabelToBypassChainMarketCheck() async throws {
-        let json = #"{"name":"Big Mac","market":"GB","quantity":1,"standard":true,"sourceType":"label","kcal":550}"#
-        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
-        let item = await Analyzer.review(line, restaurant: "McDonald's", country: "US", stream: ResponseStream(), hasImages: false)
-        XCTAssertEqual(item.sourceType, "unknown")
-        XCTAssertNil(item.kcal)
+    func testTextOnlyRestaurantCannotPresentNutritionAsPrintedOnAPhoto() async throws {
+        let line = Analyzer.Line(name: "Sandwich", market: "GB", sourceType: "label", quantity: 1,
+                                 standard: true, kcal: 550)
+        let item = await Analyzer.review(line, restaurant: "Oak Grill", country: "GB", stream: ResponseStream(), hasImages: false)
+        XCTAssertEqual(item.sourceType, "estimate")
+        XCTAssertTrue(item.isEstimated("kcal"))
+        XCTAssertNil(item.sourceURL)
     }
-    func testCustomizedUKChainKeepsOnlyExplicitEstimates() async throws {
-        let json = #"{"name":"Big Mac without sauce","market":"GB","quantity":1,"standard":false,"sourceType":"menu","kcal":400,"protein":25,"estimatedFields":["kcal","protein"]}"#
+    func testCustomisedMealKeepsOnlyExplicitEstimates() async throws {
+        let json = #"{"name":"Grilled sandwich without sauce","market":"GB","quantity":1,"standard":false,"sourceType":"menu","kcal":400,"protein":25,"estimatedFields":["kcal","protein"]}"#
         let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
-        let item = await Analyzer.review(line, restaurant: "McDonald's", country: "GB", stream: ResponseStream())
+        let item = await Analyzer.review(line, restaurant: "Oak Grill", country: "GB", stream: ResponseStream())
         XCTAssertEqual(item.kcal, 400)
         XCTAssertEqual(item.protein, 25)
         XCTAssertEqual(item.sourceType, "estimate")
         XCTAssertEqual(item.estimatedFields, ["kcal", "protein"])
         XCTAssertNil(item.sourceURL)
     }
-    func testWrongRestaurantSiteCannotPassAsOfficial() async throws {
+    func testSelectedVenueMayPublishOnAnotherWebsite() async throws {
         let json = #"{"name":"Pizza","restaurant":"Roma","market":"GB","sourceURL":"https://another.example/pizza","sourceType":"official","kcal":550}"#
         let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
         var stream = ResponseStream()
         try stream.consume(#"data: {"type":"response.output_item.done","item":{"type":"web_search_call","status":"completed","action":{"sources":[{"url":"https://another.example/pizza"}]}}}"#)
         let item = await Analyzer.review(line, restaurant: "Roma", country: "GB", stream: stream, website: "https://roma.example")
-        XCTAssertNil(item.kcal)
-        XCTAssertEqual(item.sourceType, "unknown")
+        XCTAssertEqual(item.kcal, 550)
+        XCTAssertEqual(item.sourceURL, "https://another.example/pizza")
+        XCTAssertEqual(item.sourceType, "official")
     }
     func testInventedNutritionCannotPassAsOfficial() async throws {
         let json = #"{"name":"Pizza","market":"GB","sourceURL":"https://example.org/pizza","sourceType":"official","kcal":550}"#
@@ -355,15 +364,17 @@ extension SearchTests {
         XCTAssertEqual(item.sourceType, "unknown")
         XCTAssertNil(item.kcal)
     }
-    func testWrongCountryCannotUseUKMenu() async throws {
-        let json = #"{"name":"Big Mac","quantity":1,"standard":true,"market":"US","sourceType":"estimate","kcal":550}"#
-        let line = try JSONDecoder().decode(Analyzer.Line.self,from:Data(json.utf8))
-        let item = await Analyzer.review(line, restaurant:"McDonald's",country:"GB",stream:ResponseStream())
-        XCTAssertNil(item.kcal)
+    func testOfficialMenuFromAnotherMarketProvidesAnEstimate() async throws {
+        let url = "https://oakgrill.example/us/sandwich"
+        let json = #"{"name":"Sandwich","restaurant":"Oak Grill","quantity":1,"standard":true,"market":"US","sourceType":"official","sourceURL":"\#(url)","kcal":550}"#
+        let item = try await reviewed(json, url: url)
+        XCTAssertEqual(item.kcal, 550)
+        XCTAssertTrue(item.isEstimated("kcal"))
+        XCTAssertEqual(item.sourceURL, url)
     }
     func testScalePreservesAttributionButEditingMacrosChangesIt() throws {
         var food = Food()
-        food.name = "Big Mac"
+        food.name = "Grilled sandwich"
         food.kcal = 450
         food.sourceType = "verified"
         var draft = FoodDraft(food)
@@ -414,7 +425,7 @@ extension SearchTests {
                 XCTAssertNotNil(FoodDraft(food).food, food.name)
                 XCTAssertGreaterThan(food.kcal ?? 0, 0, food.name)
             }
-            if key != "plates" { XCTAssertTrue(result.summary.contains("Web search completed."), key) }
+            if key != "plates" { XCTAssertTrue(result.searched, key) }
             switch key {
             case "patty":
                 XCTAssertEqual(result.items.count, 6)
@@ -437,8 +448,9 @@ extension SearchTests {
                 XCTAssertEqual(result.items.filter { $0.name.lowercased().contains("cheeseburger") }.reduce(0.0) { $0 + ($1.servingCount ?? 1) }, 2)
                 XCTAssertEqual(result.items.filter { $0.name.lowercased().contains("nugget") }.count, 1)
                 XCTAssertGreaterThanOrEqual(result.items.count, 8, "Four independently adjustable dips")
-                for part in ["cheeseburger", "brownie", "nugget"] {
-                    XCTAssertTrue(result.items.contains { $0.name.lowercased().contains(part) && $0.sourceType == "verified" }, part)
+                XCTAssertTrue(result.items.contains { ["menu", "official"].contains($0.sourceType) && $0.sourceURL != nil })
+                for item in result.items where item.sourceType == "estimate" {
+                    XCTAssertTrue(item.isEstimated("kcal"), item.name)
                 }
                 for part in ["szechuan", "honey", "bbq", "sour"] {
                     XCTAssertEqual(result.items.filter { $0.name.lowercased().contains(part) }.count, 1, part)
@@ -470,24 +482,23 @@ extension SearchTests {
         XCTAssertTrue(food.isEstimated("fat"))
     }
 
-    func testUnrelatedDomainInSearchCannotSupplyPublishedNumbers() async throws {
+    func testThirdPartyEstimateRetainsReferenceWithoutBecomingOfficial() async throws {
         let url = "https://calories.example/foo"
-        let food = try await reviewed(#"{"name":"Wrap","restaurant":"Local Grill","market":"GB","sourceType":"menu","sourceURL":"https://calories.example/foo","kcal":500,"protein":20,"estimatedFields":["protein"]}"#, url: url)
-        XCTAssertNil(food.kcal)
-        XCTAssertNil(food.sourceURL)
+        let food = try await reviewed(#"{"name":"Wrap","restaurant":"Local Grill","market":"GB","sourceType":"estimate","sourceURL":"https://calories.example/foo","kcal":500,"protein":20,"estimatedFields":["protein"]}"#, url: url)
+        XCTAssertEqual(food.kcal, 500)
+        XCTAssertTrue(food.isEstimated("kcal"))
+        XCTAssertEqual(food.sourceURL, url)
         XCTAssertEqual(food.protein, 20)
         XCTAssertTrue(food.isEstimated("protein"))
     }
 
-    func testCitedMerchantMenuCanGuideEstimatesForMatchingVenueOnly() async throws {
-        let url = "https://deliveroo.co.uk/menu/london/stratford/ginger-and-mint-east-village"
-        let json = #"{"name":"Wrap","restaurant":"Ginger & Mint","market":"GB","sourceType":"menu","sourceURL":"\#(url)","kcal":520,"estimatedFields":["kcal"]}"#
-        let food = try await reviewed(json, url: url, site: "https://gingerandmint.co.uk")
+    func testAgentIdentifiesDeliveryMenuWithoutDomainRules() async throws {
+        let url = "https://delivery.example/store/456"
+        let json = #"{"name":"Wrap","restaurant":"Rose & Sage","market":"GB","sourceType":"merchant","sourceURL":"\#(url)","kcal":520,"estimatedFields":["kcal"]}"#
+        let food = try await reviewed(json, url: url, site: "https://roseandsage.example")
         XCTAssertEqual(food.sourceURL, url)
         XCTAssertEqual(food.sourceType, "merchant")
         XCTAssertTrue(food.isEstimated("kcal"))
-        let wrong = try await reviewed(json.replacingOccurrences(of: "Ginger & Mint", with: "Other Cafe"), url: url)
-        XCTAssertNil(wrong.sourceURL)
     }
 
     func testExplicitExtrasPer100GramsUseOnlyKnownMassAndPreserveZero() async throws {
@@ -524,7 +535,7 @@ extension SearchTests {
 }
 
 extension SearchTests {
-    func testParallelReviewPreservesOrderAndCancellation() async throws {
+    func testReviewPreservesOrderAndCancellation() async throws {
         let raw = #"[{"name":"First","sourceType":"estimate","kcal":21},{"name":"Second","sourceType":"label","kcal":10},{"name":"Third","sourceType":"estimate","kcal":200}]"#
         let lines = try JSONDecoder().decode([Analyzer.Line].self, from: Data(raw.utf8))
         let items = try await Analyzer.reviewItems(lines, restaurant: "", country: "GB", stream: ResponseStream(),
@@ -541,37 +552,35 @@ extension SearchTests {
 }
 
 extension SearchTests {
-    func testMerchantAliasRequiresWholeNameAndAcceptsCityCapitalisation() async throws {
-        let path = "https://deliveroo.co.uk/menu/London/stratford/ginger-and-mint-branch"
-        let json = #"{"name":"Meal","market":"GB","quantity":1,"restaurant":"Ginger and Mint","sourceURL":"\#(path.lowercased())","sourceType":"menu","kcal":540,"estimatedFields":["kcal"],"extras":{"basis":"serving","saltG":4}}"#
+    func testMerchantCannotSupplyVerifiedExtras() async throws {
+        let path = "https://deliveroo.co.uk/menu/London/stratford/rose-and-sage-branch"
+        let json = #"{"name":"Meal","market":"GB","quantity":1,"restaurant":"Rose and Sage","sourceURL":"\#(path)","sourceType":"merchant","kcal":540,"estimatedFields":["kcal"],"extras":{"basis":"serving","saltG":4}}"#
         let matched = try await reviewed(json, url: path)
         XCTAssertEqual(matched.sourceType, "merchant")
         XCTAssertNil(matched.sodium)
-        let bad = "https://deliveroo.co.uk/menu/london/stratford/pretzel-factory"
-        let wrong = try await reviewed(#"{"name":"Meal","market":"GB","restaurant":"Pret","sourceURL":"\#(bad)","sourceType":"official","kcal":540}"#, url: bad)
-        XCTAssertNil(wrong.kcal)
     }
 
-    func testOtherMarketWebsiteCannotConfirmDomesticMeal() async throws {
+    func testHostingCountryDoesNotOverrideMenuMarket() async throws {
         let path = "https://mygrill.com.au/menu"
-        let wrong = try await reviewed(#"{"name":"Meal","market":"GB","restaurant":"My Grill","sourceURL":"\#(path)","sourceType":"official","kcal":540}"#, url: path)
-        XCTAssertNil(wrong.kcal)
-        XCTAssertNil(wrong.sourceURL)
+        let food = try await reviewed(#"{"name":"Meal","market":"GB","restaurant":"My Grill","sourceURL":"\#(path)","sourceType":"official","kcal":540}"#, url: path)
+        XCTAssertEqual(food.kcal, 540)
+        XCTAssertFalse(food.isEstimated("kcal"))
+        XCTAssertEqual(food.sourceURL, path)
     }
 }
 
 extension SearchTests {
-    func testGingerMenuRedirectIsIngredientEvidenceOnly() async throws {
-        let original = "https://www.gingerandminteast.com/s/ginger.pdf"
-        let redirected = "https://static1.squarespace.com/static/685952834847ff536339bf52/t/690b698581730e20aaf025ae/1762355589330/ginger.pdf"
-        let json = #"{"name":"Cool and Spicy","restaurant":"Ginger & Mint","market":"GB","sourceType":"menu","sourceURL":"\#(original)","kcal":145,"estimatedFields":["kcal"],"quantity":1}"#
-        let match = try await reviewed(json, url: redirected)
-        XCTAssertEqual(match.sourceURL, original)
+    func testUnrelatedHostedPDFCannotVouchForANutritionPage() async throws {
+        let original = "https://selene.example/menu/nutrition.pdf"
+        let unrelated = "https://files.example/public/nutrition.pdf"
+        let json = #"{"name":"Mango juice","restaurant":"Selene","market":"GB","sourceType":"menu","sourceURL":"\#(original)","kcal":145,"estimatedFields":["kcal"],"quantity":1}"#
+        let match = try await reviewed(json, url: unrelated)
+        XCTAssertNil(match.sourceURL)
         XCTAssertTrue(match.isEstimated("kcal"))
-        let unsupported = try await reviewed(json.replacingOccurrences(of: "[\"kcal\"]", with: "[]"), url: redirected)
+        let unsupported = try await reviewed(json.replacingOccurrences(of: "[\"kcal\"]", with: "[]"), url: unrelated)
         XCTAssertNil(unsupported.kcal)
         let withoutEvent = try await reviewed(json)
-        XCTAssertEqual(withoutEvent.sourceURL, "https://www.gingerandminteast.com/menu")
+        XCTAssertNil(withoutEvent.sourceURL)
         XCTAssertEqual(withoutEvent.sourceType, "estimate")
         XCTAssertTrue(withoutEvent.isEstimated("kcal"))
     }
@@ -594,5 +603,191 @@ extension SearchTests {
         XCTAssertEqual(tortilla.protein, 30, accuracy: 1)
         XCTAssertGreaterThan(updated.protein ?? 0, original.protein ?? 0)
         print("Live correction: \(original.ingredients?.count ?? 0) → \(updated.ingredients?.count ?? 0) ingredients, protein \(original.protein ?? 0) → \(updated.protein ?? 0) g")
+    }
+}
+
+extension SearchTests {
+    func testSingleStreamRequestsEarlyNamesBeforeDetails() throws {
+        let input = try Analyzer.requestInput(images: [Data([1])], note: "", restaurant: "", country: "GB", city: "", website: "")
+        let payload = input.payload(model: "test")
+        XCTAssertEqual(payload["stream"] as? Bool, true)
+        XCTAssertNil(payload["background"])
+        let data = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(text.contains(#""properties":{"foodCount":{"type":"integer"},"foodNames""#))
+    }
+
+    func testGenericBoxQuantityIsIndependentOfPieceCount() async throws {
+        let line = Analyzer.Line(name: "Dumplings", sourceType: "label", quantity: 2, kcal: 960, piecesPerServing: 8)
+        let item = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        var draft = FoodDraft(item)
+        XCTAssertTrue(draft.selectUnit(.piece))
+        XCTAssertEqual(draft.quantity, "16")
+        draft.quantity = "4"
+        XCTAssertEqual(draft.food?.multiplier, 0.25)
+    }
+
+    @MainActor func testLiveOfficialMenu() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let venue = env["MENU_VENUE"], let dish = env["MENU_DISH"], let url = env["MENU_SITE"] else {
+            throw XCTSkip("Requires ChatGPT sign-in and a venue with published nutrition.")
+        }
+        let meal = try await Analyzer.analyze(images: [], note: dish, restaurant: venue,
+                                              country: "GB", city: "London", website: url)
+        XCTAssertTrue(meal.searched)
+        let food = try XCTUnwrap(meal.items.first)
+        XCTAssertNotNil(food.sourceURL)
+        XCTAssertTrue(["official", "menu"].contains(food.sourceType))
+        XCTAssertGreaterThan(food.kcal ?? 0, 0)
+        XCTAssertFalse(food.isEstimated("kcal"))
+        XCTAssertNotNil(food.protein)
+        XCTAssertNotNil(food.fat)
+        XCTAssertNotNil(food.carbs)
+        print("Menu test:", food.name, food.sourceType, food.sourceURL ?? "", food.kcal ?? 0, food.protein ?? 0, food.fat ?? 0, food.carbs ?? 0, food.estimatedFields ?? [], food.note)
+    }
+}
+
+final class MealSchemaTests: XCTestCase {
+    func testStrictSchemaCoversMealsRevisionsAndNestedFields() throws {
+        let input = try Analyzer.requestInput(images: [], note: "Soup", restaurant: "", country: "GB", city: "", website: "")
+        let body = input.payload(model: "test")
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(body))
+        XCTAssertNotEqual(body["tool_choice"] as? String, "required")
+        typealias Object = [String: Any]
+        let text = try XCTUnwrap(body["text"] as? Object)
+        let format = try XCTUnwrap(text["format"] as? Object)
+        XCTAssertEqual(format["type"] as? String, "json_schema")
+        XCTAssertEqual(format["strict"] as? Bool, true)
+        func fields(_ value: Any?) throws -> Object {
+            let obj = try XCTUnwrap(value as? Object)
+            let props = try XCTUnwrap(obj["properties"] as? Object)
+            XCTAssertEqual(obj["additionalProperties"] as? Bool, false)
+            XCTAssertEqual(Set(try XCTUnwrap(obj["required"] as? [String])), Set(props.keys))
+            return props
+        }
+        let root = try fields(format["schema"])
+        let line = try fields((root["items"] as? Object)?["items"])
+        XCTAssertNotNil(line["recipeChanged"])
+        XCTAssertNotNil(line["piecesPerServing"])
+        let ingredient = try fields((line["ingredients"] as? Object)?["items"])
+        XCTAssertNotNil(ingredient["protein"])
+        let extras = try fields(line["extras"])
+        XCTAssertNotNil(extras["sodiumMg"])
+    }
+}
+
+#if targetEnvironment(simulator)
+extension SearchTests {
+    @MainActor func testLiveWrappedFoods() async throws {
+        guard let path = ProcessInfo.processInfo.environment["WRAPPED_FOOD_PHOTO"] else {
+            throw XCTSkip("Requires local photo and signed-in simulator. Uses ChatGPT plan.")
+        }
+        let image = try XCTUnwrap(UIImage(contentsOfFile: path))
+        let result = try await Analyzer.analyze(images: [CapturePhoto(image: image).jpeg], note: "",
+                                                restaurant: "", country: "GB", city: "", website: "")
+        XCTAssertEqual(result.items.count, 3)
+        for food in result.items {
+            XCTAssertNotNil(FoodDraft(food).food)
+            XCTAssertGreaterThan(food.kcal ?? 0, 0)
+            XCTAssertNotNil(food.protein)
+            XCTAssertNotNil(food.fat)
+            XCTAssertNotNil(food.carbs)
+        }
+    }
+}
+#endif
+
+#if targetEnvironment(simulator)
+extension SearchTests {
+    @MainActor func testLiveMacrosOnlyLabel() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVE_MACRO_LABEL"] == "1", "Uses ChatGPT plan.")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 720, height: 480)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 720, height: 480))
+            let label = """
+            CHOCOLATE OAT BAR
+            Net weight 50 g · 1 bar
+            Ingredients: oats, milk chocolate,
+            sugar, salted butter, sea salt
+            Nutrition per bar
+            Protein 5 g
+            Fat 11 g
+            Carbohydrate 29 g
+            """
+            (label as NSString).draw(in: CGRect(x: 30, y: 28, width: 660, height: 440),
+                                     withAttributes: [.font: UIFont.systemFont(ofSize: 34), .foregroundColor: UIColor.black])
+        }
+        let result = try await Analyzer.readProductLabel(images: [CapturePhoto(image: image).jpeg], note: "One bar", country: "GB")
+        XCTAssertEqual(result.items.count, 1)
+        let food = try XCTUnwrap(result.items.first)
+        XCTAssertEqual(food.sourceType, "label")
+        XCTAssertEqual(food.protein, 5)
+        XCTAssertEqual(food.fat, 11)
+        XCTAssertEqual(food.carbs, 29)
+        XCTAssertFalse(food.isEstimated("protein"))
+        XCTAssertGreaterThan(food.kcal ?? 0, 0)
+        XCTAssertGreaterThan(food.fiber ?? 0, 0)
+        for key in ["sodiumMg", "saturatedFatG", "freeSugarsG", "magnesiumMg"] {
+            XCTAssertGreaterThan(food.quality?[key] ?? 0, 0, key)
+        }
+        XCTAssertEqual(QualityReport.sum(.fish, [food]).value, 0)
+        XCTAssertNotNil(QualityReport(days: [DayNutrition(date: .now, foods: [food], status: .recorded)]).score)
+    }
+}
+#endif
+
+extension SearchTests {
+    func testQualityContextDistinguishesMissingFibreFromExplicitZero() throws {
+        var food = Food(name: "Soup", kcal: 300, quality: [:], publishedQuality: ["freeSugarsG": 0])
+        func context(_ food: Food) throws -> [String: Any] {
+            let input = try Analyzer.qualityInput(food)
+            let text = try XCTUnwrap(input.content.first?["text"])
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        }
+        let missing = try context(food)
+        XCTAssertTrue(missing["fiber"] is NSNull)
+        XCTAssertEqual((missing["publishedQuality"] as? [String: Double])?["freeSugarsG"], 0)
+        food.fiber = 0
+        XCTAssertEqual(try context(food)["fiber"] as? Double, 0)
+    }
+}
+
+extension SearchTests {
+    func testConnectionLostDuringNutritionPreservesOnlyCompleteFoods() async throws {
+        let (lines, sender) = AsyncThrowingStream<String, Error>.makeStream()
+        for delta in [#"{"foodCount":2,"foodNames":["Soup","Pasta"],"items":[{"name":"Soup","kcal":300,"#, #""protein":20,"carbs":28,"fat":12,"quantity":1},{"name":"Pasta","kcal":4"#] {
+            let event = try JSONEncoder().encode(["type": "response.output_text.delta", "delta": delta])
+            sender.yield("data: " + String(decoding: event, as: UTF8.self))
+        }
+        sender.finish(throwing: URLError(.networkConnectionLost))
+        let (result, stream) = try await Analyzer.readMealStream(lines, allowRecovery: true)
+        XCTAssertFalse(stream.done)
+        XCTAssertEqual(result.items.map(\.name), ["Soup"])
+        XCTAssertEqual(result.items.first?.kcal, 300)
+        XCTAssertEqual(result.summary, Analyzer.interruptedMealNotice)
+    }
+
+    func testNoPartialFoodWhenCancelledOrRecoveryDisabled() async throws {
+        for (code, allowed) in [(URLError.cancelled, true), (.timedOut, false), (.serverCertificateUntrusted, true)] {
+            let (lines, sender) = AsyncThrowingStream<String, Error>.makeStream()
+            let delta = #"{"items":[{"name":"Tea","kcal":2,"protein":0,"carbs":0,"fat":0}],"summary":""}"#
+            let event = try JSONEncoder().encode(["type": "response.output_text.delta", "delta": delta])
+            sender.yield("data: " + String(decoding: event, as: UTF8.self))
+            sender.finish(throwing: URLError(code))
+            do {
+                _ = try await Analyzer.readMealStream(lines, allowRecovery: allowed)
+                XCTFail("Unexpected recovery")
+            } catch let error as URLError { XCTAssertEqual(error.code, code) }
+        }
+    }
+
+    func testNutritionProgressAdvancesWhileDishNamesStayTheSame() {
+        var preview = MealPreview()
+        preview.append(#"{"foodCount":2,"foodNames":["A","B"],"items":[{"carbs":17,"#)
+        let initial = preview.nutritionProgress
+        preview.append(#""fat":10,"ingredients":[{"name":"Salt","grams":1}],"#)
+        XCTAssertGreaterThan(preview.nutritionProgress, initial)
+        XCTAssertLessThan(preview.nutritionProgress, 50)
+        XCTAssertEqual(preview.names, ["A", "B"])
     }
 }

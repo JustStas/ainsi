@@ -104,13 +104,7 @@ struct DayNutrition: Identifiable {
     let status: DayLogStatus
     var id: String { Day.key(date) }
     var qualifiesForAverage: Bool { status == .recorded || status == .fasting }
-    var hasEstimates: Bool { status != .fasting && foods.contains { $0.hasEstimatedNutrition } }
-
-    var energyDescription: String {
-        let energy = amount(\.kcal)
-        let estimated = status != .fasting && !energy.isPartial && foods.contains { $0.isEstimated("kcal") }
-        return (estimated ? "≈" : "") + energy.formatted(unit: "kcal")
-    }
+    var energyDescription: String { amount(\.kcal).formatted(unit: "kcal") }
 
     init(date: Date, foods: [Food], status: DayLogStatus? = nil) {
         self.date = date
@@ -138,8 +132,10 @@ struct DayNutrition: Identifiable {
 
     func afterSaving(_ items: [Food]) -> DayNutrition {
         let replacing = Set(items.map(\.id))
-        let retained = foods.filter { $0.sourceType != "apple_health" && !replacing.contains($0.id) }
-        return DayNutrition(date: date, foods: retained + items, status: status == .incomplete ? .incomplete : .recorded)
+        let retained = foods.filter { ($0.sourceType != "apple_health" || $0.fromRitmDevice == true) && !replacing.contains($0.id) }
+        guard !items.isEmpty else { return self }
+        let adding = !replacing.isSubset(of: foods.map(\.id))
+        return DayNutrition(date: date, foods: retained + items, status: status.afterSavingFood(addingNew: adding))
     }
 }
 
@@ -222,18 +218,21 @@ struct OverviewScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 JournalDateField(date: $selectedDate, today: today, prefix: "overview.date",
                                  calendarIdentifier: "overview.date.calendar", onCalendar: onCalendar)
-                if isToday && store.weeklyPlan?.isReviewDue(on: todayKey) == true {
-                    ReviewReminder(today: todayKey)
-                }
-                if isToday && store.weights[todayKey] == nil {
-                    weightReminder(day: todayKey)
+                if isToday {
+                    CardPair(alignment: .center) {
+                        if store.weights[todayKey] == nil { weightReminder(day: todayKey) }
+                    } trailing: {
+                        if store.weeklyPlan?.isReviewDue(on: todayKey) == true { ReviewReminder(today: todayKey) }
+                    }
                 }
                 DayNutritionCard(nutrition: nutrition, target: targets?.calories,
-                                 macroTargets: targets?.macros, isToday: isToday, onDiary: onDiary, onAdd: onAdd)
+                                 macroTargets: targets?.macros, isToday: isToday, onDiary: onDiary, onAdd: onAdd,
+                                 showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil)
                 DayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + selectedKey,
                                  hasFood: !nutrition.foods.isEmpty) { status in
                     store.setLogStatus(status, day: selectedKey, overridingFood: status == .fasting)
                 }
+                .id(selectedKey)
                 if isToday { ProgrammeCard(today: todayKey) }
                 if !isToday || !store.weights.isEmpty || store.settings.goalWeight != nil {
                     ProgressScreen(day: selectedKey, today: todayKey) { weightEntry = WeightEntry(id: selectedKey) }
@@ -250,7 +249,7 @@ struct OverviewScreen: View {
         .foregroundStyle(Theme.ink)
         .sheet(item: $weightEntry) { entry in
             NavigationStack {
-                WeightEditor(day: entry.id, weight: store.localWeights[entry.id])
+                WeightEditor(day: entry.id, weight: store.weights[entry.id])
             }
             .tint(Theme.accent)
             .environment(\.locale, journalLocale)
@@ -258,15 +257,14 @@ struct OverviewScreen: View {
     }
 
     private func weightReminder(day: String) -> some View {
-        HStack(spacing: 12) {
-            Label("Weight not logged", systemImage: "scalemass")
-                .font(.subheadline.weight(.medium))
-            Spacer(minLength: 0)
-            Button("Log weight") { weightEntry = WeightEntry(id: day) }
-                .ritmActionStyle(prominent: true)
-                .accessibilityIdentifier("overview.weight.log")
+        VStack {
+            Button { weightEntry = WeightEntry(id: day) } label: {
+                Label("Log today’s weight", systemImage: "scalemass")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("overview.weight.log")
         }
-        .panel()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("overview.weight.reminder")
     }
@@ -288,7 +286,7 @@ struct OverviewScreen: View {
     }
 }
 
-private struct NutritionMetric: Identifiable {
+struct NutritionMetric: Identifiable {
     let id: String
     let name: String
     let field: KeyPath<Food, Double?>
@@ -302,8 +300,32 @@ private struct NutritionMetric: Identifiable {
         Self(id: "protein", name: "Protein", field: \.protein, targetField: \.protein, unit: "g", color: Theme.lime),
         Self(id: "fat", name: "Fat", field: \.fat, targetField: \.fat, unit: "g", color: .orange),
         Self(id: "carbs", name: "Carbs", field: \.carbs, targetField: \.carbs, unit: "g", color: .cyan),
-        Self(id: "fiber", name: "Fibre", field: \.fiber, targetField: \.fiber, unit: "g", color: Color(red: 1, green: 0.68, blue: 0.64))
+        Self(id: "fiber", name: "Fibre", field: \.fiber, targetField: \.fiber, unit: "g", color: Theme.fibre)
     ]
+}
+
+/// Keep both values intact. When a row would wrap, give each value its own line.
+struct CardPair<Leading: View, Trailing: View>: View {
+    var alignment: VerticalAlignment = .firstTextBaseline
+    var spacing: CGFloat = 6
+    @ViewBuilder var leading: () -> Leading
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: alignment, spacing: 0) {
+                leading().fixedSize(horizontal: true, vertical: true)
+                Spacer(minLength: 10)
+                trailing().fixedSize(horizontal: true, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: spacing) {
+                leading()
+                trailing()
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 }
 
 struct MealBudgetPreview: View {
@@ -314,26 +336,29 @@ struct MealBudgetPreview: View {
     var body: some View {
         let before = DayNutrition(date: Day.date(day), foods: store.effectiveFoods(day), status: store.logStatus(day))
         let after = before.afterSaving(foods)
-        if before.foods.first?.sourceType == "apple_health" {
-            Text("For this day, your diary entries will replace the imported daily total in Ritm.")
+        if before.foods.first?.sourceType == "apple_health", before.foods.first?.fromRitmDevice != true {
+            Text("Saving replaces this day’s imported total in Ritm.")
                 .font(.caption).foregroundStyle(Theme.muted)
         }
         if let targets = store.targets(on: day), targets.calories != nil || targets.macros?.isEmpty == false {
             let balance = NutritionBudget(intake: after.amount(\.kcal), target: targets.calories.map(Double.init))
-            DisclosureGroup {
-                ForEach(NutritionMetric.macros) { metric in
-                    if let key = metric.targetField, let grams = targets.macros?[keyPath: key] {
-                        let remaining = NutritionBudget(intake: after.amount(metric.field), target: grams)
-                        LabeledContent(metric.name, value: remaining.caption(unit: metric.unit, fractionDigits: metric.fractionDigits))
-                    }
-                }
-                Text("— means the day’s intake is incomplete or unknown.")
-                    .font(.caption).foregroundStyle(Theme.muted)
-            } label: {
-                HStack {
-                    Text("After saving")
-                    Spacer()
-                    if targets.calories != nil { Text(balance.caption(unit: "kcal")) }
+            let summary = CardPair {
+                Text("After saving")
+            } trailing: {
+                if targets.calories != nil { Text(balance.caption(unit: "kcal")) }
+            }
+            Group {
+                if let macros = targets.macros, !macros.isEmpty {
+                    DisclosureGroup {
+                        ForEach(NutritionMetric.macros) { metric in
+                            if let key = metric.targetField, let grams = macros[keyPath: key] {
+                                let remaining = NutritionBudget(intake: after.amount(metric.field), target: grams)
+                                LabeledContent(metric.name, value: remaining.caption(unit: metric.unit, fractionDigits: metric.fractionDigits))
+                            }
+                        }
+                    } label: { summary }
+                } else {
+                    summary
                 }
             }
             .font(.subheadline.weight(.medium))
@@ -384,13 +409,14 @@ struct LabelNutrientRow: View {
     }
 }
 
-private struct DayNutritionCard: View {
+struct DayNutritionCard: View {
     let nutrition: DayNutrition
     let target: Int?
     let macroTargets: MacroTargets?
     let isToday: Bool
     let onDiary: () -> Void
     let onAdd: () -> Void
+    var showMacroSetup = true
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var review: ReviewDay?
@@ -421,30 +447,35 @@ private struct DayNutritionCard: View {
             .environment(\.colorScheme, .dark)
             .accessibilityIdentifier("overview.mode")
 
-            let summary = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-            summary {
+            Group {
                 if showRemaining && target == nil {
                     Text("No calorie target").font(.title3.bold())
                         .accessibilityIdentifier("overview.remaining.energy")
                 } else {
                     let value = showRemaining ? budget.formatted(unit: "") : energy.formatted()
                     let unit = showRemaining && budget.isOver ? "kcal over" : "kcal"
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(value).font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .animation(budgetChange, value: value)
-                            .accessibilityLabel(value == "—" ? "No calorie data" : "\(value) \(unit)")
-                            .accessibilityIdentifier(showRemaining ? "overview.remaining.energy" : "overview.today.energy")
-                        Text(unit).font(.subheadline).accessibilityHidden(true)
+                    let number = Text(value).font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                        .contentTransition(.numericText())
+                        .animation(budgetChange, value: value)
+                        .accessibilityLabel(value == "—" ? "No calorie data" : "\(value) \(unit)")
+                        .accessibilityIdentifier(showRemaining ? "overview.remaining.energy" : "overview.today.energy")
+                    let suffix = Group {
+                        if let target {
+                            let prefix = showRemaining && budget.isOver ? "over" : "of"
+                            Text("\(prefix) \(target.formatted(.number.locale(journalLocale))) kcal")
+                                .font(.subheadline).foregroundStyle(Theme.lime)
+                                .accessibilityLabel("Calorie target")
+                                .accessibilityValue("\(String(target)) kcal")
+                                .accessibilityIdentifier("goal.target")
+                        } else {
+                            Text(unit).font(.subheadline).accessibilityHidden(true)
+                        }
                     }
-                }
-                if let target {
-                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                    Text("Target \(target.formatted(.number.locale(journalLocale))) kcal")
-                        .font(.subheadline).foregroundStyle(Theme.lime)
-                        .accessibilityLabel("\(String(target)) kcal")
-                        .accessibilityIdentifier("goal.target")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) { number; suffix }.fixedSize()
+                        VStack(alignment: .leading, spacing: 2) { number; suffix }
+                    }
                 }
             }
             if showMacros {
@@ -456,13 +487,13 @@ private struct DayNutritionCard: View {
                     }
                 }
             }
-            if isToday && needsMacroTargets {
+            if isToday && showMacroSetup && needsMacroTargets {
                 Button { review = ReviewDay(id: nutrition.id) } label: {
                     Label("Set macro targets", systemImage: "target")
                         .font(.subheadline.bold()).foregroundStyle(Theme.lime)
                         .frame(minHeight: 44, alignment: .leading)
                 }
-                .accessibilityHint("Opens the weekly review of calories and macros.")
+                .accessibilityHint("Edit macro targets without completing your weekly review.")
                 .accessibilityIdentifier("overview.setMacroTargets")
             }
             if !showRemaining && nutrition.foods.contains(where: { $0.sugars != nil || $0.saturatedFat != nil || $0.sodium != nil }) {
@@ -482,19 +513,23 @@ private struct DayNutritionCard: View {
                         .accessibilityIdentifier("overview.moreNutrition")
                 }.tint(Theme.lime)
             }
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    statusCaption
-                    if nutrition.hasEstimates {
-                        Text("≈ Includes estimates").font(.caption).foregroundStyle(.white.opacity(0.8))
-                    }
+            Divider().overlay(.white.opacity(0.18))
+            CardPair(alignment: .center) {
+                if nutrition.status != .recorded {
+                    Text(statusCopy).font(.caption).foregroundStyle(.white.opacity(0.8))
                 }
-                Spacer(minLength: 4)
+            } trailing: {
                 let empty = nutrition.status == .unresolved
                 Button(action: empty ? onAdd : onDiary) {
                     Label(empty ? "Add food" : "Diary", systemImage: empty ? "plus" : "arrow.right")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.lime)
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, empty ? 16 : 0)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .foregroundStyle(empty ? Theme.heroEnd : Theme.lime)
+                        .background(empty ? Theme.lime : Color.clear, in: Capsule())
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("overview.food")
             }
         }
@@ -503,11 +538,11 @@ private struct DayNutritionCard: View {
         .padding(18)
         .foregroundStyle(.white)
         .background(
-            LinearGradient(colors: [Theme.accent, Theme.ink], startPoint: .topLeading, endPoint: .bottomTrailing),
+            LinearGradient(colors: [Theme.hero, Theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 26)
         )
         .sheet(item: $review) { day in
-            NavigationStack { WeeklyReview(today: day.id) }
+            NavigationStack { WeeklyReview(today: day.id, intent: .macros) }
                 .tint(Theme.accent)
                 .environment(\.locale, journalLocale)
         }
@@ -543,21 +578,6 @@ private struct DayNutritionCard: View {
         .accessibilityIdentifier((showRemaining ? "overview.remaining." : "overview.today.") + metric.id)
     }
 
-    @ViewBuilder
-    private var statusCaption: some View {
-        switch nutrition.status {
-        case .fasting, .notLogged, .unresolved, .incomplete:
-            Text(statusCopy).font(.caption).foregroundStyle(.white.opacity(0.8))
-        case .recorded:
-            if ([NutritionMetric.energy] + NutritionMetric.macros).contains(where: {
-                let amount = nutrition.amount($0.field)
-                return amount.value == nil || amount.isPartial
-            }) {
-                Text("≥ Partial data  ·  — No data").font(.caption).foregroundStyle(.white.opacity(0.8))
-            }
-        }
-    }
-
     private var statusCopy: String {
         switch nutrition.status {
         case .fasting: return nutrition.foods.isEmpty ? "Fasting" : "Fasting · Entries saved, counted as zero"
@@ -572,6 +592,9 @@ private struct DayNutritionCard: View {
 private struct WeekNutritionCard: View {
     let week: NutritionWeek
     let title: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var chartHeight: CGFloat = 122
+    @ScaledMetric(relativeTo: .caption) private var emptyChartHeight: CGFloat = 66
 
     private var todayKey: String { Day.key(week.today) }
     private var containsToday: Bool { week.days.contains { $0.id == todayKey } }
@@ -579,34 +602,21 @@ private struct WeekNutritionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            CardPair {
                 Text("Week").font(.title3.bold())
-                Spacer(minLength: 6)
+            } trailing: {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted)
             }
             if hasEnergy || containsToday {
                 energyChart
-                if containsToday {
-                    Label("Today", systemImage: "line.diagonal")
-                        .font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
-                        .accessibilityIdentifier("overview.week.today")
-                }
             }
             if !hasEnergy {
                 Text("No calorie data this week.").font(.subheadline).foregroundStyle(Theme.muted)
-            } else if week.analysisDays.contains(where: { $0.amount(\.kcal).isPartial }) {
-                Text("Lighter bars show partial calorie totals.").font(.caption).foregroundStyle(Theme.muted)
-            }
-            if week.days.contains(where: { $0.status == .incomplete }) {
-                Text("Incomplete days are excluded from this week’s chart, totals and averages.")
-                    .font(.caption).foregroundStyle(Theme.muted)
             }
             if !week.analysisDays.isEmpty {
                 Divider()
                 DisclosureGroup("Calories & macros") {
                     weeklyTotals.padding(.top, 8)
-                    Text("Totals and averages include recorded days and fasting days. ≥ Partial data  ·  — No data")
-                        .font(.caption).foregroundStyle(Theme.muted).padding(.top, 6)
                 }
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("overview.week.details")
@@ -616,6 +626,13 @@ private struct WeekNutritionCard: View {
     }
 
     private var energyChart: some View {
+        GeometryReader { bounds in
+            energyPlot(compact: bounds.size.width < 300 || typeSize >= .xxLarge)
+        }
+        .frame(height: hasEnergy ? chartHeight : emptyChartHeight)
+    }
+
+    private func energyPlot(compact: Bool) -> some View {
         Chart {
             if containsToday {
                 RuleMark(x: .value("Today", todayKey))
@@ -650,7 +667,7 @@ private struct WeekNutritionCard: View {
             AxisMarks(values: week.days.map(\.id)) { value in
                 if let key = value.as(String.self), let day = week.days.first(where: { $0.id == key }) {
                     AxisValueLabel {
-                        Text(day.date.formatted(.dateTime.weekday(.abbreviated).locale(journalLocale)))
+                        Text(day.date.formatted(.dateTime.weekday(compact ? .narrow : .abbreviated).locale(journalLocale)))
                             .fontWeight(key == todayKey ? .bold : .regular)
                             .foregroundStyle(key == todayKey ? Theme.accent : Theme.muted)
                             .accessibilityLabel(chartDate(day))
@@ -659,9 +676,8 @@ private struct WeekNutritionCard: View {
             }
         }
         .chartYAxis {
-            if hasEnergy { AxisMarks(values: .automatic(desiredCount: 3)) }
+            if hasEnergy { AxisMarks(values: .automatic(desiredCount: typeSize.isAccessibilitySize ? 2 : 3)) }
         }
-        .frame(height: hasEnergy ? 122 : 66)
         .accessibilityLabel("Calories by day")
         .accessibilityIdentifier("overview.week.chart")
     }
@@ -671,20 +687,48 @@ private struct WeekNutritionCard: View {
         return day.id == todayKey ? "Today, " + date : date
     }
 
+    private func weeklyLabel(_ metric: NutritionMetric, days: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(metric.name)
+            if days < week.analysisDays.count {
+                Text("\(days) of \(week.analysisDays.count) days")
+                    .font(.caption).foregroundStyle(Theme.muted)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private var weeklyTotals: some View {
+        ViewThatFits(in: .horizontal) {
+            totalsGrid
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach([NutritionMetric.energy] + NutritionMetric.macros) { metric in
+                    let amount = week.amount(metric.field)
+                    VStack(alignment: .leading, spacing: 3) {
+                        weeklyLabel(metric, days: amount.coveredDays).font(.subheadline.bold())
+                        LabeledContent("Total", value: amount.total.formatted(unit: metric.unit, fractionDigits: metric.fractionDigits))
+                        LabeledContent("Daily average", value: amount.average.formatted(unit: metric.unit, fractionDigits: metric.fractionDigits))
+                    }
+                }
+            }
+            .font(.subheadline).monospacedDigit()
+        }
+    }
+
+    private var totalsGrid: some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
             GridRow {
                 Color.clear.frame(width: 0, height: 0).gridCellUnsizedAxes(.horizontal)
                 Text("Total").gridColumnAlignment(.trailing)
-                Text("Daily average").gridColumnAlignment(.trailing)
+                Text("Daily average").fixedSize().gridColumnAlignment(.trailing)
             }
             .font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
             ForEach([NutritionMetric.energy] + NutritionMetric.macros) { metric in
                 let amount = week.amount(metric.field)
                 GridRow {
-                    Text(metric.name).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(amount.total.formatted(unit: metric.unit, fractionDigits: metric.fractionDigits))
-                    Text(amount.average.formatted(unit: metric.unit, fractionDigits: metric.fractionDigits))
+                    weeklyLabel(metric, days: amount.coveredDays).fixedSize().frame(maxWidth: .infinity, alignment: .leading)
+                    Text(amount.total.formatted(unit: metric.unit, fractionDigits: metric.fractionDigits)).fixedSize()
+                    Text(amount.average.formatted(unit: metric.unit, fractionDigits: metric.fractionDigits)).fixedSize()
                 }
                 .font(.subheadline)
                 .monospacedDigit()

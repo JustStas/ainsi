@@ -92,8 +92,17 @@ import XCTest
             XCTAssertEqual(diary.dailyCalories[day], 240)
 
             diary.applyHealthSnapshot([trackerB], at: syncDate)
+            XCTAssertEqual(diary.healthFood(day)?.kcal, 100)
+            XCTAssertEqual(diary.healthSettings.nutritionSourceID, "tracker.a")
+
+            diary.applyHealthSnapshot([], at: syncDate)
             XCTAssertNil(diary.healthFood(day))
             XCTAssertEqual(diary.logStatus(day), .unresolved)
+
+            diary.applyHealthSnapshot([trackerB, sample(.energy, 300, source: "C")], at: syncDate)
+            XCTAssertNil(diary.healthFood(day))
+            diary.applyHealthSnapshot([trackerA, trackerB], at: syncDate)
+            XCTAssertEqual(diary.healthFood(day)?.kcal, 240)
         }
     }
 
@@ -472,5 +481,413 @@ import XCTest
         HealthSample(id: UUID(), metric: metric, value: value,
                      date: Day.date(day ?? self.day).addingTimeInterval(Double(hour) * 3_600),
                      sourceID: "tracker.\(source.lowercased())", sourceName: "Tracker \(source)")
+    }
+}
+
+extension HealthTests {
+    func testTwoRitmDiariesMergeWithoutEchoAndRespectDeletion() async throws {
+        let a = temporaryURL(), b = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+        let first = Diary(url: a), second = Diary(url: b)
+        var settings = HealthSettings(enabled: true)
+        settings.syncRitm = true
+        first.setHealthSettings(settings)
+        second.setHealthSettings(settings)
+        let food = Food(name: "Rice", kcal: 600, protein: 14, sodium: 200, note: "private", multiplier: 0.5,
+                        quality: ["freeSugarsG": 2], plantFoods: ["rice"])
+        first.save([food], day: day)
+        first.setWeight(70, day: day)
+        let incoming = first.healthPendingWrites.compactMap { write -> HealthSample? in
+            guard let amount = write.value else { return nil }
+            return HealthSample(id: UUID(), metric: write.metric, value: amount, date: write.date,
+                                sourceID: "Ritm", sourceName: "Ritm", syncID: write.id, syncVersion: write.version, meal: write.meal)
+        }
+        XCTAssertTrue(first.applyRitmSnapshot(incoming, at: syncDate))
+        XCTAssertEqual(first.effectiveFoods(day).count, 1)
+        XCTAssertTrue(second.applyRitmSnapshot(incoming + incoming, at: syncDate))
+        XCTAssertEqual(second.weights[day], 70)
+        let remote = try XCTUnwrap(second.effectiveFoods(day).first)
+        XCTAssertEqual(remote.name, "Rice")
+        XCTAssertEqual(remote.kcal, 300)
+        XCTAssertEqual(remote.protein, 7)
+        XCTAssertEqual(remote.quality?["freeSugarsG"], 1)
+        XCTAssertEqual(remote.sodium, 100)
+        XCTAssertFalse(remote.note.contains("private"))
+        XCTAssertEqual(second.dailyCalories[day], 300)
+        XCTAssertTrue(second.healthPendingWrites.isEmpty)
+        second.save([Food(name: "Beans", kcal: 100)], day: day)
+        XCTAssertEqual(second.dailyCalories[day], 400)
+        XCTAssertEqual(Diary(url: b).effectiveFoods(day).count, 2)
+        XCTAssertTrue(second.applyRitmSnapshot([], at: syncDate.addingTimeInterval(10)))
+        XCTAssertEqual(second.dailyCalories[day], 100)
+        XCTAssertNil(second.weights[day])
+        XCTAssertTrue(second.applyRitmSnapshot(incoming, at: syncDate))
+        XCTAssertEqual(second.dailyCalories[day], 100)
+    }
+
+    func testMoreRecentWeightWinsAcrossDevicesWithoutErasingLocalHistory() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        var settings = HealthSettings(enabled: true)
+        settings.syncRitm = true
+        diary.setHealthSettings(settings)
+        diary.setWeight(71, day: day)
+        let write = try XCTUnwrap(diary.healthPendingWrites.first)
+        diary.acknowledgeHealthWrite(write)
+        let newer = HealthSample(id: UUID(), metric: .weight, value: 72, date: write.date, sourceID: "Ritm",
+                                 sourceName: "Ritm", syncID: write.id, syncVersion: write.version + 100)
+        diary.applyRitmSnapshot([newer], at: syncDate)
+        XCTAssertEqual(diary.weights[day], 72)
+        XCTAssertEqual(diary.localWeights[day], 71)
+        diary.setWeight(73, day: day)
+        XCTAssertEqual(diary.weights[day], 73)
+        XCTAssertGreaterThan(try XCTUnwrap(diary.healthPendingWrites.first?.version), write.version + 100)
+    }
+
+    func testMetadataBackfillIsOptIn() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        enable(diary)
+        diary.save([Food(name: "Apple", kcal: 60)], day: day)
+        let old = try XCTUnwrap(diary.healthPendingWrites.first)
+        XCTAssertNil(old.meal)
+        diary.acknowledgeHealthWrite(old)
+        var settings = diary.healthSettings
+        settings.syncRitm = true
+        diary.setHealthSettings(settings)
+        XCTAssertEqual(diary.healthPendingWrites.first?.meal?.name, "Apple")
+        XCTAssertGreaterThan(diary.healthPendingWrites.first?.version ?? 0, old.version)
+        XCTAssertFalse(try JSONDecoder().decode(HealthSettings.self, from: Data(#"{"enabled":true,"readWeight":true,"readNutrition":true,"writeWeight":true,"writeNutrition":true}"#.utf8)).syncRitm)
+    }
+}
+
+extension HealthTests {
+    private func devices() -> HealthSettings {
+        var settings = HealthSettings(enabled: true)
+        settings.syncRitm = true
+        return settings
+    }
+
+    private func samples(from diary: Diary) -> [HealthSample] {
+        diary.healthPendingWrites.compactMap { write in
+            guard let amount = write.value else { return nil }
+            return HealthSample(id: UUID(), metric: write.metric, value: amount, date: write.date,
+                                sourceID: "Ritm", sourceName: "Ritm", syncID: write.id, syncVersion: write.version, meal: write.meal)
+        }
+    }
+
+    func testStatusChangesAndClearsSurviveStaleHealthSnapshots() async throws {
+        let a = temporaryURL(), b = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+        let first = Diary(url: a), second = Diary(url: b)
+        first.setHealthSettings(devices())
+        second.setHealthSettings(devices())
+        first.save([Food(name: "Rice", kcal: 600, protein: 14, multiplier: 0.5)], day: day)
+        first.setLogStatus(.incomplete, day: day)
+        let partial = samples(from: first)
+        first.healthPendingWrites.forEach { first.acknowledgeHealthWrite($0) }
+        second.applyRitmSnapshot(partial, at: syncDate)
+        XCTAssertNil(second.dailyCalories[day])
+        XCTAssertEqual(Diary(url: b).logStatus(day), .incomplete)
+        second.setLogStatus(nil, day: day)
+        let cleared = samples(from: second)
+        XCTAssertEqual(cleared.count, 1)
+        first.applyRitmSnapshot(cleared, at: syncDate)
+        XCTAssertEqual(first.dailyCalories[day], 300)
+        first.applyRitmSnapshot(partial, at: syncDate.addingTimeInterval(1))
+        XCTAssertEqual(first.dailyCalories[day], 300)
+        XCTAssertEqual(first.foods(day).count, 1)
+        first.setLogStatus(.fasting, day: day, overridingFood: true)
+        second.healthPendingWrites.forEach { second.acknowledgeHealthWrite($0) }
+        second.applyRitmSnapshot(samples(from: first) + partial, at: syncDate.addingTimeInterval(2))
+        XCTAssertEqual(second.dailyCalories[day], 0)
+        XCTAssertEqual(second.foods(day).first?.protein, 7)
+        XCTAssertEqual(second.foods(day).count, 1)
+    }
+
+    func testLateProteinCannotMixPortionsWhileUnchangedFieldsRemainVisible() async throws {
+        let a = temporaryURL(), b = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+        let first = Diary(url: a), second = Diary(url: b)
+        first.setHealthSettings(devices())
+        second.setHealthSettings(devices())
+        var food = Food(name: "Rice", kcal: 500, protein: 30, fat: 0)
+        first.save([food], day: day)
+        let original = samples(from: first)
+        first.healthPendingWrites.forEach { first.acknowledgeHealthWrite($0) }
+        food.multiplier = 0.5
+        first.save([food], day: day)
+        let updates = samples(from: first)
+        let energy = try XCTUnwrap(updates.first { $0.metric == .energy })
+        second.applyRitmSnapshot(original + [energy], at: syncDate)
+        XCTAssertEqual(second.foods(day).first?.kcal, 250)
+        XCTAssertNil(second.foods(day).first?.protein)
+        XCTAssertEqual(second.foods(day).first?.fat, 0)
+        second.applyRitmSnapshot(updates + original, at: syncDate.addingTimeInterval(1))
+        XCTAssertEqual(second.foods(day).first?.protein, 15)
+        XCTAssertEqual(second.foods(day).count, 1)
+    }
+
+    func testSavingUnchangedWeightDoesNotRepublishStaleLocalVersion() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        diary.setHealthSettings(devices())
+        diary.setWeight(71, day: day)
+        let write = try XCTUnwrap(diary.healthPendingWrites.first)
+        diary.acknowledgeHealthWrite(write)
+        let newer = HealthSample(id: UUID(), metric: .weight, value: 72, date: write.date, sourceID: "Ritm",
+                                 sourceName: "Ritm", syncID: write.id, syncVersion: write.version + 100)
+        diary.applyRitmSnapshot([newer], at: syncDate)
+        diary.setWeight(71, day: day)
+        XCTAssertEqual(diary.weights[day], 72)
+        diary.setWeight(diary.weights[day], day: day)
+        XCTAssertTrue(diary.healthPendingWrites.isEmpty)
+        XCTAssertEqual(diary.localWeights[day], 71)
+    }
+}
+
+extension HealthTests {
+    func testUndoBeforeAndAfterAcknowledgementRestoresSamePortionAndOrder() async throws {
+        for acknowledge in [false, true] {
+            let url = temporaryURL()
+            defer { try? FileManager.default.removeItem(at: url) }
+            let diary = Diary(url: url)
+            diary.setHealthSettings(devices())
+            let a = Food(name: "Toast", kcal: 160, protein: 9, multiplier: 0.5, quality: ["freeSugarsG": 1])
+            let b = Food(name: "Tea", kcal: 20)
+            diary.save([a, b], day: day)
+            diary.setLogStatus(.incomplete, day: day)
+            diary.healthPendingWrites.forEach { diary.acknowledgeHealthWrite($0) }
+            diary.delete(a, day: day)
+            let deleted = diary.healthPendingWrites
+            XCTAssertEqual(deleted.count, 2)
+            XCTAssertEqual(diary.deletedEntry, a)
+            if acknowledge { deleted.forEach { diary.acknowledgeHealthWrite($0) } }
+            diary.undoDeletion()
+            deleted.forEach { diary.acknowledgeHealthWrite($0) }
+            diary.undoDeletion()
+            XCTAssertNil(diary.deletedEntry)
+            XCTAssertEqual(diary.foods(day), [a, b])
+            XCTAssertEqual(diary.logStatus(day), .incomplete)
+            XCTAssertEqual(Set(diary.healthPendingWrites.map(\.id)), Set(deleted.map(\.id)))
+            XCTAssertEqual(diary.healthPendingWrites.first(where: { $0.metric == .energy })?.value, 80)
+            XCTAssertEqual(Diary(url: url).foods(day), [a, b])
+        }
+    }
+
+    func testRetryReadRecoversProtectedDiaryWithoutOverwritingUnreadableRecords() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let saved = Diary(url: url)
+        saved.setWeight(75, day: day)
+        let original = try Data(contentsOf: url)
+        try Data("damaged".utf8).write(to: url)
+        let diary = Diary(url: url)
+        XCTAssertTrue(diary.readFailed)
+        diary.retryRead()
+        XCTAssertTrue(diary.readFailed)
+        diary.setWeight(77, day: day)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "damaged")
+        try original.write(to: url)
+        diary.retryRead()
+        XCTAssertFalse(diary.readFailed)
+        XCTAssertNil(diary.error)
+        XCTAssertEqual(diary.weights[day], 75)
+    }
+}
+
+extension HealthTests {
+    func testExistingRitmDeviceConsentDoesNotPublishLabelsUntilOptedIn() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let legacy = #"{"enabled":true,"readWeight":true,"readNutrition":true,"writeWeight":true,"writeNutrition":true,"ritmDevices":true}"#
+        var settings = try JSONDecoder().decode(HealthSettings.self, from: Data(legacy.utf8))
+        XCTAssertTrue(settings.syncRitm)
+        XCTAssertFalse(settings.shareDayLabels)
+        let diary = Diary(url: url)
+        diary.setHealthSettings(settings)
+        diary.save([Food(name: "Rice", kcal: 250)], day: day)
+        diary.setLogStatus(.incomplete, day: day)
+        XCTAssertNil(diary.healthPendingWrites.first?.meal?.decision)
+        settings.shareDayLabels = true
+        diary.setHealthSettings(settings)
+        XCTAssertEqual(diary.healthPendingWrites.first?.meal?.decision?.status, .incomplete)
+        settings.shareDayLabels = false
+        diary.setHealthSettings(settings)
+        XCTAssertNil(diary.healthPendingWrites.first?.meal?.decision)
+    }
+
+    func testLargeDiaryAcknowledgementBatchesPersistOnlyConfirmedWrites() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        diary.setHealthSettings(devices())
+        let meals = (0..<200).map { Food(name: "Meal \($0)", kcal: 300, protein: 15, fat: 10, carbs: 20, fiber: 5) }
+        diary.save(meals, day: day)
+        let queue = diary.healthPendingWrites
+        XCTAssertEqual(queue.count, 1_000)
+        let clock = ContinuousClock()
+        let serial = clock.measure {
+            for entry in queue.prefix(8) { XCTAssertTrue(diary.acknowledgeHealthWrite(entry)) }
+        }
+        let grouped = clock.measure {
+            XCTAssertTrue(diary.acknowledgeHealthWrites(Array(queue.dropFirst(8).prefix(64))))
+        }
+        print("Health acknowledgement benchmark, synthetic 200 meals. 8 single saves \(serial), 64 writes in one save \(grouped)")
+        let reopened = Diary(url: url)
+        XCTAssertEqual(reopened.healthPendingWrites, Array(queue.dropFirst(72)))
+        XCTAssertTrue(reopened.acknowledgeHealthWrites(queue))
+        XCTAssertTrue(Diary(url: url).healthPendingWrites.isEmpty)
+    }
+}
+
+extension HealthTests {
+    func testTiedDayDecisionVersionsConvergeInEitherOrder() async throws {
+        let a = temporaryURL(), b = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+        let first = Diary(url: a), second = Diary(url: b)
+        first.setHealthSettings(devices())
+        second.setHealthSettings(devices())
+        func labelled(_ suffix: Int, _ status: String) throws -> HealthSample {
+            let raw = #"{"status":"\#(status)","revision":100,"id":"00000000-0000-0000-0000-00000000000\#(suffix)"}"#
+            let item = Food(name: "Rice", kcal: 250)
+            var meal = HealthMeal(item, day: day)
+            meal.decision = try JSONDecoder().decode(HealthDayDecision.self, from: Data(raw.utf8))
+            return HealthSample(id: UUID(), metric: .energy, value: 250, date: Day.date(day),
+                                sourceID: "Ritm", sourceName: "Ritm", syncID: "food.\(item.id.uuidString).energy",
+                                syncVersion: 1, meal: meal)
+        }
+        let partial = try labelled(1, "incomplete"), fast = try labelled(2, "fasting")
+        first.applyRitmSnapshot([partial, fast], at: syncDate)
+        second.applyRitmSnapshot([fast, partial], at: syncDate)
+        XCTAssertEqual(first.logStatus(day), .fasting)
+        XCTAssertEqual(second.logStatus(day), .fasting)
+        XCTAssertTrue(first.healthPendingWrites.isEmpty)
+        XCTAssertTrue(second.healthPendingWrites.isEmpty)
+    }
+}
+
+extension HealthTests {
+    func testOfflineWeightDeletionOnlyCoversPreviouslyAuthoredVersions() async throws {
+        var state = HealthState()
+        state.settings.enabled = true
+        state.recordWeight(75, day: day)
+        let original = try XCTUnwrap(state.pending.values.first)
+        state.acknowledge(original)
+        state.recordWeight(76, day: otherDay)
+        state.recordWeight(nil, day: day)
+        let deletion = try XCTUnwrap(state.pending[original.id])
+        XCTAssertNil(deletion.value)
+        XCTAssertEqual(deletion.deletionCeiling, original.version)
+        XCTAssertLessThan(deletion.deletionCeiling, original.version + 1)
+        let restored = try JSONDecoder().decode(HealthWrite.self, from: JSONEncoder().encode(deletion))
+        XCTAssertEqual(restored.deletionCeiling, original.version)
+    }
+
+    func testRemoteAcknowledgementDoesNotInventASnapshot() async throws {
+        var state = HealthState()
+        state.settings.enabled = true
+        state.settings.syncRitm = true
+        let food = Food(name: "Rice", kcal: 250)
+        let sample = HealthSample(id: UUID(), metric: .energy, value: 250, date: Day.date(day),
+                                  sourceID: "local.ration.Ritm", sourceName: "Ritm",
+                                  syncID: "food.\(food.id.uuidString).energy", syncVersion: 10,
+                                  meal: HealthMeal(food, day: day))
+        state.replaceDeviceSamples([sample], at: .now)
+        state.recordRemoteDecision(HealthDayDecision(status: .incomplete, after: nil), day: day)
+        let write = try XCTUnwrap(state.pending.values.first)
+        state.acknowledge(write)
+        XCTAssertTrue(state.pending.isEmpty)
+        XCTAssertEqual(state.deviceSamples, [sample])
+    }
+
+    func testOversizeMetadataPreservesPortionVersionsAndDayDecision() async throws {
+        var food = Food(name: "Vegetable soup", kcal: 150)
+        food.plantFoods = [String(repeating: "🍅", count: 1800)]
+        var meal = HealthMeal(food, day: day)
+        meal.decision = HealthDayDecision(status: .incomplete, after: nil)
+        meal.fieldVersions = ["protein": 7, "fat": 8]
+        func roundTrip(_ meal: HealthMeal) throws -> HealthMeal {
+            let json = try XCTUnwrap(meal.encodedMetadata())
+            XCTAssertLessThanOrEqual(json.utf8.count, 4096)
+            return try JSONDecoder().decode(HealthMeal.self, from: Data(json.utf8))
+        }
+        let compact = try roundTrip(meal)
+        XCTAssertEqual(compact.day, day)
+        XCTAssertEqual(compact.name, food.name)
+        XCTAssertEqual(compact.decision, meal.decision)
+        XCTAssertEqual(compact.fieldVersions, meal.fieldVersions)
+        XCTAssertEqual(try roundTrip(compact), compact)
+        food.quality = [String(repeating: "q", count: 9000): 1]
+        var huge = HealthMeal(food, day: day)
+        huge.decision = meal.decision
+        huge.fieldVersions = meal.fieldVersions
+        let minimal = try roundTrip(huge)
+        XCTAssertEqual(minimal.day, day)
+        XCTAssertEqual(minimal.decision, meal.decision)
+        XCTAssertEqual(minimal.fieldVersions, meal.fieldVersions)
+    }
+}
+
+extension HealthTests {
+    func testBackgroundAcknowledgementPreservesOverlappingEdits() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        diary.setHealthSettings(devices())
+        var meal = Food(name: "Lunch", kcal: 300, protein: 15)
+        diary.save([meal], day: day)
+        let queued = diary.healthPendingWrites
+        let edit = Task { @MainActor in
+            meal.kcal = 450
+            diary.save([meal], day: day)
+        }
+        let saved = await diary.persistHealthBatch(queued)
+        await edit.value
+        XCTAssertTrue(saved)
+        let restored = Diary(url: url)
+        XCTAssertEqual(restored.foods(day).first?.kcal, 450)
+        XCTAssertEqual(restored.healthPendingWrites.map(\.value), [450])
+    }
+
+    func testFullHealthQueueDrainsDurably() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        diary.setHealthSettings(devices())
+        diary.save((0..<1000).map { Food(name: "Meal \($0)", kcal: 300, protein: 15, fat: 10, carbs: 20, fiber: 5) }, day: day)
+        let queue = diary.healthPendingWrites
+        XCTAssertEqual(queue.count, 5000)
+        let clock = ContinuousClock()
+        var longest = Duration.zero
+        let start = clock.now
+        var ticks = 0
+        var longestGap = Duration.zero
+        let heartbeat = Task { @MainActor in
+            var previous = clock.now
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(8)) } catch { break }
+                let now = clock.now
+                longestGap = max(longestGap, previous.duration(to: now))
+                ticks += 1
+                previous = now
+            }
+        }
+        for index in stride(from: 0, to: queue.count, by: Diary.healthBatchSize) {
+            let batch = Array(queue[index..<min(index + Diary.healthBatchSize, queue.count)])
+            let began = clock.now
+            let success = await diary.persistHealthBatch(batch)
+            XCTAssertTrue(success)
+            longest = max(longest, began.duration(to: clock.now))
+        }
+        let total = start.duration(to: clock.now)
+        heartbeat.cancel()
+        await heartbeat.value
+        XCTAssertGreaterThan(ticks, 0)
+        print("Full Health queue, total \(total), longest async batch \(longest), main actor ticks \(ticks), longest interval \(longestGap)")
+        XCTAssertTrue(Diary(url: url).healthPendingWrites.isEmpty)
     }
 }
