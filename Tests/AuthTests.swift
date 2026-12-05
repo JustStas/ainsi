@@ -18,6 +18,15 @@ final class AuthTests: XCTestCase {
         XCTAssertEqual(try auth.callback(base + "&client_id=new").client, "new")
     }
 
+    func testFirstRegistrationUsesCurrentAppNameAndPreservesAppIdentity() throws {
+        let name = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+        XCTAssertEqual(name, "Ainsi")
+        XCTAssertEqual(Bundle.main.bundleIdentifier, "local.ration.Ritm")
+        let auth = OAuthAttempt(port: 1234, hostID: "abc", previous: nil)
+        let query = URLComponents(url: auth.url, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(query?.first { $0.name == "agent_name_hint" }?.value, name)
+    }
+
     func testReturningClient() throws {
         let old = Registration(client: "registered", subject: "user", email: nil)
         let auth = OAuthAttempt(port: 3344, hostID: "abc", previous: old)

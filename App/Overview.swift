@@ -309,7 +309,7 @@ struct MealBudgetPreview: View {
         let before = DayNutrition(date: Day.date(day), foods: store.effectiveFoods(day), status: store.logStatus(day))
         let after = before.afterSaving(foods)
         if before.foods.first?.sourceType == "apple_health", before.foods.first?.fromRitmDevice != true {
-            Text("Saving replaces this day’s imported total in Ritm.")
+            Text("Saving replaces this day’s imported total in Ainsi.")
                 .font(.caption).foregroundStyle(theme.muted)
         }
         if let targets = store.targets(on: day), targets.calories != nil || targets.macros?.isEmpty == false {

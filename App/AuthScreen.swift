@@ -98,7 +98,7 @@ struct LoginScreen: View {
         if let url = auth.macSignInURL {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Sign in on Mac").font(.headline)
-                Text("Open the link in a browser on this Mac. Keep the link private and leave Ritm open until sign-in is complete.")
+                Text("Open the link in a browser on this Mac. Keep the link private and leave Ainsi open until sign-in is complete.")
                     .font(.subheadline)
                 Button(copied ? "Copy again" : "Copy link") {
                     UIPasteboard.general.setItems([["public.utf8-plain-text": url.absoluteString]],

@@ -231,10 +231,10 @@ struct HealthState: Codable, Equatable {
                 }
                 return sample.value
             }
-            let food = Food(id: id, name: meal?.name ?? "Food from Ritm", portion: meal?.portion ?? "",
+            let food = Food(id: id, name: meal?.name ?? "Food from Ainsi", portion: meal?.portion ?? "",
                             kcal: energy.value, protein: amount(.protein), fat: amount(.fat), carbs: amount(.carbs),
                             fiber: amount(.fiber), sugars: meal?.sugars, saturatedFat: meal?.saturatedFat, sodium: meal?.sodium,
-                            sourceType: "apple_health", estimatedFields: meal?.estimatedFields, note: "Ritm · Apple Health",
+                            sourceType: "apple_health", estimatedFields: meal?.estimatedFields, note: "Ainsi · Apple Health",
                             quality: meal?.quality, rejectedQuality: meal?.rejectedQuality, publishedQuality: meal?.publishedQuality, plantFoods: meal?.plantFoods,
                             fromRitmDevice: true)
             meals[day, default: []].append(food)

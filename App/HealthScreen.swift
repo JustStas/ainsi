@@ -23,14 +23,14 @@ struct HealthScreen: View {
                         Toggle("Sync enabled", isOn: setting(\.enabled))
                             .accessibilityIdentifier("health.enabled")
                     }
-                    Text("Read up to 90 days from other apps and share your Ritm entries with Health.")
+                    Text("Read up to 90 days from other apps and share your Ainsi entries with Health.")
                     if !health.available {
                         Text("Apple Health is unavailable on this device.").foregroundStyle(.secondary)
                     }
                     if connected && health.needsWriteAccess {
                         Label("Check Health access", systemImage: "exclamationmark.triangle")
                             .font(.headline).accessibilityIdentifier("health.checkAccess")
-                        Text("Some writes are blocked. Allow access in Health → Profile → Apps → Ritm. Pending entries will retry when access returns.")
+                        Text("Some writes are blocked. Allow access in Health → Profile → Apps → Ainsi. Pending entries will retry when access returns.")
                             .font(.footnote)
                     }
                 }
@@ -40,18 +40,18 @@ struct HealthScreen: View {
                         Toggle("Calories, macros and fibre", isOn: setting(\.readNutrition))
                             .accessibilityIdentifier("health.readNutrition")
                     } header: { Text("Read from Health") }
-                    footer: { Text("Your Ritm meals take priority over other apps’ totals for the same day.") }
+                    footer: { Text("Your Ainsi meals take priority over other apps’ totals for the same day.") }
 
                     if draft.readNutrition && connected { sources }
 
                     Section {
-                        Toggle("Weight from Ritm", isOn: setting(\.writeWeight))
+                        Toggle("Weight from Ainsi", isOn: setting(\.writeWeight))
                             .accessibilityIdentifier("health.writeWeight")
-                        Toggle("Nutrition from Ritm", isOn: setting(\.writeNutrition))
+                        Toggle("Nutrition from Ainsi", isOn: setting(\.writeNutrition))
                             .accessibilityIdentifier("health.writeNutrition")
                     } header: { Text("Write to Health") }
                     footer: {
-                        Text("Includes existing entries. Edits and deletions affect only Ritm records. Export each meal from one app to prevent duplicates.")
+                        Text("Includes existing entries. Edits and deletions affect only Ainsi records. Export each meal from one app to prevent duplicates.")
                     }
                     deviceSync
                 }
@@ -67,7 +67,7 @@ struct HealthScreen: View {
                             .font(.body.weight(.medium))
                             .accessibilityIdentifier("health.backupNotice")
                         Text(draft.syncRitm && (draft.enabled || !connected)
-                             ? "Health shares meals and weight. Your Ritm diary syncs separately through iCloud."
+                             ? "Health shares meals and weight. Your Ainsi diary syncs separately through iCloud."
                              : "Health keeps only the records you share. It can’t restore your full diary, goals, notes or photos.")
                             .font(.subheadline)
                     }
@@ -186,16 +186,16 @@ struct HealthScreen: View {
                 Label("Share meals and weight via Health", systemImage: "arrow.triangle.2.circlepath.icloud")
             }.accessibilityIdentifier("health.syncRitm")
             if draft.syncRitm {
-                Toggle("Share day labels on Ritm meals", isOn: $draft.shareDayLabels)
+                Toggle("Share day labels on Ainsi meals", isOn: $draft.shareDayLabels)
                     .accessibilityIdentifier("health.shareDayLabels")
             }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Use the same Apple Account and enable Health in iCloud on both phones. Requires all four options above.")
                 if draft.syncRitm {
-                    Text("Ritm shares meal names, portions and diet quality. Other apps with access can read these details.")
+                    Text("Ainsi shares meal names, portions and diet quality. Other apps with access can read these details.")
                     if draft.shareDayLabels {
-                        Text("Day labels travel with Ritm meals and are visible to apps with access.")
+                        Text("Day labels travel with Ainsi meals and are visible to apps with access.")
                     } else {
                         Text("Day labels are not shared with Health.")
                     }

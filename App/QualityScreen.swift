@@ -198,7 +198,7 @@ struct QualityScreen: View {
         let range = selected.map { dateText($0.date) } ?? "\(dateText(start)) – \(dateText(today))"
         let coverage = "\(report.points.count) of \(length) days scored"
         return VStack(alignment: .leading, spacing: 8) {
-            Text(currentDay ? "Today so far" : selected == nil ? "Ritm score" : "Daily score")
+            Text(currentDay ? "Today so far" : selected == nil ? "Ainsi score" : "Daily score")
                 .font(.headline).foregroundStyle(theme.lime)
             VStack(alignment: .leading, spacing: 8) {
                 CardPair(spacing: 3) {
@@ -451,8 +451,8 @@ private struct QualityGuide: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Ritm score") {
-                    Text("Ritm’s score uses five daily recommendations for adults. It has no clinical validation.")
+                Section("Ainsi score") {
+                    Text("Ainsi’s score uses five daily recommendations for adults. It has no clinical validation.")
                     Text("Fruit and veg and fibre each earn up to 20 points in proportion to the target. Salt, free sugars and saturated fat each earn 20 up to the limit, then fall evenly to zero at twice the limit.")
                     Text("The period score averages the daily scores. Points lost are averaged over those same scored days. Tap the largest loss to see the days and meals involved.")
                 }

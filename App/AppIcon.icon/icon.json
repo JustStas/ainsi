@@ -1,0 +1,117 @@
+{
+  "fill": {
+    "solid": "extended-srgb:0.047059,0.105882,0.098039,1.000000"
+  },
+  "groups": [
+    {
+      "name": "Top",
+      "layers": [
+        {
+          "name": "Top",
+          "image-name": "Top.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "extended-srgb:0.490196,0.909804,0.772549,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "extended-srgb:0.490196,0.909804,0.772549,1.000000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-srgb:1.000000,1.000000,1.000000,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "opacity": 1
+    },
+    {
+      "name": "Left",
+      "layers": [
+        {
+          "name": "Left",
+          "image-name": "Left.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "extended-srgb:0.584314,0.858824,0.937255,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "extended-srgb:0.584314,0.858824,0.937255,1.000000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-srgb:1.000000,1.000000,1.000000,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "opacity": 1
+    },
+    {
+      "name": "Right",
+      "layers": [
+        {
+          "name": "Right",
+          "image-name": "Right.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "extended-srgb:0.937255,0.780392,0.643137,1.000000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "extended-srgb:0.937255,0.780392,0.643137,1.000000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-srgb:1.000000,1.000000,1.000000,1.000000"
+              }
+            }
+          ]
+        }
+      ],
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "opacity": 1
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

@@ -85,7 +85,7 @@ struct OAuthAttempt {
             params["login_hint"] = previous.email
             params["id_token_hint"] = previous.credentials?.identity
         } else if expectedClient == nil {
-            params["agent_name_hint"] = "Ritm"
+            params["agent_name_hint"] = "Ainsi"
         }
         return URL(string: Self.issuer + "/api/accounts/authorize?" + Self.encoded(params))!
     }

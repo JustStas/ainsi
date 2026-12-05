@@ -22,7 +22,7 @@ final class AuthBrowser: NSObject, ASWebAuthenticationPresentationContextProvidi
 
     func authorize(hostID: String, previous: Registration?, pendingClient: String?) async throws -> OAuthAttempt.Grant {
         window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard window != nil else { throw AuthFailure("Open Ritm and try signing in again.") }
+        guard window != nil else { throw AuthFailure("Open Ainsi and try signing in again.") }
 
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -108,7 +108,7 @@ final class AuthBrowser: NSObject, ASWebAuthenticationPresentationContextProvidi
                     connection.cancel()
                     return
                 }
-                let body = "<!doctype html><meta charset=utf-8><script>history.replaceState(null,'','/')</script><p>Return to Ritm to check whether you signed in. You can close this tab.</p>"
+                let body = "<!doctype html><meta charset=utf-8><script>history.replaceState(null,'','/')</script><p>Return to Ainsi to check whether you signed in. You can close this tab.</p>"
                 let reply = "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                 connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 self.finish(Result { try attempt.callback(request[1]) })

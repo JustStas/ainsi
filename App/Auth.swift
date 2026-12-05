@@ -222,7 +222,7 @@ final class Auth: ObservableObject {
         record.credentials = nil
         try replace(record)
         if !revoked {
-            throw AuthFailure("You’ve signed out on this device. We couldn’t confirm that access was revoked. Disconnect Ritm in ChatGPT settings.")
+            throw AuthFailure("You’ve signed out on this device. We couldn’t confirm that access was revoked. Disconnect Ainsi in ChatGPT settings. Older connections may appear as Ritm.")
         }
     }
 }

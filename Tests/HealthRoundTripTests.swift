@@ -34,7 +34,7 @@ import XCTest
             Fixture(.bodyMass, id: "weight.\(weightDay)", unit: .gramUnit(with: .kilo), initial: 71, edited: 72)
         ]
         try XCTSkipUnless(samples.allSatisfy { store.authorizationStatus(for: $0.type) == .sharingAuthorized },
-                          "Grant Ritm permission to write all six metrics in the simulator’s Health app first.")
+                          "Grant Ainsi permission to write all six metrics in the simulator’s Health app first.")
 
         let diaryURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: diaryURL) }
@@ -81,7 +81,7 @@ import XCTest
 
         // Restrict the reverse metadata update to the single synthetic meal.
         try XCTSkipUnless(mirror.foods(foodDay).map(\.id) == [food.id],
-                          "The test day already contains another Ritm meal.")
+                          "The test day already contains another Ainsi meal.")
         diary.setLogStatus(.incomplete, day: foodDay)
         await service.synchronize(diary)
         await service.synchronize(mirror)

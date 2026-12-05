@@ -274,7 +274,7 @@ struct WeightEditor: View {
                 if !viewingHealth && !text.isEmpty && parseWeight(text) == nil {
                     Text("Enter a weight between 35 and 350 kg.")
                 } else if let source = store.healthWeightSource(key) {
-                    Text("Current weight from \(source). A new weigh-in takes priority in Ritm.")
+                    Text("Current weight from \(source). A new weigh-in takes priority in Ainsi.")
                 } else if store.localWeights[key] != nil {
                     Text("Saving replaces this weigh-in.")
                 }

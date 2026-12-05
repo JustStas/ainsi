@@ -6,7 +6,7 @@ private typealias LiveContext = ActivityViewContext<AnalysisAttributes>
 
 private extension ActivityViewContext where Attributes == AnalysisAttributes {
     var title: String {
-        if isStale { return "Open Ritm to check progress" }
+        if isStale { return "Open Ainsi to check progress" }
         switch state.phase {
         case .preparing: return "Preparing analysis"
         case .analyzing: return "Identifying food"
@@ -82,7 +82,7 @@ private struct DailyView: View {
             } else {
                 VStack(spacing: 2) {
                     Image(systemName: "fork.knife")
-                    Text("Open Ritm").font(.caption2).minimumScaleFactor(0.7).lineLimit(1)
+                    Text("Open Ainsi").font(.caption2).minimumScaleFactor(0.7).lineLimit(1)
                 }
             }
         }
@@ -135,7 +135,7 @@ struct AnalysisWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("Ritm", systemImage: context.symbol).foregroundStyle(lime)
+                    Label("Ainsi", systemImage: context.symbol).foregroundStyle(lime)
                         .font(.headline).padding(.leading, 6)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -155,7 +155,7 @@ struct AnalysisWidget: Widget {
                     Text(context.attributes.startedAt, style: .timer)
                         .monospacedDigit().font(.caption2).multilineTextAlignment(.trailing).frame(width: 36)
                 } else {
-                    Text(context.state.phase == .ready ? "Done" : "Ritm").font(.caption2)
+                    Text(context.state.phase == .ready ? "Done" : "Ainsi").font(.caption2)
                 }
             } minimal: {
                 icon(context)
@@ -171,7 +171,7 @@ struct AnalysisWidget: Widget {
     private func details(_ context: LiveContext) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
-                Text("Ritm").fontWeight(.semibold).foregroundStyle(lime)
+                Text("Ainsi").fontWeight(.semibold).foregroundStyle(lime)
                 count(context)
             }.font(.caption)
             Text(context.title).font(.headline).lineLimit(2)

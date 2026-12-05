@@ -317,7 +317,7 @@ struct Capture: View {
                 }
                 Button("Keep manual", role: .cancel) { autoFill = false }
             } message: {
-                Text("After each scan, Ritm can send the product name, ingredients, serving and nutrition to OpenAI. Change this in Settings or Barcode.")
+                Text("After each scan, Ainsi can send the product name, ingredients, serving and nutrition to OpenAI. Change this in Settings or Barcode.")
             }
             .alert("Analysis interrupted", isPresented: Binding(
                 get: { scenePhase == .active && analysisInterruption != nil },
@@ -471,7 +471,7 @@ struct Capture: View {
         }
         if task == nil {
             DisclosureGroup(isExpanded: $showingPrivacy) {
-                Text(barcode != nil ? "Analyze sends your photos and description to OpenAI. Ritm keeps photos on this device until you log or discard the draft. Only product details sync through iCloud." : "Draft text and results sync through iCloud. Ritm keeps photos on this device until you log or discard the draft. Analyze sends your description, photos and restaurant details to OpenAI. Ritm tries to trim order numbers, payment and delivery details on recognised English Deliveroo receipts. Other images may be sent in full. Crop private details before adding photos. Apple Maps uses your location for nearby search.")
+                Text(barcode != nil ? "Analyze sends your photos and description to OpenAI. Ainsi keeps photos on this device until you log or discard the draft. Only product details sync through iCloud." : "Draft text and results sync through iCloud. Ainsi keeps photos on this device until you log or discard the draft. Analyze sends your description, photos and restaurant details to OpenAI. Ainsi tries to trim order numbers, payment and delivery details on recognised English Deliveroo receipts. Other images may be sent in full. Crop private details before adding photos. Apple Maps uses your location for nearby search.")
                     .font(.caption).foregroundStyle(theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } label: {
