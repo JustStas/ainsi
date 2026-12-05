@@ -786,6 +786,11 @@ struct DiaryStripDays {
 private final class DayCollection: UICollectionView {
     var selectedX: CGFloat = 0
     var needsPosition = true
+    var reduceMotion = false {
+        didSet {
+            if reduceMotion != oldValue { setNeedsLayout() }
+        }
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -797,17 +802,23 @@ private final class DayCollection: UICollectionView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard needsPosition, window != nil, bounds.width > 0, contentSize.width > bounds.width else { return }
-        needsPosition = false
-        if abs(contentOffset.x - selectedX) > 0.5 {
-            setContentOffset(CGPoint(x: selectedX, y: 0), animated: false)
-            super.layoutSubviews()
+        if needsPosition, window != nil, bounds.width > 0, contentSize.width > bounds.width {
+            needsPosition = false
+            if abs(contentOffset.x - selectedX) > 0.5 {
+                setContentOffset(CGPoint(x: selectedX, y: 0), animated: false)
+                super.layoutSubviews()
+            }
+        }
+        for cell in visibleCells {
+            let distance = abs(cell.center.x - bounds.midX)
+            let emphasis = max(0, 1 - distance / max(1, cell.bounds.width))
+            let scale = reduceMotion ? 1 : 1 + 0.08 * emphasis
+            cell.contentView.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
     }
 }
 
-/// Delegate callbacks keep intermediate scroll positions out of the shared
-/// diary date. UIKit supplies the projected resting point, including momentum.
+/// Keep the shared diary date stable until the released day snaps to center.
 private struct ScrollingDays<Content: View>: UIViewRepresentable {
     let date: Date
     let today: Date
@@ -820,7 +831,7 @@ private struct ScrollingDays<Content: View>: UIViewRepresentable {
     private var columns: Int {
         [7, 5, 3, 1].first { CGFloat($0) * minWidth <= size.width } ?? 1
     }
-    private var stride: CGFloat { max(1, floor(size.width / CGFloat(columns))) }
+    var stride: CGFloat { max(1, floor(size.width / CGFloat(columns))) }
     private var inset: CGFloat { (size.width - stride) / 2 }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -851,6 +862,7 @@ private struct ScrollingDays<Content: View>: UIViewRepresentable {
         let resized = coordinator.row.columns != columns || coordinator.row.size != size
         let reset = !coordinator.ready || resized || !coordinator.days.includes(date, through: today)
         coordinator.row = self
+        view.reduceMotion = reduceMotion
         if reset {
             coordinator.ready = true
             coordinator.days = DiaryStripDays(around: date, through: today)
@@ -863,6 +875,7 @@ private struct ScrollingDays<Content: View>: UIViewRepresentable {
             view.reconfigureItems(at: view.indexPathsForVisibleItems)
         }
         if changed || reset {
+            coordinator.releasedDay = nil
             let index = coordinator.days.index(of: min(date, today))
             let x = CGFloat(index) * stride - inset
             view.selectedX = x
@@ -882,6 +895,7 @@ private struct ScrollingDays<Content: View>: UIViewRepresentable {
         var row: ScrollingDays
         var days: DiaryStripDays
         var ready = false
+        var releasedDay: Date?
 
         init(_ row: ScrollingDays) {
             self.row = row
@@ -899,9 +913,12 @@ private struct ScrollingDays<Content: View>: UIViewRepresentable {
             return cell
         }
 
-        func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { releasedDay = nil }
+
+        func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity _: CGPoint,
                                        targetContentOffset target: UnsafeMutablePointer<CGPoint>) {
-            let index = days.nearestIndex(x: target.pointee.x, width: row.stride, inset: row.inset)
+            let index = days.nearestIndex(x: scrollView.contentOffset.x, width: row.stride, inset: row.inset)
+            releasedDay = days.day(at: index)
             target.pointee.x = CGFloat(index) * row.stride - row.inset
         }
 
@@ -912,12 +929,14 @@ private struct ScrollingDays<Content: View>: UIViewRepresentable {
         }
 
         private func settle(_ scrollView: UIScrollView) {
-            let index = days.nearestIndex(x: scrollView.contentOffset.x, width: row.stride, inset: row.inset)
+            let day = releasedDay ?? row.date
+            releasedDay = nil
+            let index = days.index(of: min(day, row.today))
             let x = CGFloat(index) * row.stride - row.inset
             if abs(x - scrollView.contentOffset.x) > 0.5 {
                 scrollView.setContentOffset(CGPoint(x: x, y: 0), animated: !row.reduceMotion)
             }
-            row.select(days.day(at: index))
+            if day != row.date { row.select(day) }
         }
     }
 }
@@ -1162,9 +1181,20 @@ struct DiaryScreen: View {
             weekButton(-1)
             GeometryReader { geometry in
                 if geometry.size.width > 0 {
-                    ScrollingDays(date: date, today: today, size: geometry.size,
-                                  minWidth: typeSize.isAccessibilitySize ? max(44, geometry.size.width / 3 - 0.1) : max(44, dayWidth), reduceMotion: reduceMotion,
-                                  select: { date = $0 }, content: dayButton)
+                    let minWidth = typeSize.isAccessibilitySize ? max(44, geometry.size.width / 3 - 0.1) : max(44, dayWidth)
+                    let days = ScrollingDays(date: date, today: today, size: geometry.size,
+                                             minWidth: minWidth, reduceMotion: reduceMotion,
+                                             select: { date = $0 }, content: dayButton)
+                    days.background {
+                        let lens = RoundedRectangle(cornerRadius: 13)
+                        lens.fill(.linearGradient(colors: [Theme.accent.opacity(0.16), Theme.accent.opacity(0.07)],
+                                                  startPoint: .top, endPoint: .bottom))
+                            .overlay { lens.strokeBorder(Theme.accent, lineWidth: 2) }
+                            .frame(width: max(0, days.stride - 2))
+                            .padding(.vertical, 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
             .frame(height: max(56, dayHeight))
@@ -1209,24 +1239,17 @@ struct DiaryScreen: View {
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(selected ? .white.opacity(0.85) : Theme.muted)
+                    .foregroundStyle(current ? Theme.accent : Theme.muted)
                 Text(day.formatted(.dateTime.day().locale(journalLocale)))
                     .font(.system(.headline, design: .rounded))
-                Circle().fill(selected ? Theme.lime : Theme.accent)
+                Circle().fill(Theme.accent)
                     .frame(width: 5, height: 5)
                     .opacity(status == .recorded || status == .incomplete ? 1 : 0)
             }
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 52)
             .contentShape(Rectangle())
-            .foregroundStyle(selected ? .white : Theme.ink)
-            .background(selected ? Theme.hero : current ? Theme.bg : .clear, in: RoundedRectangle(cornerRadius: 13))
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.accent, lineWidth: 2)
-                        .allowsHitTesting(false)
-                }
-            }
+            .foregroundStyle(Theme.ink)
             .opacity(future ? 0.38 : 1)
         }
         .buttonStyle(.plain)

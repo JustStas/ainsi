@@ -2,7 +2,7 @@ import XCTest
 @testable import Ritm
 
 final class DiaryStripTests: XCTestCase {
-    func testMomentumSnapsToIndividualDaysAndCannotPassToday() {
+    func testReleaseSnapsToNearestDayAndCannotPassToday() {
         let days = DiaryStripDays(around: Day.date("2026-12-03"), through: Day.date("2026-12-03"))
         let width: CGFloat = 48
         let inset: CGFloat = 144

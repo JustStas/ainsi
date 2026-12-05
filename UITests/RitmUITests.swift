@@ -360,18 +360,22 @@ final class RitmUITests: XCTestCase {
         let strip = app.collectionViews["diary.days"]
         XCTAssertTrue(strip.waitForExistence(timeout: 8))
         let initial = app.buttons["diary.day." + todayKey]
+        let previousDay = app.buttons["diary.day." + yesterday]
         guard initial.isHittable else {
             XCTFail("The selected date must be visible on the very first visit to Diary")
             return
         }
         XCTAssertEqual(initial.frame.midX, strip.frame.midX, accuracy: 2)
+        XCTAssertTrue(previousDay.isHittable)
+        let daySpacing = abs(initial.frame.midX - previousDay.frame.midX)
         tap(app.buttons["diary.week.previous"])
         XCTAssertEqual(diaryDate.value as? String, lastWeek)
         tap(app.buttons["diary.week.next"])
         let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let end = start.withOffset(CGVector(dx: strip.frame.width / 7, dy: 0))
-        start.press(forDuration: 0.09, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
-        XCTAssertEqual(diaryDate.value as? String, yesterday, "A short drag moves one day")
+        let end = start.withOffset(CGVector(dx: daySpacing, dy: 0))
+        start.press(forDuration: 0.09, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertEqual(diaryDate.value as? String, yesterday, "A fast release selects the date at the center")
+        XCTAssertEqual(previousDay.frame.midX, strip.frame.midX, accuracy: 2, "The new date settles in the center")
         strip.swipeRight()
         let past = diaryDate.value as? String ?? todayKey
         XCTAssertLessThan(past, yesterday)
@@ -379,7 +383,10 @@ final class RitmUITests: XCTestCase {
         XCTAssertGreaterThan(diaryDate.value as? String ?? past, past)
         if app.buttons["diary.date.today"].isEnabled { tap(app.buttons["diary.date.today"]) }
         XCTAssertEqual(diaryDate.value as? String, todayKey)
-        tap(app.buttons["diary.day." + yesterday])
+        strip.swipeLeft()
+        XCTAssertEqual(diaryDate.value as? String, todayKey, "The strip cannot select a future date")
+        XCTAssertEqual(initial.frame.midX, strip.frame.midX, accuracy: 2)
+        tap(previousDay)
         XCTAssertEqual(diaryDate.value as? String, yesterday)
         tap(app.buttons["diary.date.today"])
         tap(app.buttons["diary.date.previous"])
