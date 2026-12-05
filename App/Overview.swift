@@ -198,7 +198,6 @@ struct OverviewScreen: View {
     let today: Date
     @Binding var selectedDate: Date
     let onCalendar: () -> Void
-    let onDiary: () -> Void
     let onAdd: () -> Void
 
     private struct WeightEntry: Identifiable {
@@ -218,15 +217,14 @@ struct OverviewScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 JournalDateField(date: $selectedDate, today: today, prefix: "overview.date",
                                  calendarIdentifier: "overview.date.calendar", onCalendar: onCalendar)
-                if isToday {
-                    CardPair(alignment: .center) {
-                        if store.weights[todayKey] == nil { weightReminder(day: todayKey) }
-                    } trailing: {
-                        if store.weeklyPlan?.isReviewDue(on: todayKey) == true { ReviewReminder(today: todayKey) }
-                    }
+                if isToday, store.weeklyPlan?.isReviewDue(on: todayKey) == true {
+                    ReviewReminder(today: todayKey)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 DayNutritionCard(nutrition: nutrition, target: targets?.calories,
-                                 macroTargets: targets?.macros, isToday: isToday, onDiary: onDiary, onAdd: onAdd,
+                                 macroTargets: targets?.macros, isToday: isToday, onAdd: onAdd,
+                                 onLogWeight: isToday && store.weights[todayKey] == nil
+                                     ? { weightEntry = WeightEntry(id: todayKey) } : nil,
                                  showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil)
                 DayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + selectedKey,
                                  hasFood: !nutrition.foods.isEmpty) { status in
@@ -254,19 +252,6 @@ struct OverviewScreen: View {
             .tint(Theme.accent)
             .environment(\.locale, journalLocale)
         }
-    }
-
-    private func weightReminder(day: String) -> some View {
-        VStack {
-            Button { weightEntry = WeightEntry(id: day) } label: {
-                Label("Log today’s weight", systemImage: "scalemass")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .accessibilityIdentifier("overview.weight.log")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("overview.weight.reminder")
     }
 
     private func emptyDays(_ week: NutritionWeek, through todayKey: String) -> some View {
@@ -414,8 +399,8 @@ struct DayNutritionCard: View {
     let target: Int?
     let macroTargets: MacroTargets?
     let isToday: Bool
-    let onDiary: () -> Void
     let onAdd: () -> Void
+    var onLogWeight: (() -> Void)? = nil
     var showMacroSetup = true
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -513,24 +498,33 @@ struct DayNutritionCard: View {
                         .accessibilityIdentifier("overview.moreNutrition")
                 }.tint(Theme.lime)
             }
-            Divider().overlay(.white.opacity(0.18))
-            CardPair(alignment: .center) {
-                if nutrition.status != .recorded {
-                    Text(statusCopy).font(.caption).foregroundStyle(.white.opacity(0.8))
+            if nutrition.status != .recorded || onLogWeight != nil {
+                Divider().overlay(.white.opacity(0.18))
+                if nutrition.status == .unresolved {
+                    CardPair(alignment: .center) {
+                        if let onLogWeight {
+                            weightButton(onLogWeight)
+                        } else {
+                            statusLabel
+                        }
+                    } trailing: {
+                        Button(action: onAdd) {
+                            Label("Add food", systemImage: "plus")
+                                .font(.subheadline.bold())
+                                .padding(.horizontal, onLogWeight == nil ? 16 : 10)
+                                .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .foregroundStyle(Theme.heroEnd)
+                                .background(Theme.lime, in: actionShape)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("overview.food")
+                    }
+                } else {
+                    if nutrition.status != .recorded { statusLabel }
+                    if let onLogWeight { weightButton(onLogWeight) }
                 }
-            } trailing: {
-                let empty = nutrition.status == .unresolved
-                Button(action: empty ? onAdd : onDiary) {
-                    Label(empty ? "Add food" : "Diary", systemImage: empty ? "plus" : "arrow.right")
-                        .font(.subheadline.bold())
-                        .padding(.horizontal, empty ? 16 : 0)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .foregroundStyle(empty ? Theme.heroEnd : Theme.lime)
-                        .background(empty ? Theme.lime : Color.clear, in: Capsule())
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("overview.food")
             }
         }
         // Start a fresh set of numbers on date changes. Only animate edits within a day.
@@ -576,6 +570,33 @@ struct DayNutritionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier((showRemaining ? "overview.remaining." : "overview.today.") + metric.id)
+    }
+
+    private func weightButton(_ onLogWeight: @escaping () -> Void) -> some View {
+        VStack {
+            Button(action: onLogWeight) {
+                Label("Log weight", systemImage: "scalemass")
+                    .font(.subheadline.bold())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(.white.opacity(0.12), in: actionShape)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Log today’s weight")
+            .accessibilityIdentifier("overview.weight.log")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("overview.weight.reminder")
+    }
+
+    private var actionShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: typeSize.isAccessibilitySize ? 16 : 22)
+    }
+
+    private var statusLabel: some View {
+        Text(statusCopy).font(.caption).foregroundStyle(.white.opacity(0.8))
     }
 
     private var statusCopy: String {

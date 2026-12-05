@@ -416,6 +416,8 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(values["overview.today.protein"].label.contains("40 of 160 g"))
         XCTAssertFalse(remaining.exists)
         XCTAssertFalse(values["overview.remaining.protein"].exists)
+        XCTAssertFalse(app.buttons["overview.food"].exists, "Diary is already available in the tab bar")
+        XCTAssertTrue(app.buttons["overview.weight.log"].exists)
         capture("Consumed summary")
 
         tap(mode.buttons["Remaining"])
@@ -425,6 +427,8 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(values["overview.remaining.fat"].label.contains("10 g over"))
         XCTAssertFalse(consumed.exists)
         XCTAssertFalse(values["overview.today.protein"].exists)
+        XCTAssertFalse(app.buttons["overview.food"].exists)
+        XCTAssertTrue(app.buttons["overview.weight.log"].exists)
         capture("Remaining summary")
 
         tap(app.buttons["overview.date.previous"])
@@ -951,6 +955,13 @@ final class RitmUITests: XCTestCase {
         let app = launch()
         let reminder = app.otherElements["overview.weight.reminder"]
         XCTAssertTrue(reminder.waitForExistence(timeout: 8))
+        let weight = app.buttons["overview.weight.log"]
+        let food = app.buttons["overview.food"]
+        XCTAssertTrue(food.waitForExistence(timeout: 5))
+        XCTAssertEqual(weight.frame.midY, food.frame.midY, accuracy: 2)
+        XCTAssertLessThan(weight.frame.maxX, food.frame.minX)
+        XCTAssertGreaterThanOrEqual(weight.frame.height, 44)
+        snapshot(app, "overview-weight-actions")
         tap(app.buttons["overview.date.previous"])
         XCTAssertFalse(reminder.exists, "Past days must not prompt for weight")
         tap(app.buttons["overview.date.today"])
@@ -960,6 +971,7 @@ final class RitmUITests: XCTestCase {
         enter("81", into: app.textFields["weight.value"])
         tap(app.buttons["weight.save"])
         XCTAssertFalse(reminder.exists, "Saving today's weight should dismiss the reminder")
+        XCTAssertTrue(food.waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["overview.date.calendar"].waitForExistence(timeout: 8))

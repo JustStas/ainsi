@@ -500,7 +500,7 @@ struct Home: View {
     private var overviewPage: some View {
         NavigationStack {
             OverviewScreen(today: today, selectedDate: $date, onCalendar: { screen = .calendar },
-                           onDiary: { tab = .diary }, onAdd: { tab = .add })
+                           onAdd: { tab = .add })
                 .navigationTitle("Overview")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { integrations }

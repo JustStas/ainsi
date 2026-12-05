@@ -262,6 +262,44 @@ import SwiftUI
 /// Fixed dates, locale, scale, widths and OS keep differences attributable to app changes.
 /// Record missing baselines explicitly with TEST_RUNNER_RITM_RECORD=1, then review the PNGs.
 final class ReviewSnapshotTests: XCTestCase {
+    @MainActor func testWeightFooterLayouts() throws {
+        let date = Day.date("2026-12-05")
+        let meal = Food(name: "Lunch", kcal: 730, protein: 44, fat: 32, carbs: 64, fiber: 4)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let cases: [(CGFloat, DynamicTypeSize, DayLogStatus)] = [
+            (343, .large, .unresolved), (288, .large, .unresolved),
+            (343, .accessibility3, .unresolved), (288, .accessibility5, .unresolved),
+            (343, .large, .recorded), (288, .xxxLarge, .incomplete)
+        ]
+        for (width, size, status) in cases {
+            let day = DayNutrition(date: date, foods: status == .unresolved ? [] : [meal], status: status)
+            let card = DayNutritionCard(nutrition: day, target: 1860,
+                                        macroTargets: MacroTargets(protein: 123, fat: 62, carbs: 202, fiber: 30),
+                                        isToday: true, onAdd: {}, onLogWeight: {})
+                .dynamicTypeSize(size).environment(\.locale, journalLocale).background(Theme.bg)
+            let host = UIHostingController(rootView: card)
+            host.safeAreaRegions = []
+            host.overrideUserInterfaceStyle = width == 343 ? .dark : .light
+            window.rootViewController = host
+            window.isHidden = false
+            let bounds = host.sizeThatFits(in: CGSize(width: width, height: 3000))
+            XCTAssertLessThanOrEqual(bounds.width, width + 0.5)
+            window.frame = CGRect(origin: .zero, size: CGSize(width: width, height: ceil(bounds.height)))
+            window.layoutIfNeeded()
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+                XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "WeightFooter-\(Int(width))-\(size)-\(status)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
     @MainActor func testReferenceCards() async throws {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         try XCTSkipUnless(os.majorVersion == 26 && os.minorVersion == 2, "Reference images are for iOS 26.2.")
@@ -274,7 +312,7 @@ final class ReviewSnapshotTests: XCTestCase {
             try compare(header, theme: theme, name: "date-" + suffix)
             let card = DayNutritionCard(nutrition: day, target: 2200,
                                         macroTargets: MacroTargets(protein: 128, fat: 73, carbs: 257, fiber: 30),
-                                        isToday: true, onDiary: {}, onAdd: {})
+                                        isToday: true, onAdd: {})
             try compare(card, theme: theme, name: "intake-" + suffix)
             let controls = DayStatusActions(status: .incomplete, prefix: "test", hasFood: true, onSelect: { _ in })
             try compare(controls, theme: theme, name: "status-" + suffix)
