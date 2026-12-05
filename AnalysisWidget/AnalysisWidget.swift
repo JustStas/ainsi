@@ -2,7 +2,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-private typealias Context = ActivityViewContext<AnalysisAttributes>
+private typealias LiveContext = ActivityViewContext<AnalysisAttributes>
 
 private extension ActivityViewContext where Attributes == AnalysisAttributes {
     var title: String {
@@ -35,6 +35,86 @@ private extension ActivityViewContext where Attributes == AnalysisAttributes {
 }
 
 @main
+struct RitmWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        DailyNutritionWidget()
+        DailyMacrosWidget()
+        AnalysisWidget()
+    }
+}
+
+private struct DailyEntry: TimelineEntry {
+    let date: Date
+    let day: RitmDaySnapshot?
+}
+
+private struct DailyProvider: TimelineProvider {
+    func placeholder(in context: Context) -> DailyEntry {
+        let now = Date()
+        return DailyEntry(date: now, day: RitmDaySnapshot(day: RitmDaySnapshot.key(now),
+            kcal: 1475, target: 2010, protein: 96, fat: 48, carbs: 165))
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (DailyEntry) -> Void) {
+        let now = Date()
+        completion(context.isPreview ? placeholder(in: context) :
+            DailyEntry(date: now, day: RitmWidgetStore.load()?.forDate(now)))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<DailyEntry>) -> Void) {
+        let now = Date()
+        let day = RitmWidgetStore.load()
+        let midnight = Calendar.current.dateInterval(of: .day, for: now)!.end
+        let entries = [now, midnight].map { DailyEntry(date: $0, day: day?.forDate($0)) }
+        completion(Timeline(entries: entries, policy: .atEnd))
+    }
+}
+
+private struct DailyView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: DailyEntry
+    var macros = false
+    var body: some View {
+        Group {
+            if let day = entry.day {
+                RitmWidgetContent(day: day, layout: macros ? .macros :
+                    family == .accessoryCircular ? .calories : .summary)
+            } else {
+                VStack(spacing: 2) {
+                    Image(systemName: "fork.knife")
+                    Text("Open Ritm").font(.caption2).minimumScaleFactor(0.7).lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .containerBackground(for: .widget) { Color.clear }
+    }
+}
+
+private struct DailyNutritionWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: RitmWidgetStore.energyKind, provider: DailyProvider()) {
+            DailyView(entry: $0)
+        }
+        .configurationDisplayName("Daily calories")
+        .description("See calories eaten and left today. The wide widget also shows protein, fat and carbs.")
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular])
+        .contentMarginsDisabled()
+    }
+}
+
+private struct DailyMacrosWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: RitmWidgetStore.macroKind, provider: DailyProvider()) {
+            DailyView(entry: $0, macros: true)
+        }
+        .configurationDisplayName("Daily macros")
+        .description("See today’s protein, fat and carbs in grams.")
+        .supportedFamilies([.accessoryCircular])
+        .contentMarginsDisabled()
+    }
+}
+
 struct AnalysisWidget: Widget {
     private let lime = Color(red: 0.84, green: 0.95, blue: 0.52)
 
@@ -84,11 +164,11 @@ struct AnalysisWidget: Widget {
         }
     }
 
-    private func icon(_ context: Context) -> some View {
+    private func icon(_ context: LiveContext) -> some View {
         Image(systemName: context.symbol).foregroundStyle(lime).accessibilityLabel(context.title)
     }
 
-    private func details(_ context: Context) -> some View {
+    private func details(_ context: LiveContext) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
                 Text("Ritm").fontWeight(.semibold).foregroundStyle(lime)
@@ -98,14 +178,14 @@ struct AnalysisWidget: Widget {
         }
     }
 
-    @ViewBuilder private func count(_ context: Context) -> some View {
+    @ViewBuilder private func count(_ context: LiveContext) -> some View {
         if !context.isStale, context.state.count > 0 {
             Text(context.state.count == 1 ? "1 item" : "\(context.state.count) items")
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }
     }
 
-    @ViewBuilder private func timer(_ context: Context) -> some View {
+    @ViewBuilder private func timer(_ context: LiveContext) -> some View {
         if context.running {
             Text(context.attributes.startedAt, style: .timer)
                 .font(.subheadline.monospacedDigit()).foregroundStyle(lime)

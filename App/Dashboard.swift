@@ -313,8 +313,9 @@ struct QuantityEditingArea: UIViewRepresentable {
             }
             return diary
         }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return Diary() }
         #endif
-        return Diary()
+        return Diary(widgetPublisher: { RitmWidgetStore.publish($0) })
     }()
     var body: some Scene {
         WindowGroup {
@@ -429,6 +430,7 @@ struct Home: View {
         .task(id: store.readFailed ? nil : Day.key(today)) {
             guard !store.readFailed else { return }
             store.preparePlan(today: Day.key(today))
+            store.publishWidget()
         }
         .sheet(item: $screen) { sheet in
             switch sheet {
@@ -445,6 +447,7 @@ struct Home: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateToday() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in updateToday() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { updateToday() }
         }
@@ -557,6 +560,7 @@ struct Home: View {
             date = current
         }
         today = current
+        store.publishWidget()
     }
 }
 

@@ -1,6 +1,60 @@
 import XCTest
 @testable import Ritm
 
+@MainActor final class LockScreenSnapshotTests: XCTestCase {
+    func testSnapshotUsesTodaysPortionsAndTargetAndPreservesMissingNutrients() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-05"
+        let today = Day.date(day)
+        let empty = diary.widgetSnapshot(for: today)
+        XCTAssertEqual(empty.day, day)
+        XCTAssertEqual(empty.kcal, 0)
+        XCTAssertEqual(empty.protein, 0)
+        XCTAssertNil(empty.target)
+        XCTAssertTrue(diary.setSettings(CoachSettings(goal: .maintain, baseline: 2400), today: day))
+        diary.save([Food(kcal: 300, protein: 22, carbs: 0, multiplier: 0.5),
+                    Food(kcal: 100, carbs: 0)], day: day)
+        let meal = diary.widgetSnapshot(for: today)
+        XCTAssertEqual(meal.kcal, 250)
+        XCTAssertEqual(meal.target, 2400)
+        XCTAssertEqual(meal.protein, 11)
+        XCTAssertNil(meal.fat)
+        XCTAssertEqual(meal.carbs, 0)
+        XCTAssertEqual(meal.partial, ["protein"])
+        diary.setLogStatus(.incomplete, day: day)
+        XCTAssertEqual(diary.widgetSnapshot(for: today).partial, ["kcal", "protein", "carbs"])
+        diary.setLogStatus(.fasting, day: day, overridingFood: true)
+        XCTAssertEqual(diary.widgetSnapshot(for: today).kcal, 0)
+        let tomorrow = diary.widgetSnapshot(for: Day.date("2026-12-06"))
+        XCTAssertEqual(tomorrow.kcal, 0)
+        XCTAssertEqual(tomorrow.target, 2400)
+        XCTAssertTrue(tomorrow.partial.isEmpty)
+    }
+
+    func testUpdatesFromHealthAndCloudUseTheSameSourceAsOverview() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var last: RitmDaySnapshot?
+        let diary = Diary(url: url, widgetPublisher: { last = $0 })
+        let now = Date()
+        let day = Day.key(now)
+        diary.setHealthSettings(HealthSettings(enabled: true))
+        let sample = HealthSample(id: UUID(), metric: .energy, value: 710, date: now,
+                                  sourceID: "example.food", sourceName: "Example")
+        XCTAssertTrue(diary.applyHealthSnapshot([sample], at: now))
+        XCTAssertEqual(last?.kcal, 710)
+        var synced = diary.cloudState
+        synced.meals[day] = [Food(kcal: 450, protein: 30)]
+        try diary.commitCloud(synced)
+        XCTAssertEqual(last?.kcal, 450)
+        XCTAssertEqual(last?.protein, 30)
+        diary.delete(try XCTUnwrap(diary.foods(day).first), day: day)
+        XCTAssertEqual(last?.kcal, 710)
+    }
+}
+
 final class EstimateDisplayTests: XCTestCase {
     func testCaloriesUsePlainNumbersAndKeepIncompleteTotalsDistinct() {
         var food = Food(kcal: 673, fat: 18, sourceType: "label", estimatedFields: ["fat"])
@@ -411,3 +465,32 @@ extension ReviewSnapshotTests {
     }
 }
 #endif
+
+extension LockScreenSnapshotTests {
+    func testLockScreenLayoutsAtCompactWidths() throws {
+        let samples = [
+            RitmDaySnapshot(day: "2026-12-05", kcal: 1475, target: 2010, protein: 96, fat: 48, carbs: 165),
+            RitmDaySnapshot(day: "2026-12-05", kcal: 0, target: 2010, protein: 0, fat: 0, carbs: 0),
+            RitmDaySnapshot(day: "2026-12-05", kcal: 3338, target: 2010, protein: 128, fat: 175, carbs: 322),
+            RitmDaySnapshot(day: "2026-12-05", kcal: 12345, target: 2010, protein: 125, fat: nil, carbs: 507, partial: ["kcal", "protein"]),
+            RitmDaySnapshot(day: "2026-12-05", kcal: 540, target: nil, protein: 35, fat: 20, carbs: 55)
+        ]
+        let grid = VStack(spacing: 16) {
+            ForEach(samples.indices, id: \.self) { i in
+                HStack(spacing: 15) {
+                    RitmWidgetContent(day: samples[i], layout: .calories).frame(width: 58, height: 58)
+                    RitmWidgetContent(day: samples[i], layout: .macros).frame(width: 58, height: 58)
+                    RitmWidgetContent(day: samples[i], layout: .summary).frame(width: 148, height: 58)
+                }
+            }
+        }.padding(20).foregroundStyle(.white).background(Color(red: 0.07, green: 0.18, blue: 0.15))
+            .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: grid)
+        renderer.scale = 3
+        let image = try XCTUnwrap(renderer.uiImage)
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Lock Screen layouts"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

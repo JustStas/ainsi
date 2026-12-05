@@ -241,6 +241,7 @@ enum DayLogStatus: String, Codable {
     }
 
     private let url: URL
+    private let widgetPublisher: ((RitmDaySnapshot) -> Void)?
     @Published private(set) var readFailed = false
     @Published private(set) var deletedEntry: Food?
     private var deletion: (day: String, index: Int, decision: HealthDayDecision?, status: DayLogStatus?)?
@@ -253,6 +254,7 @@ enum DayLogStatus: String, Codable {
                 state.health?.deviceSamples != oldValue.health?.deviceSamples {
                 cachedHealthDays = nil
             }
+            publishWidget()
         }
     }
     @Published var error: String?
@@ -374,8 +376,30 @@ enum DayLogStatus: String, Codable {
 
     func logStatus(_ day: String) -> DayLogStatus { state.logStatus(day, hasFood: hasFood(day)) }
 
-    init(url: URL = URL.documentsDirectory.appendingPathComponent("diary.json")) {
+    func widgetSnapshot(for date: Date) -> RitmDaySnapshot {
+        let day = Day.key(date)
+        let nutrition = DayNutrition(date: date, foods: effectiveFoods(day), status: logStatus(day))
+        let kcal = nutrition.overviewAmount(\.kcal, isToday: true)
+        let protein = nutrition.overviewAmount(\.protein, isToday: true)
+        let fat = nutrition.overviewAmount(\.fat, isToday: true)
+        let carbs = nutrition.overviewAmount(\.carbs, isToday: true)
+        let amounts = ["kcal": kcal, "protein": protein, "fat": fat, "carbs": carbs]
+        return RitmDaySnapshot(
+            day: day, kcal: kcal.value, target: targets(on: day)?.calories.map(Double.init),
+            protein: protein.value, fat: fat.value, carbs: carbs.value,
+            partial: Set(amounts.filter { $0.value.isPartial }.keys)
+        )
+    }
+
+    func publishWidget() {
+        guard !readFailed, let widgetPublisher else { return }
+        widgetPublisher(widgetSnapshot(for: .now))
+    }
+
+    init(url: URL = URL.documentsDirectory.appendingPathComponent("diary.json"),
+         widgetPublisher: ((RitmDaySnapshot) -> Void)? = nil) {
         self.url = url
+        self.widgetPublisher = widgetPublisher
         loadDiary(initial: true)
     }
 

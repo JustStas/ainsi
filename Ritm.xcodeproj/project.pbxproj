@@ -10,6 +10,8 @@
 		0E5323F863E8DF61E87B515D /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8AF713591FA9CAF55921AAF /* Foundation.framework */; };
 		0ED1F82367E299BE865D9BB8 /* RecentFoods.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64166EDCF805C000FC660337 /* RecentFoods.swift */; };
 		125DE9A6A1B068E0A66CC246 /* AnalysisAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */; };
+		CC5DE9A6A1B068E0A66CC242 /* RitmWidgetContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F2 /* RitmWidgetContent.swift */; };
+		CC5DE9A6A1B068E0A66CC241 /* RitmDaySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F1 /* RitmDaySnapshot.swift */; };
 		14173F030381FC3430B8F371 /* OverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1050F28FFED566D3675665 /* OverviewTests.swift */; };
 		1AA989C200E678D731DC3FB2 /* CaptureDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8892A05A79654675BB36E765 /* CaptureDraft.swift */; };
 		1F25246A548D63F8B0A2FC37 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8AF713591FA9CAF55921AAF /* Foundation.framework */; };
@@ -21,6 +23,8 @@
 		2EDDE3E67614DBFC6408A810 /* FoodDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB04A14F12A336144C24A547 /* FoodDraft.swift */; };
 		3500B1B59AD1C05C370BDF8B /* Auth.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23A472D080D8FC83576B3D1 /* Auth.swift */; };
 		3B00B886DB5E46103ABEFA11 /* AnalysisAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */; };
+		CC00B886DB5E46103ABEFA12 /* RitmWidgetContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F2 /* RitmWidgetContent.swift */; };
+		CC00B886DB5E46103ABEFA11 /* RitmDaySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F1 /* RitmDaySnapshot.swift */; };
 		3B057184764723E0A4270050 /* AuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10484E1E2086F71D680765C4 /* AuthTests.swift */; };
 		3E5358AC234DF98325C6185D /* RitmUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1A5A1892807C3F3BFCF94B /* RitmUITests.swift */; };
 		3FA8A2776B7C06CA426DB90B /* HealthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D1D4BDB161112A905281A7 /* HealthService.swift */; };
@@ -124,6 +128,8 @@
 		3FB9410D996540D18D6A260E /* BarcodeProduct.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BarcodeProduct.swift; sourceTree = "<group>"; };
 		442CF2DB1790625BF0F500CB /* Diary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Diary.swift; sourceTree = "<group>"; };
 		50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AnalysisAttributes.swift; sourceTree = "<group>"; };
+		DEADAAA510DE89B72375B1F2 /* RitmWidgetContent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RitmWidgetContent.swift; sourceTree = "<group>"; };
+		DEADAAA510DE89B72375B1F1 /* RitmDaySnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RitmDaySnapshot.swift; sourceTree = "<group>"; };
 		562A430195E09ABDB57D9A21 /* MealSchema.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MealSchema.swift; sourceTree = "<group>"; };
 		64166EDCF805C000FC660337 /* RecentFoods.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecentFoods.swift; sourceTree = "<group>"; };
 		67FA5ACD0A4A6D6F1E8C6A08 /* RitmTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RitmTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -308,6 +314,8 @@
 				64166EDCF805C000FC660337 /* RecentFoods.swift */,
 				8892A05A79654675BB36E765 /* CaptureDraft.swift */,
 				50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */,
+				DEADAAA510DE89B72375B1F2 /* RitmWidgetContent.swift */,
+				DEADAAA510DE89B72375B1F1 /* RitmDaySnapshot.swift */,
 				A670D6F7E77D1C364637BA16 /* AnalysisLive.swift */,
 			);
 			name = App;
@@ -516,6 +524,8 @@
 				0ED1F82367E299BE865D9BB8 /* RecentFoods.swift in Sources */,
 				1AA989C200E678D731DC3FB2 /* CaptureDraft.swift in Sources */,
 				3B00B886DB5E46103ABEFA11 /* AnalysisAttributes.swift in Sources */,
+				CC00B886DB5E46103ABEFA12 /* RitmWidgetContent.swift in Sources */,
+				CC00B886DB5E46103ABEFA11 /* RitmDaySnapshot.swift in Sources */,
 				5E673BCEF6EE230E0EAF8159 /* AnalysisLive.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -525,6 +535,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				125DE9A6A1B068E0A66CC246 /* AnalysisAttributes.swift in Sources */,
+				CC5DE9A6A1B068E0A66CC242 /* RitmWidgetContent.swift in Sources */,
+				CC5DE9A6A1B068E0A66CC241 /* RitmDaySnapshot.swift in Sources */,
 				F61B3D62C4AA6A334FC8EE87 /* AnalysisWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -603,7 +615,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 56;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
@@ -646,9 +658,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 56;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AnalysisWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ritm;
@@ -668,9 +681,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 56;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AnalysisWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ritm;
@@ -693,7 +707,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 56;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
