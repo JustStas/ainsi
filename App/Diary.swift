@@ -396,6 +396,8 @@ enum DayLogStatus: String, Codable {
         widgetPublisher(widgetSnapshot(for: .now))
     }
 
+    private(set) var loadedExistingDiary = false
+
     init(url: URL = URL.documentsDirectory.appendingPathComponent("diary.json"),
          widgetPublisher: ((RitmDaySnapshot) -> Void)? = nil) {
         self.url = url
@@ -412,6 +414,7 @@ enum DayLogStatus: String, Codable {
         do {
             let saved = try JSONDecoder().decode(State.self, from: Data(contentsOf: url))
             if saved.health != nil { try Self.excludeFromBackup(url) }
+            loadedExistingDiary = true
             state = saved
             readFailed = false
             error = nil

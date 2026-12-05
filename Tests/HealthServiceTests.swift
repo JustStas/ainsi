@@ -434,7 +434,22 @@ extension HealthServiceTests {
 }
 
 extension HealthServiceTests {
-    func testAutomaticStartupChecksHistoryBeforeLoggingAndKeepsOptOut() async throws {
+    func testAutomaticStartupLeavesUnconfiguredHealthUntouched() async {
+        let (diary, url) = makeDiary()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let backend = TestHealthBackend()
+        let service = HealthService(backend: backend)
+
+        await service.startAutomatically(diary)
+
+        XCTAssertTrue(backend.authorizationRequests.isEmpty)
+        XCTAssertTrue(backend.readRequests.isEmpty)
+        XCTAssertTrue(backend.writes.isEmpty)
+        XCTAssertFalse(diary.hasHealthConfiguration)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testExplicitConnectionChecksHistoryAndAutomaticStartupKeepsOptOut() async {
         let (diary, url) = makeDiary()
         defer { try? FileManager.default.removeItem(at: url) }
         let backend = TestHealthBackend()
@@ -448,22 +463,28 @@ extension HealthServiceTests {
             HealthSample(id: UUID(), metric: .weight, value: 77, date: Day.date(day), sourceID: backend.ownSourceID,
                          sourceName: "Ritm", syncID: "weight." + day, syncVersion: 3)
         ]
-        await service.startAutomatically(diary)
+        var settings = diary.healthSettings
+        settings.syncRitm = true
+        await service.requestPermissions(diary, applying: settings)
         XCTAssertEqual(backend.authorizationRequests.count, 1)
         XCTAssertEqual(diary.foods(day).map(\.name), ["Oats"])
         XCTAssertEqual(diary.weights[day], 77)
         XCTAssertTrue(backend.writes.isEmpty)
+        let initialReads = backend.readRequests.count
         let reopened = Diary(url: url)
         await service.startAutomatically(reopened)
         XCTAssertEqual(backend.authorizationRequests.count, 1)
+        XCTAssertGreaterThan(backend.readRequests.count, initialReads)
         XCTAssertEqual(reopened.foods(day).count, 1)
-        var settings = reopened.healthSettings
+        settings = reopened.healthSettings
         settings.enabled = false
         reopened.setHealthSettings(settings)
+        let readsBeforeOptOut = backend.readRequests.count
         let disconnected = Diary(url: url)
         await service.startAutomatically(disconnected)
         XCTAssertFalse(disconnected.healthSettings.enabled)
         XCTAssertEqual(backend.authorizationRequests.count, 1)
+        XCTAssertEqual(backend.readRequests.count, readsBeforeOptOut)
     }
 
     func testAutomaticStartupDoesNotExpandExistingHealthConsent() async {

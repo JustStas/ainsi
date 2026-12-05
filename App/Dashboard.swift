@@ -278,6 +278,42 @@ struct QuantityEditingArea: UIViewRepresentable {
     @StateObject private var cloud = CloudSync(transport: AppleCloudTransport())
     @AppStorage("foodRegion") private var foodRegion = "GB"
     @AppStorage(RitmTheme.storageKey, store: Ritm.themeDefaults) private var themeSelection = RitmTheme.defaultTheme
+    @AppStorage("initialSetup", store: Ritm.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
+
+    private enum InitialSetupState: String {
+        case undetermined, inProgress, completed
+    }
+
+    private static var isTestRun: Bool {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "testDiary") != nil ||
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        false
+        #endif
+    }
+
+    private static let testSetupDefaults: UserDefaults? = {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "testOnboarding"),
+           let id = UserDefaults.standard.string(forKey: "testDiary"),
+           let uuid = UUID(uuidString: id) {
+            return UserDefaults(suiteName: "RitmSetupTests.\(uuid.uuidString)")
+        }
+        #endif
+        return nil
+    }()
+
+    private static var offersInitialSetup: Bool { !isTestRun || testSetupDefaults != nil }
+
+    private var showsInitialSetup: Bool {
+        guard Self.offersInitialSetup, !store.readFailed else { return false }
+        switch initialSetup {
+        case .undetermined: return !store.loadedExistingDiary
+        case .inProgress: return true
+        case .completed: return false
+        }
+    }
 
     private static var themeDefaults: UserDefaults {
         #if DEBUG
@@ -366,7 +402,14 @@ struct QuantityEditingArea: UIViewRepresentable {
     }()
     var body: some Scene {
         WindowGroup {
-            Home(themeSelection: $themeSelection)
+            ZStack {
+                if showsInitialSetup {
+                    InitialSetupScreen { initialSetup = .completed }
+                        .disabled(initialSetup == .undetermined)
+                } else {
+                    Home(themeSelection: $themeSelection)
+                }
+            }
                 .environmentObject(store).environmentObject(health)
                 .environment(\.ritmTheme, themeSelection.palette)
                 .preferredColorScheme(themeSelection.appearance)
@@ -380,9 +423,12 @@ struct QuantityEditingArea: UIViewRepresentable {
                     Button("OK") { store.error = nil }
                 } message: { Text(store.error ?? "") }
                 .task(id: store.readFailed) {
-                    #if DEBUG
-                    if UserDefaults.standard.string(forKey: "testDiary") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
-                    #endif
+                    guard !store.readFailed else { return }
+                    if Self.offersInitialSetup, initialSetup == .undetermined {
+                        // Setup can write a diary before the user chooses to open it.
+                        initialSetup = store.loadedExistingDiary ? .completed : .inProgress
+                    }
+                    guard !Self.isTestRun else { return }
                     await health.startAutomatically(store)
                 }
                 .task(id: scenePhase == .active && !store.readFailed) {

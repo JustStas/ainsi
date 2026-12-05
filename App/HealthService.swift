@@ -63,16 +63,9 @@ private extension HealthSample {
         self.backend = backend ?? AppleHealthBackend()
     }
 
-    // Absence of a configuration is distinct from deliberately turning sync off.
     func startAutomatically(_ diary: Diary) async {
-        guard available, !diary.readFailed else { return }
-        if diary.hasHealthConfiguration {
-            await synchronize(diary)
-            return
-        }
-        var settings = HealthSettings()
-        settings.syncRitm = true
-        await requestPermissions(diary, applying: settings)
+        guard !diary.readFailed else { return }
+        await synchronize(diary)
     }
 
     func connect(_ diary: Diary) async {

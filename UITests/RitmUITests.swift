@@ -532,6 +532,51 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(incomplete.isSelected)
     }
 
+    func testFirstLaunchSetupIsOptionalAndStaysDismissed() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testOnboarding", "YES"]
+        app.launch()
+
+        tap(app.buttons["onboarding.chatgpt"])
+        tap(app.navigationBars["Account"].buttons["Done"])
+        tap(app.buttons["onboarding.health"])
+        XCTAssertTrue(app.switches["health.readWeight"].waitForExistence(timeout: 8))
+        tap(app.buttons["health.close"])
+
+        app.terminate()
+        // A connection can create a local diary before setup is finished.
+        app.launchArguments += ["-testSummary", "YES"]
+        app.launch()
+        let finish = app.buttons["onboarding.finish"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 8))
+
+        app.terminate()
+        app.launch()
+        tap(finish)
+        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+        XCTAssertFalse(finish.exists)
+        tap(app.buttons["settings.open"])
+        XCTAssertTrue(app.buttons["settings.account"].exists)
+        XCTAssertTrue(app.buttons["settings.health"].exists)
+    }
+
+    func testExistingDiaryOpensDirectlyWhenInitialSetupIsIntroduced() {
+        let app = launch()
+        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+
+        app.terminate()
+        app.launchArguments += ["-testOnboarding", "YES"]
+        app.launch()
+
+        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["onboarding.finish"].exists)
+    }
+
     func testHealthSettingsAreOptIn() {
         let app = launch()
         tap(app.buttons["settings.open"])
