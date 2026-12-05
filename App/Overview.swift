@@ -4,15 +4,6 @@ import SwiftUI
 
 let journalLocale = Locale(identifier: "en_GB")
 
-enum JournalDate {
-    static func selection(from date: Date, movingBy days: Int, through today: Date) -> Date? {
-        let calendar = Day.calendar
-        guard let candidate = calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: date)),
-              candidate <= calendar.startOfDay(for: today) else { return nil }
-        return candidate
-    }
-}
-
 struct DiaryWeek {
     let days: [Date]
 
@@ -197,7 +188,6 @@ struct OverviewScreen: View {
     @State private var weightEntry: WeightEntry?
     let today: Date
     @Binding var selectedDate: Date
-    let onCalendar: () -> Void
     let onAdd: () -> Void
 
     private struct WeightEntry: Identifiable {
@@ -214,9 +204,8 @@ struct OverviewScreen: View {
                                  foodsForDay: store.effectiveFoods)
         let targets = store.targets(on: selectedKey)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                JournalDateField(date: $selectedDate, today: today, prefix: "overview.date",
-                                 calendarIdentifier: "overview.date.calendar", onCalendar: onCalendar)
+            VStack(alignment: .leading, spacing: MainTabLayout.gap) {
+                JournalDateStrip(date: $selectedDate, today: today)
                 if isToday, store.weeklyPlan?.isReviewDue(on: todayKey) == true {
                     ReviewReminder(today: todayKey)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -225,12 +214,9 @@ struct OverviewScreen: View {
                                  macroTargets: targets?.macros, isToday: isToday, onAdd: onAdd,
                                  onLogWeight: isToday && store.weights[todayKey] == nil
                                      ? { weightEntry = WeightEntry(id: todayKey) } : nil,
-                                 showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil)
-                DayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + selectedKey,
-                                 hasFood: !nutrition.foods.isEmpty) { status in
+                                 showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil) { status in
                     store.setLogStatus(status, day: selectedKey, overridingFood: status == .fasting)
                 }
-                .id(selectedKey)
                 if isToday { ProgrammeCard(today: todayKey) }
                 if !isToday || !store.weights.isEmpty || store.settings.goalWeight != nil {
                     ProgressScreen(day: selectedKey, today: todayKey) { weightEntry = WeightEntry(id: selectedKey) }
@@ -240,11 +226,10 @@ struct OverviewScreen: View {
                     emptyDays(week, through: todayKey)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, MainTabLayout.top)
         }
-        .background(Theme.bg)
-        .foregroundStyle(Theme.ink)
+        .scrollIndicators(.hidden, axes: .vertical)
+        .mainTabPage()
         .sheet(item: $weightEntry) { entry in
             NavigationStack {
                 WeightEditor(day: entry.id, weight: store.weights[entry.id])
@@ -402,6 +387,7 @@ struct DayNutritionCard: View {
     let onAdd: () -> Void
     var onLogWeight: (() -> Void)? = nil
     var showMacroSetup = true
+    let onSelectStatus: (DayLogStatus) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var review: ReviewDay?
@@ -498,8 +484,8 @@ struct DayNutritionCard: View {
                         .accessibilityIdentifier("overview.moreNutrition")
                 }.tint(Theme.lime)
             }
+            Divider().overlay(.white.opacity(0.18))
             if nutrition.status != .recorded || onLogWeight != nil {
-                Divider().overlay(.white.opacity(0.18))
                 if nutrition.status == .unresolved {
                     CardPair(alignment: .center) {
                         if let onLogWeight {
@@ -526,6 +512,9 @@ struct DayNutritionCard: View {
                     if let onLogWeight { weightButton(onLogWeight) }
                 }
             }
+            DayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + nutrition.id,
+                             hasFood: !nutrition.foods.isEmpty, onSelect: onSelectStatus)
+                .environment(\.colorScheme, .dark)
         }
         // Start a fresh set of numbers on date changes. Only animate edits within a day.
         .id(nutrition.id)

@@ -538,29 +538,26 @@ struct WeightForecastView<GoalField: View>: View {
 
     private func endpoints(_ series: ForecastSeries, isPlan: Bool) -> some View {
         let last = series.horizon
-        let layout = typeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 4))
         func kg(_ day: Int) -> String {
             series.kg(at: day).formatted(.number.precision(.fractionLength(1)).locale(journalLocale))
         }
         return VStack(alignment: .leading, spacing: 4) {
-            layout {
+            CardPair(spacing: 2) {
                 Text("Separate scales")
-                if typeSize < .xxLarge { Spacer(minLength: 4) }
+            } trailing: {
                 Text("Today → " + date(after: last))
             }
-            layout {
+            CardPair(spacing: 2) {
                 HStack(spacing: 5) {
                     Capsule().fill(Theme.accent).frame(width: 18, height: 3).accessibilityHidden(true)
                     Text("Weight")
                 }
-                if typeSize < .xxLarge { Spacer(minLength: 4) }
+            } trailing: {
                 Text(kg(0) + " → " + kg(last) + " kg").foregroundStyle(Theme.ink)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("forecast.weightEndpoints")
-            layout {
+            CardPair(spacing: 2) {
                 HStack(spacing: 5) {
                     Path { p in
                         p.move(to: CGPoint(x: 0, y: 1))
@@ -570,7 +567,7 @@ struct WeightForecastView<GoalField: View>: View {
                     .frame(width: 18, height: 2).accessibilityHidden(true)
                     Text(isPlan ? "Weekly steps" : "Fixed intake")
                 }
-                if typeSize < .xxLarge { Spacer(minLength: 4) }
+            } trailing: {
                 Text(String(series.kcal(at: 0)) + " → " + String(series.kcal(at: last)) + " kcal/day")
                     .foregroundStyle(Theme.ink)
             }

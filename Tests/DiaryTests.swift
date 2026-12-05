@@ -2,7 +2,30 @@ import XCTest
 @testable import Ritm
 
 final class DiaryStripTests: XCTestCase {
-    func testMomentumSnapsToIndividualDaysAndCannotPassToday() {
+    func testFeedbackTracksOnlyDayCrossingsDuringDragAndGlide() {
+        let today = Day.date("2026-12-03")
+        let days = DiaryStripDays(around: today, through: today)
+        func index(_ offset: CGFloat) -> Int {
+            days.nearestIndex(x: CGFloat(days.lastIndex) * 48 - 144 + offset, width: 48, inset: 144)
+        }
+        var feedback = DiaryStripFeedback()
+        XCTAssertFalse(feedback.crossedDay(at: index(0)))
+        feedback.begin(at: index(0))
+        XCTAssertFalse(feedback.crossedDay(at: index(-23)))
+        XCTAssertTrue(feedback.crossedDay(at: index(-25)))
+        XCTAssertFalse(feedback.crossedDay(at: index(-48)))
+        XCTAssertTrue(feedback.crossedDay(at: index(-73)))
+        // A second drag interrupts the glide, then reverses toward today.
+        feedback.begin(at: index(-73))
+        XCTAssertFalse(feedback.crossedDay(at: index(-80)))
+        XCTAssertTrue(feedback.crossedDay(at: index(-48)))
+        XCTAssertTrue(feedback.crossedDay(at: index(0)))
+        XCTAssertFalse(feedback.crossedDay(at: index(60)))
+        feedback.end()
+        XCTAssertFalse(feedback.crossedDay(at: index(-336)))
+    }
+
+    func testReleaseSnapsToNearestDayAndCannotPassToday() {
         let days = DiaryStripDays(around: Day.date("2026-12-03"), through: Day.date("2026-12-03"))
         let width: CGFloat = 48
         let inset: CGFloat = 144

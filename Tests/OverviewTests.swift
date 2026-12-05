@@ -150,9 +150,9 @@ final class OverviewTests: XCTestCase {
         let today = Day.date("2026-01-01")
         let previous = Day.date("2025-12-31")
 
-        XCTAssertEqual(JournalDate.selection(from: today, movingBy: -1, through: today).map(Day.key), "2025-12-31")
-        XCTAssertEqual(JournalDate.selection(from: previous, movingBy: 1, through: today).map(Day.key), "2026-01-01")
-        XCTAssertNil(JournalDate.selection(from: today, movingBy: 1, through: today))
+        let days = DiaryStripDays(around: previous, through: today)
+        XCTAssertEqual(days.day(at: days.lastIndex - 1), previous)
+        XCTAssertEqual(days.day(at: days.lastIndex), today)
     }
 
     func testDailyNutritionDistinguishesUnknownFromKnownZeroAndPartialTotals() {
@@ -277,7 +277,7 @@ final class ReviewSnapshotTests: XCTestCase {
             let day = DayNutrition(date: date, foods: status == .unresolved ? [] : [meal], status: status)
             let card = DayNutritionCard(nutrition: day, target: 1860,
                                         macroTargets: MacroTargets(protein: 123, fat: 62, carbs: 202, fiber: 30),
-                                        isToday: true, onAdd: {}, onLogWeight: {})
+                                        isToday: true, onAdd: {}, onLogWeight: {}, onSelectStatus: { _ in })
                 .dynamicTypeSize(size).environment(\.locale, journalLocale).background(Theme.bg)
             let host = UIHostingController(rootView: card)
             host.safeAreaRegions = []
@@ -307,12 +307,12 @@ final class ReviewSnapshotTests: XCTestCase {
         let day = DayNutrition(date: date, foods: [Food(name: "Lunch", kcal: 730, protein: 44, fat: 32, carbs: 64, fiber: 4)])
         for theme in [ColorScheme.light, .dark] {
             let suffix = theme == .light ? "light" : "dark"
-            let header = JournalDateField(date: .constant(date), today: date, prefix: "test",
-                                          calendarIdentifier: "test.calendar", onCalendar: {})
+            let header = JournalDateStrip(date: .constant(date), today: date)
+                .environmentObject(Diary(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
             try compare(header, theme: theme, name: "date-" + suffix)
             let card = DayNutritionCard(nutrition: day, target: 2200,
                                         macroTargets: MacroTargets(protein: 128, fat: 73, carbs: 257, fiber: 30),
-                                        isToday: true, onAdd: {})
+                                        isToday: true, onAdd: {}, onSelectStatus: { _ in })
             try compare(card, theme: theme, name: "intake-" + suffix)
             let controls = DayStatusActions(status: .incomplete, prefix: "test", hasFood: true, onSelect: { _ in })
             try compare(controls, theme: theme, name: "status-" + suffix)
@@ -337,7 +337,10 @@ final class ReviewSnapshotTests: XCTestCase {
         parent.addChild(host)
         parent.view.addSubview(host.view)
         host.didMove(toParent: parent)
-        host.view.frame = CGRect(origin: .zero, size: size)
+        // Hosted collection cells respect the window's safe area independently
+        // of the SwiftUI root. Place the card below the status bar as in the app.
+        window.layoutIfNeeded()
+        host.view.frame = CGRect(origin: CGPoint(x: 0, y: window.safeAreaInsets.top), size: size)
         window.layoutIfNeeded()
         host.view.layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat()
@@ -391,6 +394,89 @@ final class ReviewSnapshotTests: XCTestCase {
 
 #if targetEnvironment(simulator)
 extension ReviewSnapshotTests {
+    @MainActor func testMainTabSideRail() async throws {
+        func outerScrollViews(in view: UIView) -> [UIScrollView] {
+            if let scroll = view as? UIScrollView { return [scroll] }
+            return view.subviews.flatMap { outerScrollViews(in: $0) }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let date = Day.date("2026-12-03")
+        diary.save([Food(name: "Wholegrain chicken and avocado sandwich with salad", portion: "1 serving", kcal: 405),
+                    Food(name: "Cheddar", portion: "2 slices", kcal: 180)], day: Day.key(date))
+        for (width, rail, size) in [(320, 0, DynamicTypeSize.large), (454, 84, .large),
+                                    (454, 84, .xxxLarge), (844, 84, .large), (740, 84, .large)] {
+            let available = width - rail
+            for tab in ["Overview", "Diary", "Quality"] {
+                let title = "\(tab)-\(width)-\(size)"
+                let page = Group {
+                    switch tab {
+                    case "Overview": OverviewScreen(today: date, selectedDate: .constant(date), onAdd: {})
+                    case "Diary": DiaryScreen(date: .constant(date), today: date, onAdd: {}, onEdit: { _ in },
+                                              onRepeat: { _ in }, onCopy: { _ in })
+                    default: QualityScreen(today: date, onAdd: {})
+                    }
+                }
+                .environmentObject(diary).environment(\.locale, journalLocale)
+                .environment(\.horizontalSizeClass, width >= 700 ? .regular : .compact)
+                .dynamicTypeSize(size).tint(Theme.accent)
+                .safeAreaInset(edge: .trailing, spacing: 0) { Color.clear.frame(width: CGFloat(rail)) }
+                .background(Theme.bg)
+                let host = UIHostingController(rootView: page)
+                host.safeAreaRegions = []
+                host.overrideUserInterfaceStyle = .dark
+                parent.addChild(host)
+                parent.view.addSubview(host.view)
+                host.didMove(toParent: parent)
+                defer {
+                    host.willMove(toParent: nil)
+                    host.view.removeFromSuperview()
+                    host.removeFromParent()
+                }
+                host.view.frame = CGRect(x: 0, y: 60, width: width, height: 570)
+                host.view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(120))
+                let scrollers = outerScrollViews(in: host.view).filter { $0.bounds.height > host.view.bounds.height / 2 }
+                XCTAssertFalse(scrollers.isEmpty, title)
+                for scroll in scrollers {
+                    XCTAssertTrue(scroll.isScrollEnabled, title)
+                    XCTAssertFalse(scroll.showsVerticalScrollIndicator, title)
+                }
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let shot = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+                    XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
+                }
+                let attachment = XCTAttachment(image: shot)
+                attachment.name = title
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                // Sample real panel edges, including List separators that have no accessibility frame.
+                let pixels = try rgba(XCTUnwrap(shot.cgImage))
+                func green(_ x: Int, _ y: Int) -> Int { Int(pixels[4 * (width * y + x) + 1]) }
+                let background = green(2, 46)
+                for y in [46, 148] {
+                    let content = (0..<width).filter { green($0, y) > background + 10 }
+                    // Rounded edges are antialiased when rendered at 1x.
+                    XCTAssertEqual(try XCTUnwrap(content.first), 16, accuracy: 1, title)
+                    XCTAssertEqual(try XCTUnwrap(content.last), available - 17, accuracy: 1, title)
+                }
+                for x in [4, available - 5, width - 5] {
+                    let brightest = (0..<570).map { green(x, $0) }.max() ?? 0
+                    XCTAssertLessThanOrEqual(brightest, background + 10, title)
+                }
+            }
+        }
+    }
+
     // Exercising a fixed viewport lets us compare identical content across phone sizes
     // without launching a second simulator. Actual hardware input remains a UI test.
     @MainActor func testDiaryViewports() async throws {
@@ -414,7 +500,7 @@ extension ReviewSnapshotTests {
                                   ("ax4", .accessibility4), ("ax5", .accessibility5)] {
                 for selection in [date, empty] {
                     let title = "\(width)x\(height)-\(label)-" + (selection == empty ? "empty" : "long")
-                    let content = DiaryScreen(date: .constant(selection), today: date, onCalendar: {},
+                    let content = DiaryScreen(date: .constant(selection), today: date,
                                               onAdd: {}, onEdit: { _ in }, onRepeat: { _ in }, onCopy: { _ in })
                         .environmentObject(diary).environment(\.locale, journalLocale)
                         .environment(\.horizontalSizeClass, width > 700 ? .regular : .compact)
@@ -430,6 +516,16 @@ extension ReviewSnapshotTests {
                     host.view.frame = CGRect(x: 0, y: 0, width: width, height: height - (height == 667 ? 118 : 175))
                     host.view.layoutIfNeeded()
                     try await Task.sleep(for: .milliseconds(110))
+                    func strip(in view: UIView) -> UIView? {
+                        if view.accessibilityIdentifier == "date.days" { return view }
+                        return view.subviews.lazy.compactMap { strip(in: $0) }.first
+                    }
+                    let days = try XCTUnwrap(strip(in: host.view), title)
+                    let frame = days.convert(days.bounds, to: host.view)
+                    // Each 44-point week button is inside the 16-point page margin.
+                    XCTAssertEqual(frame.minX, 60, accuracy: 1, title)
+                    XCTAssertEqual(CGFloat(width) - frame.maxX, 60, accuracy: 1, title)
+                    XCTAssertEqual(frame.minY, 12, accuracy: 1, title)
                     let format = UIGraphicsImageRendererFormat()
                     format.scale = 1
                     let shot = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in

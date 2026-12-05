@@ -63,6 +63,7 @@
 		DD8080F83E508E7A537B7A84 /* Analyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E80124DBFD1085D40B67254 /* Analyzer.swift */; };
 		DFD2FBA3B81FAC19E241272F /* Diary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442CF2DB1790625BF0F500CB /* Diary.swift */; };
 		E00603D1EB61C0EA3D1BEEFE /* Dashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C441357FD024DB7CCDDF2B /* Dashboard.swift */; };
+		D89158679F4246B6A1DBF901 /* JournalDateStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = D89158679F4246B6A1DBF902 /* JournalDateStrip.swift */; };
 		E040C06F819CFFD0A2F975EB /* HealthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7CA59B2FC0BC8C962C81E97 /* HealthTests.swift */; };
 		E1F2677612D211D31DAC1430 /* WeeklyPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA29A6EF22FB11956096280 /* WeeklyPlanTests.swift */; };
 		E59CEF7A9CC95D585F5A4719 /* HealthRoundTripTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B9EEB69CD65981A4B0ED92 /* HealthRoundTripTests.swift */; };
@@ -166,6 +167,7 @@
 		EC015F59451A56D62C92FF48 /* WeeklyPlan.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WeeklyPlan.swift; sourceTree = "<group>"; };
 		ED5164A88CCC8372D6C81F9B /* CaptureDraftTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptureDraftTests.swift; sourceTree = "<group>"; };
 		F1C441357FD024DB7CCDDF2B /* Dashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Dashboard.swift; sourceTree = "<group>"; };
+		D89158679F4246B6A1DBF902 /* JournalDateStrip.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalDateStrip.swift; sourceTree = "<group>"; };
 		F35A3D4E883B63155EFA3295 /* MenuTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MenuTests.swift; sourceTree = "<group>"; };
 		F6D04B6B9EED1A7E394707E5 /* DiaryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiaryTests.swift; sourceTree = "<group>"; };
 		F75333695717C0D0B8016927 /* CoachTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CoachTests.swift; sourceTree = "<group>"; };
@@ -293,6 +295,7 @@
 				DA32CC0B2DA3B5751650CD4D /* Capture.swift */,
 				C32C284185DD6767E5C6F53D /* Coach.swift */,
 				F1C441357FD024DB7CCDDF2B /* Dashboard.swift */,
+				D89158679F4246B6A1DBF902 /* JournalDateStrip.swift */,
 				442CF2DB1790625BF0F500CB /* Diary.swift */,
 				D5990A3E4D6723E904090412 /* Nearby.swift */,
 				90289EEA3DDB416C47AE4F23 /* ProgressScreen.swift */,
@@ -505,6 +508,7 @@
 				96561CF53F78AED4FC7060CD /* Capture.swift in Sources */,
 				BD9C1FF4F76F3A4EB0C70FC0 /* Coach.swift in Sources */,
 				E00603D1EB61C0EA3D1BEEFE /* Dashboard.swift in Sources */,
+				D89158679F4246B6A1DBF901 /* JournalDateStrip.swift in Sources */,
 				DFD2FBA3B81FAC19E241272F /* Diary.swift in Sources */,
 				24CAAB195927D53B826F30EF /* Nearby.swift in Sources */,
 				6FAB0DB7DD45F4DF8D315A67 /* ProgressScreen.swift in Sources */,
@@ -615,7 +619,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 56;
+				CURRENT_PROJECT_VERSION = 65;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
@@ -661,7 +665,7 @@
 				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 56;
+				CURRENT_PROJECT_VERSION = 65;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AnalysisWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ritm;
@@ -684,7 +688,7 @@
 				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 56;
+				CURRENT_PROJECT_VERSION = 65;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AnalysisWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ritm;
@@ -707,7 +711,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 56;
+				CURRENT_PROJECT_VERSION = 65;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;

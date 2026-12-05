@@ -113,8 +113,13 @@ struct QualityScreen: View {
         let subtitle = focus.selected.map { dateText($0.date) } ?? "Average per day with data"
         let energySubtitle = focus.selected == nil ? "Daily averages and shares of total energy" : subtitle
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                periodControl.onChange(of: length) { _, _ in selection = nil }
+            LazyVStack(alignment: .leading, spacing: MainTabLayout.gap) {
+                periodControl
+                    .padding(.horizontal, 12)
+                    .mainTabHeader()
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("quality.period")
+                    .onChange(of: length) { _, _ in selection = nil }
                 scoreCard(focus, start: period.first?.date ?? today)
                 if let metric = focus.priority, let impact = report.contribution(metric) {
                     Button { detail = .affected(metric) } label: {
@@ -136,9 +141,11 @@ struct QualityScreen: View {
                 }
                 section("Vitamins & minerals", subtitle, [.calcium, .potassium, .iron, .magnesium, .vitaminD, .b12], focus)
                 section("Other foods & drinks", energySubtitle, [.grains, .nuts, .legumes, .juice, .sugaryDrinks, .caffeine, .processedEnergy], focus)
-            }.padding()
+            }
+            .padding(.vertical, MainTabLayout.top)
         }
-        .foregroundStyle(Theme.ink).background(Theme.bg)
+        .scrollIndicators(.hidden, axes: .vertical)
+        .mainTabPage()
         .navigationTitle("Diet quality").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button { showGuide = true } label: { Image(systemName: "info.circle") }

@@ -36,12 +36,14 @@ struct LoginScreen: View {
                                 Text("Continue with ChatGPT")
                                     .font(.headline)
                                     .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 20)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 15)
-                                    .background(.black, in: Capsule())
                                     .foregroundStyle(.white)
                             }
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.roundedRectangle(radius: 18))
+                            .controlSize(.large)
+                            .tint(.black)
                             .accessibilityIdentifier("chatgpt-login")
                         }
                     }

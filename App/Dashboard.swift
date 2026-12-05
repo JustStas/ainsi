@@ -7,12 +7,31 @@ enum Theme {
     static let accent = Color("RitmAccent")
     static let muted = Color("Muted")
     static let panel = Color("Panel")
+    static let panelShape = RoundedRectangle(cornerRadius: 26)
     static let hero = Color("Hero")
     static let heroEnd = Color("HeroEnd")
     static let lime = Color("Lime")
     static let fibre = Color("Fibre")
     static let fat = Color("Fat")
     static let carbs = Color("Carbs")
+}
+
+enum MainTabLayout {
+    static let margin: CGFloat = 16
+    static let top: CGFloat = 12
+    static let gap: CGFloat = 16
+}
+
+// Match the period picker to the date strip at every text size.
+private struct MainTabHeader: ViewModifier {
+    @ScaledMetric private var dayHeight: CGFloat = 60
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity)
+            .frame(height: max(56, dayHeight) + 8)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24))
+    }
 }
 
 private struct ProminentAction: ViewModifier {
@@ -28,9 +47,21 @@ private struct ProminentAction: ViewModifier {
 }
 
 extension View {
+    func mainTabHeader() -> some View {
+        modifier(MainTabHeader())
+    }
+
+    // Keep the scroll container itself inside the safe area. List can merge
+    // scroll-content margins with a side rail, losing the trailing gutter.
+    func mainTabPage() -> some View {
+        padding(.horizontal, MainTabLayout.margin)
+            .background(Theme.bg)
+            .foregroundStyle(Theme.ink)
+    }
+
     func panel() -> some View {
         padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 26))
+            .background(Theme.panel, in: Theme.panelShape)
     }
 
     @ViewBuilder
@@ -379,12 +410,11 @@ struct Home: View {
     }
 
     private enum Sheet: Identifiable {
-        case login, calendar, health, copy(Food), edit(Food, day: String), repeatFood(Food, day: String)
+        case login, health, copy(Food), edit(Food, day: String), repeatFood(Food, day: String)
 
         var id: String {
             switch self {
             case .copy(let food): return "copy-" + food.id.uuidString
-            case .calendar: return "calendar"
             case .login: return "login"
             case .health: return "health"
             case .edit(let food, _): return food.id.uuidString
@@ -442,8 +472,6 @@ struct Home: View {
                 Capture(day: day, manual: false, reusing: food, onLoggedDay: { date = Day.date($0) })
             case .login: LoginScreen()
             case .health: HealthScreen()
-            case .calendar:
-                JournalCalendarPicker(date: $date, today: today, identifier: "date.picker", onClose: { screen = nil })
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateToday() }
@@ -499,7 +527,7 @@ struct Home: View {
 
     private var overviewPage: some View {
         NavigationStack {
-            OverviewScreen(today: today, selectedDate: $date, onCalendar: { screen = .calendar },
+            OverviewScreen(today: today, selectedDate: $date,
                            onAdd: { tab = .add })
                 .navigationTitle("Overview")
                 .navigationBarTitleDisplayMode(.inline)
@@ -509,7 +537,7 @@ struct Home: View {
 
     private var diaryPage: some View {
         NavigationStack {
-            DiaryScreen(date: $date, today: today, onCalendar: { screen = .calendar },
+            DiaryScreen(date: $date, today: today,
                         onAdd: { tab = .add }, onEdit: { screen = .edit($0, day: Day.key(date)) },
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) })
                 .navigationTitle("Diary")
@@ -561,88 +589,6 @@ struct Home: View {
         }
         today = current
         store.publishWidget()
-    }
-}
-
-struct JournalDateField: View {
-    @Binding var date: Date
-    let today: Date
-    let prefix: String
-    let calendarIdentifier: String
-    let onCalendar: () -> Void
-
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        VStack(spacing: 4) {
-            if typeSize.isAccessibilitySize { calendarButton }
-            HStack(spacing: 8) {
-                dayButton(-1)
-                if typeSize.isAccessibilitySize {
-                    todayButton.frame(maxWidth: .infinity)
-                } else {
-                    calendarButton
-                }
-                dayButton(1)
-                if !typeSize.isAccessibilitySize { todayButton }
-            }
-        }
-        .padding(10)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24))
-    }
-
-    private var calendarButton: some View {
-        Button(action: onCalendar) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    Image(systemName: "calendar")
-                    Text(dateTitle)
-                }.fixedSize()
-                Text(dateTitle).lineLimit(nil).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(Theme.accent)
-        .accessibilityLabel(dateTitle)
-        .accessibilityHint("Open calendar")
-        .accessibilityValue(Day.key(date))
-        .accessibilityIdentifier(calendarIdentifier)
-    }
-
-    private var todayButton: some View {
-        Button { date = today } label: {
-            Text("Today").font(.subheadline.weight(.semibold))
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        }
-            .disabled(Day.calendar.isDate(date, inSameDayAs: today))
-            .accessibilityIdentifier("\(prefix).today")
-    }
-
-    private var dateTitle: String {
-        let format = Date.FormatStyle().day().month(.abbreviated).locale(journalLocale)
-        let sameYear = Day.calendar.isDate(date, equalTo: today, toGranularity: .year)
-        return date.formatted(sameYear ? format : format.year())
-    }
-
-    private func dayButton(_ direction: Int) -> some View {
-        let candidate = JournalDate.selection(from: date, movingBy: direction, through: today)
-        return Button {
-            if let candidate { date = candidate }
-        } label: {
-            Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
-                .font(.subheadline.bold())
-                .frame(minWidth: 20, minHeight: 24)
-        }
-        .buttonBorderShape(.circle)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .controlSize(.large)
-        .ritmActionStyle()
-        .disabled(candidate == nil)
-        .accessibilityLabel(direction < 0 ? "Previous day" : "Next day")
-        .accessibilityIdentifier("\(prefix).\(direction < 0 ? "previous" : "next")")
     }
 }
 
@@ -753,179 +699,6 @@ struct DayStatusActions: View {
     }
 }
 
-/// A bounded window that recentres before either end. Use calendar days
-/// throughout so crossing daylight-saving boundaries cannot shift a cell.
-struct DiaryStripDays {
-    private let anchor: Date
-    private let today: Date
-    private let radius = 180
-
-    init(around date: Date, through today: Date) {
-        self.today = Day.calendar.startOfDay(for: today)
-        anchor = Day.calendar.startOfDay(for: min(date, today))
-    }
-
-    func index(of date: Date) -> Int {
-        let calendar = Day.calendar
-        return radius + (calendar.dateComponents([.day], from: anchor, to: calendar.startOfDay(for: date)).day ?? 0)
-    }
-
-    var lastIndex: Int { min(2 * radius, index(of: today)) }
-
-    func day(at index: Int) -> Date {
-        Day.calendar.date(byAdding: .day, value: index - radius, to: anchor) ?? anchor
-    }
-
-    func includes(_ date: Date, through currentDay: Date) -> Bool {
-        Day.calendar.startOfDay(for: currentDay) == today && abs(index(of: date) - radius) < radius / 2
-    }
-
-    func nearestIndex(x: CGFloat, width: CGFloat, inset: CGFloat) -> Int {
-        min(lastIndex, max(0, Int(((x + inset) / width).rounded())))
-    }
-}
-
-/// SwiftUI can create and size the strip before UIKit attaches it to the
-/// window. Apply the initial position once the scrollable content exists.
-private final class DayCollection: UICollectionView {
-    var selectedX: CGFloat = 0
-    var needsPosition = true
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if window != nil {
-            needsPosition = true
-            setNeedsLayout()
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard needsPosition, window != nil, bounds.width > 0, contentSize.width > bounds.width else { return }
-        needsPosition = false
-        if abs(contentOffset.x - selectedX) > 0.5 {
-            setContentOffset(CGPoint(x: selectedX, y: 0), animated: false)
-            super.layoutSubviews()
-        }
-    }
-}
-
-/// Delegate callbacks keep intermediate scroll positions out of the shared
-/// diary date. UIKit supplies the projected resting point, including momentum.
-private struct ScrollingDays<Content: View>: UIViewRepresentable {
-    let date: Date
-    let today: Date
-    let size: CGSize
-    let minWidth: CGFloat
-    let reduceMotion: Bool
-    let select: (Date) -> Void
-    let content: (Date) -> Content
-
-    private var columns: Int {
-        [7, 5, 3, 1].first { CGFloat($0) * minWidth <= size.width } ?? 1
-    }
-    private var stride: CGFloat { max(1, floor(size.width / CGFloat(columns))) }
-    private var inset: CGFloat { (size.width - stride) / 2 }
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeUIView(context: Context) -> DayCollection {
-        let layout = UICollectionViewFlowLayout()
-        layout.scrollDirection = .horizontal
-        layout.minimumLineSpacing = 0
-        layout.minimumInteritemSpacing = 0
-        let view = DayCollection(frame: CGRect(origin: .zero, size: size), collectionViewLayout: layout)
-        view.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "day")
-        view.delegate = context.coordinator
-        view.dataSource = context.coordinator
-        view.backgroundColor = .clear
-        view.allowsSelection = false // The hosted day buttons handle taps.
-        view.contentInsetAdjustmentBehavior = .never
-        view.showsHorizontalScrollIndicator = false
-        view.scrollsToTop = false
-        view.bounces = false
-        view.decelerationRate = .fast
-        view.accessibilityIdentifier = "diary.days"
-        return view
-    }
-
-    func updateUIView(_ view: DayCollection, context: Context) {
-        let coordinator = context.coordinator
-        let changed = coordinator.row.date != date
-        let resized = coordinator.row.columns != columns || coordinator.row.size != size
-        let reset = !coordinator.ready || resized || !coordinator.days.includes(date, through: today)
-        coordinator.row = self
-        if reset {
-            coordinator.ready = true
-            coordinator.days = DiaryStripDays(around: date, through: today)
-            let layout = view.collectionViewLayout as! UICollectionViewFlowLayout
-            layout.itemSize = CGSize(width: stride, height: max(1, floor(size.height)))
-            // Disabled trailing days fill the space to the right of Today.
-            view.contentInset = UIEdgeInsets(top: 0, left: inset, bottom: 0, right: inset - CGFloat(columns / 2) * stride)
-            view.reloadData()
-        } else {
-            view.reconfigureItems(at: view.indexPathsForVisibleItems)
-        }
-        if changed || reset {
-            let index = coordinator.days.index(of: min(date, today))
-            let x = CGFloat(index) * stride - inset
-            view.selectedX = x
-            if reset || view.needsPosition || view.window == nil {
-                view.needsPosition = true
-                view.setNeedsLayout()
-                return
-            }
-            let distance = abs(x - view.contentOffset.x)
-            let animate = !reduceMotion && !UIAccessibility.isVoiceOverRunning && distance <= 7 * stride
-            if distance > 0.5 { view.setContentOffset(CGPoint(x: x, y: 0), animated: animate) }
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
-        var row: ScrollingDays
-        var days: DiaryStripDays
-        var ready = false
-
-        init(_ row: ScrollingDays) {
-            self.row = row
-            days = DiaryStripDays(around: row.date, through: row.today)
-        }
-
-        func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-            days.lastIndex + 1 + row.columns / 2
-        }
-
-        func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "day", for: indexPath)
-            let button = row.content(days.day(at: indexPath.item))
-            cell.contentConfiguration = UIHostingConfiguration { button }.margins(.all, 0)
-            return cell
-        }
-
-        func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
-                                       targetContentOffset target: UnsafeMutablePointer<CGPoint>) {
-            let index = days.nearestIndex(x: target.pointee.x, width: row.stride, inset: row.inset)
-            target.pointee.x = CGFloat(index) * row.stride - row.inset
-        }
-
-        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle(scrollView) }
-
-        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            if !decelerate { settle(scrollView) }
-        }
-
-        private func settle(_ scrollView: UIScrollView) {
-            let index = days.nearestIndex(x: scrollView.contentOffset.x, width: row.stride, inset: row.inset)
-            let x = CGFloat(index) * row.stride - row.inset
-            if abs(x - scrollView.contentOffset.x) > 0.5 {
-                scrollView.setContentOffset(CGPoint(x: x, y: 0), animated: !row.reduceMotion)
-            }
-            row.select(days.day(at: index))
-        }
-    }
-}
-
 private struct CopyEntry: View {
     let food: Food
     let today: Date
@@ -1029,14 +802,10 @@ struct DiaryFoodRow: View {
 
 struct DiaryScreen: View {
     @EnvironmentObject private var store: Diary
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @ScaledMetric private var dayHeight: CGFloat = 60
-    @ScaledMetric private var dayWidth: CGFloat = 44
     @Binding var date: Date
     let today: Date
-    let onCalendar: () -> Void
     let onAdd: () -> Void
     let onEdit: (Food) -> Void
     let onRepeat: (Food) -> Void
@@ -1048,17 +817,24 @@ struct DiaryScreen: View {
     var body: some View {
         let nutrition = DayNutrition(date: date, foods: store.effectiveFoods(day), status: store.logStatus(day))
         GeometryReader { geometry in
-            let wide = horizontalSizeClass == .regular && geometry.size.width >= 700 && !typeSize.isAccessibilitySize && !nutrition.foods.isEmpty
-            HStack(spacing: 0) {
-                entries(nutrition, wide: wide)
-                if wide, let food = nutrition.foods.first(where: { $0.id == inspected }) ?? nutrition.foods.first {
-                    Divider()
-                    detail(food)
-                        .frame(width: geometry.size.width * 0.46)
+            let wide = horizontalSizeClass == .regular && geometry.size.width >= 700 - 2 * MainTabLayout.margin && !typeSize.isAccessibilitySize
+            VStack(spacing: MainTabLayout.gap) {
+                if wide {
+                    // The calendar spans both columns even when the detail pane appears.
+                    JournalDateStrip(date: $date, today: today)
+                        .padding(.top, MainTabLayout.top)
+                }
+                HStack(spacing: MainTabLayout.gap) {
+                    entries(nutrition, wide: wide)
+                    if wide, let food = nutrition.foods.first(where: { $0.id == inspected }) ?? nutrition.foods.first {
+                        detail(food)
+                            .frame(width: geometry.size.width * 0.46)
+                    }
                 }
             }
         }
-        .background(Theme.bg)
+        .scrollIndicators(.hidden, axes: .vertical)
+        .mainTabPage()
         .onChange(of: day) { inspected = nil }
     }
 
@@ -1084,17 +860,16 @@ struct DiaryScreen: View {
                     Button("Copy to…", systemImage: "doc.on.doc") { onCopy(food) }
                         .controlSize(.large).ritmActionStyle()
                 }
-            }.panel().padding(16)
+            }.panel()
+                .padding(.bottom, MainTabLayout.gap)
         }.id(food.id).accessibilityIdentifier("diary.detail")
     }
 
     private func entries(_ nutrition: DayNutrition, wide: Bool) -> some View {
         List {
             Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    JournalDateField(date: $date, today: today, prefix: "diary.date", calendarIdentifier: "diary.calendar",
-                                     onCalendar: onCalendar)
-                    calendarStrip
+                VStack(alignment: .leading, spacing: MainTabLayout.gap) {
+                    if !wide { JournalDateStrip(date: $date, today: today) }
                     if !typeSize.isAccessibilitySize || !nutrition.foods.isEmpty || nutrition.status != .unresolved {
                         logHeader(nutrition)
                             .id(day)
@@ -1123,122 +898,35 @@ struct DiaryScreen: View {
             if !nutrition.foods.isEmpty {
                 Section {
                     ForEach(nutrition.foods) { food in
-                        if food.sourceType == "apple_health" {
-                            Group {
-                                if wide {
-                                    rowWithFavourite(food) {
-                                        Button { inspected = food.id } label: {
-                                            DiaryFoodRow(food: food, showsChevron: true)
-                                        }.buttonStyle(.plain)
-                                    }
-                                } else { importedFood(food) }
-                            }
+                        let selected = wide && (inspected ?? nutrition.foods.first?.id) == food.id
+                        let first = food.id == nutrition.foods.first?.id
+                        let last = food.id == nutrition.foods.last?.id
+                        foodRow(food, wide: wide, day: nutrition.id)
                             .listRowInsets(EdgeInsets(top: 10, leading: food.canRepeat ? 6 : 16, bottom: 10, trailing: 16))
-                        } else {
-                            editableFood(food, wide: wide)
-                                .listRowInsets(EdgeInsets(top: 10, leading: 6, bottom: 10, trailing: 16))
-                                .listRowBackground(wide && (inspected ?? nutrition.foods.first?.id) == food.id ? Theme.accent.opacity(0.12) : Theme.panel)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button("Delete", systemImage: "trash", role: .destructive) {
-                                        store.delete(food, day: nutrition.id)
-                                    }.tint(.red)
-                                }
-                        }
+                            .listRowBackground(
+                                UnevenRoundedRectangle(topLeadingRadius: first ? 26 : 0,
+                                                       bottomLeadingRadius: last ? 26 : 0,
+                                                       bottomTrailingRadius: last ? 26 : 0,
+                                                       topTrailingRadius: first ? 26 : 0)
+                                    .fill(selected ? Theme.accent.opacity(0.12) : Theme.panel)
+                            )
                     }
                 }
+                .listSectionSeparator(.hidden)
             }
             if typeSize.isAccessibilitySize {
                 Section {
-                    dayControls(nutrition).id(day).listRowBackground(Theme.panel)
+                    dayControls(nutrition).id(day)
+                        .listRowBackground(RoundedRectangle(cornerRadius: 26).fill(Theme.panel))
                 }
+                .listSectionSeparator(.hidden)
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(12)
-        .contentMargins(.top, 12, for: .scrollContent)
+        .listSectionSpacing(MainTabLayout.gap)
+        .contentMargins(.horizontal, 0, for: .scrollContent)
+        .contentMargins(.top, wide ? 0 : MainTabLayout.top, for: .scrollContent)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
-        .foregroundStyle(Theme.ink)
-    }
-
-    private var calendarStrip: some View {
-        HStack(spacing: 0) {
-            weekButton(-1)
-            GeometryReader { geometry in
-                if geometry.size.width > 0 {
-                    ScrollingDays(date: date, today: today, size: geometry.size,
-                                  minWidth: typeSize.isAccessibilitySize ? max(44, geometry.size.width / 3 - 0.1) : max(44, dayWidth), reduceMotion: reduceMotion,
-                                  select: { date = $0 }, content: dayButton)
-                }
-            }
-            .frame(height: max(56, dayHeight))
-            weekButton(1)
-        }
-        .padding(.vertical, 4)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("diary.week.strip")
-    }
-
-    private func weekButton(_ direction: Int) -> some View {
-        let candidate = DiaryWeek.selection(from: date, movingBy: direction, through: today)
-        return Button {
-            moveWeek(direction)
-        } label: {
-            Image(systemName: direction < 0 ? "chevron.left.2" : "chevron.right.2")
-                .font(.caption.bold()).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(candidate == nil)
-        .accessibilityLabel(direction < 0 ? "Previous week" : "Next week")
-        .accessibilityIdentifier(direction < 0 ? "diary.week.previous" : "diary.week.next")
-    }
-
-    private func moveWeek(_ direction: Int) {
-        if let candidate = DiaryWeek.selection(from: date, movingBy: direction, through: today) {
-            date = candidate
-        }
-    }
-
-    private func dayButton(_ day: Date) -> some View {
-        let calendar = Day.calendar
-        let selected = calendar.isDate(day, inSameDayAs: date)
-        let future = day > today
-        let current = calendar.isDate(day, inSameDayAs: today)
-        let status = store.logStatus(Day.key(day))
-        return Button { date = day } label: {
-            VStack(spacing: 5) {
-                Text(day.formatted(.dateTime.weekday(typeSize.isAccessibilitySize ? .narrow : .abbreviated).locale(journalLocale)))
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundStyle(selected ? .white.opacity(0.85) : Theme.muted)
-                Text(day.formatted(.dateTime.day().locale(journalLocale)))
-                    .font(.system(.headline, design: .rounded))
-                Circle().fill(selected ? Theme.lime : Theme.accent)
-                    .frame(width: 5, height: 5)
-                    .opacity(status == .recorded || status == .incomplete ? 1 : 0)
-            }
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .contentShape(Rectangle())
-            .foregroundStyle(selected ? .white : Theme.ink)
-            .background(selected ? Theme.hero : current ? Theme.bg : .clear, in: RoundedRectangle(cornerRadius: 13))
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.accent, lineWidth: 2)
-                        .allowsHitTesting(false)
-                }
-            }
-            .opacity(future ? 0.38 : 1)
-        }
-        .buttonStyle(.plain)
-        .disabled(future)
-        .accessibilityLabel((current ? "Today, " : "") + day.formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(journalLocale)))
-        .accessibilityValue(status == .recorded ? "Food logged" : (status == .incomplete || status == .notLogged) ? "Incomplete" : status == .fasting ? "Fasting" : "No entries")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("diary.day.\(Day.key(day))")
     }
 
     private func logHeader(_ nutrition: DayNutrition) -> some View {
@@ -1314,6 +1002,25 @@ struct DiaryScreen: View {
         case .fasting: return "Fasting"
         case .notLogged: return "Incomplete"
         default: return "No entries yet"
+        }
+    }
+
+    @ViewBuilder private func foodRow(_ food: Food, wide: Bool, day: String) -> some View {
+        if food.sourceType == "apple_health" {
+            if wide {
+                rowWithFavourite(food) {
+                    Button { inspected = food.id } label: {
+                        DiaryFoodRow(food: food, showsChevron: true)
+                    }.buttonStyle(.plain)
+                }
+            } else { importedFood(food) }
+        } else {
+            editableFood(food, wide: wide)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        store.delete(food, day: day)
+                    }.tint(.red)
+                }
         }
     }
 

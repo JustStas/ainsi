@@ -158,6 +158,7 @@ struct RecentFoodsSheet: View {
     var favoritesOnly = false
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
     @State private var catalogue: [RecentFoods.Entry] = []
     @State private var selectedFoods: [RecentFoods.Entry] = []
@@ -207,7 +208,7 @@ struct RecentFoodsSheet: View {
                             .autocorrectionDisabled().focused($searching)
                             .accessibilityIdentifier("recent.search")
                         if !query.isEmpty {
-                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
+                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44) }
                                 .accessibilityLabel("Clear search")
                         }
                     }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
@@ -224,22 +225,7 @@ struct RecentFoodsSheet: View {
                     } else {
                         LazyVStack(spacing: 10) {
                             ForEach(entries) { entry in
-                                HStack(spacing: 8) {
-                                    let selected = selectedFoods.contains { $0.id == entry.id }
-                                    Button { toggle(entry) } label: {
-                                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                            .font(.title2).foregroundStyle(selected ? Theme.accent : Theme.muted)
-                                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                                    }
-                                    .accessibilityLabel((selected ? "Deselect " : "Select ") + entry.food.name)
-                                    .accessibilityAddTraits(selected ? .isSelected : [])
-                                    .accessibilityIdentifier("recent.select")
-                                    Button { toggle(entry) } label: { row(entry) }
-                                        .accessibilityAddTraits(selected ? .isSelected : [])
-                                        .accessibilityHint(selected ? "Deselect this food" : "Select this food")
-                                        .accessibilityIdentifier("recent.food")
-                                    FavouriteButton(food: entry.food, compact: true)
-                                }.buttonStyle(.plain).panel()
+                                foodCard(entry)
                             }
                         }
                     }
@@ -297,6 +283,35 @@ struct RecentFoodsSheet: View {
 
     private var shortDate: String {
         Day.date(day).formatted(.dateTime.day().month(.abbreviated).locale(journalLocale))
+    }
+
+    private func foodCard(_ entry: RecentFoods.Entry) -> some View {
+        let selected = selectedFoods.contains { $0.id == entry.id }
+        let selection = Button { toggle(entry) } label: {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .font(.title2).foregroundStyle(selected ? Theme.accent : Theme.muted)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel((selected ? "Deselect " : "Select ") + entry.food.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("recent.select")
+        let details = Button { toggle(entry) } label: { row(entry) }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityHint(selected ? "Deselect this food" : "Select this food")
+            .accessibilityIdentifier("recent.food")
+        let favourite = FavouriteButton(food: entry.food, compact: true)
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack { selection; Spacer(); favourite }
+                    details
+                }
+            } else {
+                HStack(spacing: 8) { selection; details; favourite }
+            }
+        }
+        .buttonStyle(.plain)
+        .panel()
     }
 
     private func row(_ entry: RecentFoods.Entry) -> some View {

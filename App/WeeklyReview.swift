@@ -33,31 +33,28 @@ struct ReviewReminder: View {
 
 struct ProgrammeCard: View {
     @EnvironmentObject private var store: Diary
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var editing = false
     let today: String
 
     var body: some View {
         let settings = store.settings
         let summary = GoalSummary(proposal: store.weeklyProposal(today: today), settings: settings, today: today)
-        let row = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            CardPair(alignment: .center) {
                 Label("My goal", systemImage: "scope").font(.headline)
-                Spacer()
+            } trailing: {
                 Button("Edit") { editing = true }
                     .font(.subheadline.weight(.semibold))
                     .ritmActionStyle()
                     .accessibilityIdentifier("goal.edit")
             }
             if let calories = summary.calories {
-                row {
+                CardPair(spacing: 4) {
                     Text("\(calories.formatted(.number.locale(weeklyLocale))) kcal/day")
                         .font(.system(.title3, design: .rounded, weight: .bold))
                         .accessibilityIdentifier("goal.summary.calories")
+                } trailing: {
                     if let delta = summary.balance {
-                        if typeSize < .xxLarge { Spacer(minLength: 0) }
                         Text(delta == 0 ? "Maintenance" : "\(abs(delta)) kcal " + (delta < 0 ? "deficit" : "surplus"))
                             .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
                             .accessibilityIdentifier("goal.summary.balance")
@@ -67,12 +64,12 @@ struct ProgrammeCard: View {
                 Text("Set a daily calorie target").font(.subheadline).foregroundStyle(Theme.muted)
             }
             if settings.goal != .maintain, let goal = settings.goalWeight {
-                row {
+                CardPair(spacing: 4) {
                     Text((summary.reached ? "Reached " : "Reach ") + PortionUnit.format(goal) + " kg")
                         .font(.subheadline.weight(.semibold))
                         .accessibilityIdentifier("goal.summary.weight")
+                } trailing: {
                     if let day = summary.goalDay {
-                        if typeSize < .xxLarge { Spacer(minLength: 0) }
                         Text("Plan · " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(weeklyLocale)))
                             .font(.subheadline).foregroundStyle(Theme.muted)
                             .accessibilityIdentifier("goal.summary.date")
@@ -937,9 +934,9 @@ struct WeeklyReview: View {
             if let m = editedTargets.macros, let p = m.protein, let f = m.fat, let c = m.carbs {
                 let total = Int((4 * p + 9 * f + 4 * c).rounded())
                 if daily.map({ abs($0 - total) > 1 }) ?? true {
-                    HStack {
+                    CardPair(spacing: 4) {
                         Text("Energy from macros")
-                        Spacer()
+                    } trailing: {
                         Text("\(total) kcal").bold()
                     }.font(.subheadline).foregroundStyle(Theme.muted)
                 }
@@ -1154,9 +1151,9 @@ struct WeeklyReview: View {
 
     private func coverageSection(_ proposal: WeeklyProposal) -> some View {
         Section {
-            HStack(alignment: .top) {
+            CardPair(alignment: .top) {
                 coverageMetric("Nutrition", days: proposal.nutritionDays)
-                Spacer()
+            } trailing: {
                 coverageMetric("Weight", days: proposal.weightDays)
             }
             .accessibilityElement(children: .combine)
@@ -1383,15 +1380,15 @@ private struct GuidedSlider: View {
                 }
             }
         case .fat, .carbs:
-            HStack {
+            CardPair(spacing: 4) {
                 Text(guide == .fat ? "20–35% of calories" : "45–65% of calories")
-                Spacer()
+            } trailing: {
                 Text(first + "–" + last + " g").fontWeight(.semibold)
             }
         case .fiber:
-            HStack {
+            CardPair(spacing: 4) {
                 Text("UK adult target")
-                Spacer()
+            } trailing: {
                 Text(first + " g/day").fontWeight(.semibold)
             }
         }

@@ -19,7 +19,7 @@ struct BarcodeScannerSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: MainTabLayout.gap) {
                     cameraPanel
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Barcode number").font(.headline)
@@ -47,11 +47,10 @@ struct BarcodeScannerSheet: View {
                     Text("New lookups send the code to Open Food Facts.")
                         .font(.footnote).foregroundStyle(Theme.muted)
                     BarcodeAnalysisPreference()
-                }.padding()
+                }.padding(.vertical, MainTabLayout.top)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.bg)
-            .foregroundStyle(Theme.ink)
+            .mainTabPage()
             .navigationTitle("Scan barcode")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

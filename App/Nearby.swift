@@ -161,20 +161,23 @@ struct Nearby: View {
         NavigationStack {
             Group {
                 if let message = search.message {
-                    VStack(spacing: 16) {
-                        Image(systemName: "mappin.slash").font(.title).foregroundStyle(Theme.accent)
-                        Text(message).multilineTextAlignment(.center)
-                        Button("Enter manually") { enterManually(); dismiss() }
-                            .ritmActionStyle(prominent: true).accessibilityIdentifier("nearby.manual")
-                        if search.recovery == .retry {
-                            Button("Try again", action: search.start)
-                                .ritmActionStyle().accessibilityIdentifier("nearby.retry")
-                        } else if search.recovery == .settings {
-                            Button("Open Settings") {
-                                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                            }.ritmActionStyle().accessibilityIdentifier("nearby.settings")
-                        }
-                    }.padding(32)
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            Image(systemName: "mappin.slash").font(.title).foregroundStyle(Theme.accent)
+                            Text(message).multilineTextAlignment(.center)
+                            Button("Enter manually") { enterManually(); dismiss() }
+                                .ritmActionStyle(prominent: true).accessibilityIdentifier("nearby.manual")
+                            if search.recovery == .retry {
+                                Button("Try again", action: search.start)
+                                    .ritmActionStyle().accessibilityIdentifier("nearby.retry")
+                            } else if search.recovery == .settings {
+                                Button("Open Settings") {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                                }.ritmActionStyle().accessibilityIdentifier("nearby.settings")
+                            }
+                        }.frame(maxWidth: .infinity).padding(.vertical, MainTabLayout.gap)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 } else if search.venues.isEmpty {
                     ProgressView(search.status)
                 } else {
@@ -202,7 +205,7 @@ struct Nearby: View {
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("nearby.pick")
                             }
-                        }.padding()
+                        }.padding(.vertical, MainTabLayout.top)
                     }
                     .overlay {
                         if matches.isEmpty {
@@ -215,8 +218,7 @@ struct Nearby: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.bg)
-            .foregroundStyle(Theme.ink)
+            .mainTabPage()
             .navigationTitle("Nearby restaurants")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

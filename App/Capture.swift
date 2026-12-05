@@ -22,6 +22,7 @@ extension Binding where Value == [FoodDraft] {
 
 struct Capture: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var actionWidth: CGFloat = 94
     let day: String
     let manual: Bool
     let editing: Food?
@@ -176,8 +177,7 @@ struct Capture: View {
                     footer
                 }
             }
-            .background(Theme.bg)
-            .foregroundStyle(Theme.ink)
+            .mainTabPage()
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 // Keyboard notifications also reach the form underneath a sheet.
                 guard !showingBarcodeScanner, scannedBarcode == nil, !showingManual,
@@ -384,7 +384,7 @@ struct Capture: View {
     private var content: some View {
         ScrollViewReader { reader in
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: MainTabLayout.gap) {
                     if !needsRecovery || recovery == .offered { dateField }
                     if !needsRecovery, embedded, snapshot.isEmpty, !parked.isEmpty { parkedPanel }
                     if needsRecovery { recoveryPanel }
@@ -392,7 +392,8 @@ struct Capture: View {
                     else if reviewing { review }
                     else if let barcode, !readingLabel { barcodeFallback(barcode) }
                     else { choosePhoto }
-                }.padding()
+                }
+                .padding(.vertical, MainTabLayout.top)
                 if !needsRecovery && scrollReviewActions { footer }
             }
             .id(reviewing || task != nil)
@@ -481,10 +482,10 @@ struct Capture: View {
     private var foodOptions: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !session.photos.isEmpty || barcode != nil {
-                HStack {
+                CardPair(alignment: .center) {
                     Text("Photos").font(.headline)
-                    Spacer()
-                    Text("\(session.photos.count) of \(Analyzer.maximumImages)").fixedSize().font(.caption).foregroundStyle(Theme.muted)
+                } trailing: {
+                    Text("\(session.photos.count) of \(Analyzer.maximumImages)").font(.caption).foregroundStyle(Theme.muted)
                 }
             }
             if !session.photos.isEmpty {
@@ -529,8 +530,14 @@ struct Capture: View {
                     .accessibilityFocused($undoPhotoFocused)
                     .accessibilityIdentifier("scan.undoRemovePhoto")
             }
-            let columns = typeSize.isAccessibilitySize ? 1 : (typeSize >= .xxLarge || barcode != nil ? 2 : 3)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 10) {
+            let columns: [GridItem] = if typeSize.isAccessibilitySize {
+                [GridItem(.flexible())]
+            } else if barcode != nil {
+                [GridItem(.flexible(), spacing: 8), GridItem(.flexible())]
+            } else {
+                [GridItem(.adaptive(minimum: actionWidth), spacing: 8)]
+            }
+            LazyVGrid(columns: columns, spacing: 10) {
                 let cameraAvailable = UIImagePickerController.isSourceTypeAvailable(.camera)
                 Group {
                     Button {
@@ -689,6 +696,9 @@ struct Capture: View {
         session.drafts = [draft]
         initialDrafts = [draft]
         failedQualityID = nil
+        if UIApplication.shared.applicationState == .active {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+        }
         if draft.needsQualityEstimate, auth.connected, !isTestDiary {
             if autoFill == true { qualityRequest = draft }
             else if autoFill == nil { chooseAutoFill = true }
@@ -842,11 +852,12 @@ struct Capture: View {
 
     private var orderHeader: some View {
         let allSelected = session.drafts.allSatisfy { $0.isExcluded != true }
-        return HStack {
+        return CardPair(alignment: .center) {
             Text("What did you eat?").font(.headline)
-            Spacer(minLength: 8)
+        } trailing: {
             Button(allSelected ? "Deselect all" : "Select all") {
                 for index in session.drafts.indices { session.drafts[index].isExcluded = allSelected }
+                UISelectionFeedbackGenerator().selectionChanged()
             }
             .font(.subheadline.bold())
             .frame(minHeight: 44)
@@ -873,9 +884,12 @@ struct Capture: View {
                     correcting = draft
                 } : nil) { qualityAction(draft) }
                 if orderReview && draft.isExcluded == true {
-                    Button("Include this food") { binding.wrappedValue.isExcluded = false }
-                        .ritmActionStyle()
-                        .accessibilityIdentifier("food.includeExpanded")
+                    Button("Include this food") {
+                        binding.wrappedValue.isExcluded = false
+                        UISelectionFeedbackGenerator().selectionChanged()
+                    }
+                    .ritmActionStyle()
+                    .accessibilityIdentifier("food.includeExpanded")
                 }
                 if session.drafts.count > 1 {
                     Button("Remove food", role: .destructive) {
@@ -970,7 +984,7 @@ struct Capture: View {
                     .accessibilityIdentifier("scan.analyze").accessibilityFocused($analyzeFocused)
             }
         }
-        .padding(.horizontal).padding(.vertical, 10)
+        .padding(.vertical, 10)
     }
 
     private var pendingReview: some View {
@@ -998,6 +1012,11 @@ struct Capture: View {
                     }
                 }
                 .panel()
+                .overlay {
+                    if !reduceMotion && scenePhase == .active {
+                        AnalysisShimmer()
+                    }
+                }
                 .transition(.opacity)
                 .accessibilityHidden(name.isEmpty)
             }
@@ -1211,6 +1230,10 @@ struct Capture: View {
                 previewNames = []
                 checkpoint()
                 finishProgress(id, success: reviewing)
+                if reviewing, !Task.isCancelled, session.summary != Analyzer.interruptedMealNotice,
+                   UIApplication.shared.applicationState == .active {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
+                }
             }
         }
         let images = session.photos.map(\.jpeg)
@@ -1268,6 +1291,24 @@ struct Capture: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+private struct AnalysisShimmer: View {
+    var body: some View {
+        // A shared clock keeps rows in sync as streamed names animate into place.
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.1) / 2.1
+            GeometryReader { geometry in
+                LinearGradient(colors: [.clear, Theme.accent.opacity(0.16), .clear],
+                               startPoint: UnitPoint(x: 0.18, y: 0),
+                               endPoint: UnitPoint(x: 0.82, y: 1))
+                    .offset(x: geometry.size.width * (2 * phase - 1))
+            }
+        }
+        .clipShape(Theme.panelShape)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1532,7 +1573,10 @@ private struct OrderFoodRow: View {
         let included = draft.isExcluded != true
         let name = draft.name.isEmpty ? "New food" : draft.name
         HStack(spacing: 6) {
-            Button { draft.isExcluded = included } label: {
+            Button {
+                draft.isExcluded = included
+                UISelectionFeedbackGenerator().selectionChanged()
+            } label: {
                 Image(systemName: included ? "checkmark.circle.fill" : "circle")
                     .font(.title2).foregroundStyle(included ? Theme.accent : Theme.muted)
                     .frame(width: 44, height: 44)
@@ -1588,7 +1632,7 @@ private struct CorrectionSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: MainTabLayout.gap) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(draft.name).font(.headline).fixedSize(horizontal: false, vertical: true)
                         TextField("What should change?", text: $comment, axis: .vertical)
@@ -1625,10 +1669,9 @@ private struct CorrectionSheet: View {
                     }
                     Text(savedEntry ? "OpenAI receives this saved food, its available ingredients and your comments. Original photos are not stored with diary entries." : "OpenAI receives this food, your comments, the original description, restaurant details and any photos available on this device. This uses your ChatGPT plan.")
                         .font(.footnote).foregroundStyle(Theme.muted)
-                }.padding()
+                }.padding(.vertical, MainTabLayout.top)
             }
-            .background(Theme.bg)
-            .foregroundStyle(Theme.ink)
+            .mainTabPage()
             .navigationTitle("Correct food").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1715,7 +1758,7 @@ private struct FoodEditor<QualityAction: View>: View {
     @ScaledMetric(relativeTo: .subheadline) private var unitWidth: CGFloat = 26
 
     private var fieldLayout: AnyLayout {
-        typeSize.isAccessibilitySize
+        typeSize >= .xxLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 8))
     }
@@ -1907,12 +1950,17 @@ private struct FoodEditor<QualityAction: View>: View {
             Text(total(draft.kcal, field: "kcal") + " kcal")
                 .font(.system(.title, design: .rounded, weight: .bold))
                 .accessibilityIdentifier("food.consumedCalories")
-            let columns = typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 4
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: columns), spacing: 10) {
-                totalMetric("Protein", draft.protein, "protein")
-                totalMetric("Fat", draft.fat, "fat")
-                totalMetric("Carbs", draft.carbs, "carbs")
-                totalMetric("Fibre", draft.fiber, "fiber")
+            let protein = totalMetric("Protein", draft.protein, "protein")
+            let fat = totalMetric("Fat", draft.fat, "fat")
+            let carbs = totalMetric("Carbs", draft.carbs, "carbs")
+            let fibre = totalMetric("Fibre", draft.fiber, "fiber")
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top) { protein; fat; carbs; fibre }
+                Grid(alignment: .topLeading, verticalSpacing: 10) {
+                    GridRow { protein; fat }
+                    GridRow { carbs; fibre }
+                }
+                VStack(alignment: .leading, spacing: 10) { protein; fat; carbs; fibre }
             }
             if let food = draft.food, food.sugars != nil || food.saturatedFat != nil || food.sodium != nil {
                 DisclosureGroup {
@@ -1943,7 +1991,8 @@ private struct FoodEditor<QualityAction: View>: View {
     private func totalMetric(_ label: String, _ value: String, _ field: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.caption2).foregroundStyle(Theme.muted)
-            Text(total(value, field: field) + " g").font(.caption.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            Text(total(value, field: field) + " g").font(.caption.bold()).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 

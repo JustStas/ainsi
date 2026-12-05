@@ -31,7 +31,7 @@ final class RitmUITests: XCTestCase {
     }
 
     private func returnToTop(_ app: XCUIApplication) {
-        for _ in 0..<8 where !app.buttons["overview.date.calendar"].isHittable { app.swipeDown() }
+        for _ in 0..<8 where !app.collectionViews["date.days"].isHittable { app.swipeDown() }
     }
 
     private func tab(_ label: String, in app: XCUIApplication) {
@@ -205,7 +205,7 @@ final class RitmUITests: XCTestCase {
     func testHistoricalDayAndDescriptionSurviveTabChanges() {
         let app = launch()
         tab("Diary", in: app)
-        tap(app.buttons["diary.week.previous"])
+        tap(app.buttons["date.week.previous"])
         tab("Add", in: app)
         enter("Овсянка с бананом", into: app.textFields["scan.note"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
@@ -230,13 +230,13 @@ final class RitmUITests: XCTestCase {
         tab("Overview", in: app)
         XCTAssertTrue(app.staticTexts["overview.today.energy"].label.contains("300"))
         tab("Diary", in: app)
-        tap(app.buttons["diary.week.next"])
+        tap(app.buttons["date.week.next"])
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
     func testChangeDayWhileAddingAndRepeatingAndProtectUnsavedEdits() {
         let app = launch()
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         manualEntry(in: app)
         XCTAssertTrue(app.buttons["food.day"].waitForExistence(timeout: 3))
         let yesterday = app.buttons["food.day"].label
@@ -253,7 +253,7 @@ final class RitmUITests: XCTestCase {
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
-        tap(app.buttons["diary.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertFalse(app.buttons["diary.food"].exists)
         tab("Add", in: app)
         tap(app.buttons["scan.recent"])
@@ -268,7 +268,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(entries.count, 2)
         XCTAssertTrue(entries.allElementsBoundByIndex.contains { $0.label.contains("200") })
-        tap(app.buttons["diary.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
@@ -334,6 +334,11 @@ final class RitmUITests: XCTestCase {
         XCTAssertFalse(incomplete.isSelected)
     }
 
+    private func dayButton(_ offset: Int, in app: XCUIApplication) -> XCUIElement {
+        let day = Calendar(identifier: .gregorian).date(byAdding: .day, value: offset, to: Date())!
+        return app.buttons["date.day." + dayKey(day)]
+    }
+
     private func dayKey(_ date: Date) -> String {
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
@@ -341,56 +346,53 @@ final class RitmUITests: XCTestCase {
 
     func testDateArrowsCalendarSwipesAndToday() {
         let app = launch()
-        let calendar = Calendar(identifier: .gregorian)
-        let today = calendar.startOfDay(for: Date())
-        let yesterday = dayKey(calendar.date(byAdding: .day, value: -1, to: today)!)
-        let lastWeek = dayKey(calendar.date(byAdding: .day, value: -7, to: today)!)
-        let todayKey = dayKey(today)
-        let homeDate = app.buttons["overview.date.calendar"]
-        XCTAssertTrue(homeDate.waitForExistence(timeout: 8))
-        XCTAssertEqual(homeDate.value as? String, todayKey)
-        XCTAssertFalse(app.buttons["overview.date.next"].isEnabled)
-        tap(app.buttons["overview.date.previous"])
-        XCTAssertEqual(homeDate.value as? String, yesterday)
-        tap(app.buttons["overview.date.today"])
-        XCTAssertEqual(homeDate.value as? String, todayKey)
+        let strip = app.collectionViews["date.days"]
+        let today = dayButton(0, in: app)
+        let yesterday = dayButton(-1, in: app)
+        XCTAssertTrue(strip.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["overview.date.today"].exists)
+        XCTAssertFalse(app.buttons["overview.date.calendar"].exists)
+        XCTAssertTrue(today.isSelected)
+        tap(yesterday)
+        XCTAssertTrue(yesterday.isSelected)
 
         tab("Diary", in: app)
-        let diaryDate = app.buttons["diary.calendar"]
-        let strip = app.collectionViews["diary.days"]
         XCTAssertTrue(strip.waitForExistence(timeout: 8))
-        let initial = app.buttons["diary.day." + todayKey]
-        guard initial.isHittable else {
-            XCTFail("The selected date must be visible on the very first visit to Diary")
-            return
-        }
-        XCTAssertEqual(initial.frame.midX, strip.frame.midX, accuracy: 2)
-        tap(app.buttons["diary.week.previous"])
-        XCTAssertEqual(diaryDate.value as? String, lastWeek)
-        tap(app.buttons["diary.week.next"])
-        let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let end = start.withOffset(CGVector(dx: strip.frame.width / 7, dy: 0))
-        start.press(forDuration: 0.09, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
-        XCTAssertEqual(diaryDate.value as? String, yesterday, "A short drag moves one day")
-        strip.swipeRight()
-        let past = diaryDate.value as? String ?? todayKey
-        XCTAssertLessThan(past, yesterday)
+        XCTAssertFalse(app.buttons["diary.calendar"].exists)
+        XCTAssertFalse(app.buttons["diary.date.today"].exists)
+        let panel = app.descendants(matching: .any)["date.week.strip"]
+        // The accessibility container includes the rim's 2.5% optical overscan.
+        XCTAssertEqual(strip.frame.height, panel.frame.height, accuracy: strip.frame.height * 0.03,
+                       "The lens spans the full calendar panel")
+        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertEqual(yesterday.frame.midX, strip.frame.midX, accuracy: 2)
+        XCTAssertEqual(app.buttons.matching(identifier: today.identifier).count, 1)
+        tap(today)
+        tap(app.buttons["date.week.previous"])
+        XCTAssertTrue(dayButton(-7, in: app).isSelected)
+        tap(app.buttons["date.week.next"])
+        XCTAssertTrue(today.isSelected)
         strip.swipeLeft()
-        XCTAssertGreaterThan(diaryDate.value as? String ?? past, past)
-        if app.buttons["diary.date.today"].isEnabled { tap(app.buttons["diary.date.today"]) }
-        XCTAssertEqual(diaryDate.value as? String, todayKey)
-        tap(app.buttons["diary.day." + yesterday])
-        XCTAssertEqual(diaryDate.value as? String, yesterday)
-        tap(app.buttons["diary.date.today"])
-        tap(app.buttons["diary.date.previous"])
-        XCTAssertEqual(diaryDate.value as? String, yesterday)
-        tap(app.buttons["diary.date.today"])
-        XCTAssertEqual(diaryDate.value as? String, todayKey)
-        tap(app.buttons["diary.date.previous"])
-        tap(diaryDate)
-        tap(app.buttons["date.picker.today"])
-        XCTAssertEqual(diaryDate.value as? String, todayKey)
-        XCTAssertFalse(app.buttons["diary.date.next"].isEnabled)
+        XCTAssertTrue(today.isSelected, "The strip cannot select a future date")
+
+        let spacing = today.frame.midX - yesterday.frame.midX
+        let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: spacing, dy: 0))
+        start.press(forDuration: 0.09, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertEqual(yesterday.frame.midX, strip.frame.midX, accuracy: 2)
+        tap(today)
+        strip.swipeRight(velocity: .fast)
+        let selected = strip.buttons.matching(NSPredicate(format: "selected == true")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertEqual(selected.frame.midX, strip.frame.midX, accuracy: 2)
+        let past = selected.identifier
+        let visibleDays = Int(ceil(strip.frame.width / spacing))
+        let dragLimit = Calendar.current.date(byAdding: .day, value: -visibleDays, to: Date())!
+        XCTAssertLessThan(past, "date.day." + dayKey(dragLimit), "A flick coasts farther than a full strip width")
+        tab("Overview", in: app)
+        XCTAssertTrue(app.buttons[past].isSelected)
+        XCTAssertEqual(app.buttons[past].frame.midX, strip.frame.midX, accuracy: 2)
     }
 
     func testOverviewConsumedRemaining() {
@@ -431,9 +433,9 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(app.buttons["overview.weight.log"].exists)
         capture("Remaining summary")
 
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertEqual(remaining.label, "No calorie target")
-        tap(app.buttons["overview.date.today"])
+        tap(dayButton(0, in: app))
         XCTAssertTrue(mode.buttons["Remaining"].isSelected)
         XCTAssertEqual(remaining.label, "1,100 kcal")
         tap(mode.buttons["Consumed"])
@@ -450,7 +452,7 @@ final class RitmUITests: XCTestCase {
         let incomplete = app.buttons["overview.status.incomplete." + yesterday]
         let fast = app.buttons["overview.status.fasting." + yesterday]
         let energy = app.staticTexts["overview.today.energy"]
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertEqual(energy.label, "3,338 kcal")
         tap(incomplete)
         XCTAssertTrue(incomplete.isSelected)
@@ -459,8 +461,8 @@ final class RitmUITests: XCTestCase {
         shot.name = "Incomplete with food"
         shot.lifetime = .keepAlways
         add(shot)
-        tap(app.buttons["overview.date.today"])
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(0, in: app))
+        tap(dayButton(-1, in: app))
         XCTAssertTrue(incomplete.isSelected)
         tap(fast)
         tap(app.buttons["Count as fasting"])
@@ -468,7 +470,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertEqual(energy.label, "0 kcal")
         app.terminate()
         app.launch()
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertTrue(fast.isSelected)
         tab("Diary", in: app)
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 5))
@@ -486,7 +488,7 @@ final class RitmUITests: XCTestCase {
         let fasting = app.buttons["overview.status.fasting." + today]
         reveal(fasting, in: app)
         tap(fasting)
-        for _ in 0..<6 where !app.buttons["overview.date.calendar"].isHittable { app.swipeDown() }
+        returnToTop(app)
         let energy = app.staticTexts["overview.today.energy"]
         XCTAssertTrue(energy.waitForExistence(timeout: 8))
         XCTAssertTrue(energy.label.contains("0"))
@@ -505,15 +507,15 @@ final class RitmUITests: XCTestCase {
         XCTAssertEqual(incomplete.label, "Incomplete")
         XCTAssertTrue(fasting.isEnabled)
         XCTAssertTrue(app.staticTexts["Mark day as"].exists)
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         let yesterday = dayKey(Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
         let pastIncomplete = app.buttons["overview.status.notLogged." + yesterday]
         let pastFasting = app.buttons["overview.status.fasting." + yesterday]
         tap(pastIncomplete)
         XCTAssertTrue(pastIncomplete.isSelected)
-        tap(app.buttons["overview.date.today"])
+        tap(dayButton(0, in: app))
         XCTAssertTrue(incomplete.isSelected)
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertTrue(pastIncomplete.isSelected)
         XCTAssertFalse(pastFasting.isSelected)
         tap(pastFasting)
@@ -526,7 +528,7 @@ final class RitmUITests: XCTestCase {
         tap(pastFasting)
         XCTAssertFalse(pastFasting.isSelected)
         XCTAssertFalse(pastIncomplete.isSelected)
-        tap(app.buttons["overview.date.today"])
+        tap(dayButton(0, in: app))
         XCTAssertTrue(incomplete.isSelected)
     }
 
@@ -962,9 +964,9 @@ final class RitmUITests: XCTestCase {
         XCTAssertLessThan(weight.frame.maxX, food.frame.minX)
         XCTAssertGreaterThanOrEqual(weight.frame.height, 44)
         snapshot(app, "overview-weight-actions")
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertFalse(reminder.exists, "Past days must not prompt for weight")
-        tap(app.buttons["overview.date.today"])
+        tap(dayButton(0, in: app))
         XCTAssertTrue(reminder.waitForExistence(timeout: 8))
         tap(app.buttons["overview.weight.log"])
         XCTAssertEqual(app.buttons["weight.date"].value as? String, dayKey(Date()))
@@ -974,7 +976,7 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(food.waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["overview.date.calendar"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.collectionViews["date.days"].waitForExistence(timeout: 8))
         XCTAssertFalse(reminder.exists, "A saved weigh-in must suppress the reminder after relaunch")
         reveal(app.buttons["weight.add"], in: app)
         XCTAssertTrue(app.staticTexts["81.0 kg"].firstMatch.waitForExistence(timeout: 8))
@@ -1049,15 +1051,15 @@ final class RitmUITests: XCTestCase {
         tap(app.buttons["goal.save"])
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["overview.date.calendar"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.collectionViews["date.days"].waitForExistence(timeout: 8))
         for (field, value) in [("protein", "160"), ("fat", "61"), ("carbs", "220"), ("fiber", "30")] {
             let nutrient = app.descendants(matching: .any)["overview.today." + field]
             XCTAssertTrue(nutrient.label.contains("of " + value + " g"))
             XCTAssertTrue(nutrient.label.contains("0 of "), "An empty day starts at zero")
         }
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertFalse(app.descendants(matching: .any)["overview.today.protein"].exists)
-        tap(app.buttons["overview.date.today"])
+        tap(dayButton(0, in: app))
         XCTAssertTrue(app.descendants(matching: .any)["overview.today.protein"].label.contains("of 160 g"))
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
@@ -1072,7 +1074,7 @@ final class RitmUITests: XCTestCase {
         tap(app.buttons["goal.save"])
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["overview.date.calendar"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.collectionViews["date.days"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.descendants(matching: .any)["overview.today.protein"].label.contains("of 160 g"))
     }
 
@@ -1237,7 +1239,7 @@ final class RitmUITests: XCTestCase {
 
     func testResumePhotoDraftForOriginalDayAndChangeDateBeforeLogging() {
         let app = launch()
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         tap(app.buttons["overview.food"])
         let original = app.buttons["scan.day"].label
         #if targetEnvironment(simulator)
@@ -1272,8 +1274,8 @@ final class RitmUITests: XCTestCase {
         enter("Unfinished dinner", into: app.textFields["scan.note"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         tab("Diary", in: app)
-        tap(app.buttons["diary.date.previous"])
-        let yesterday = app.buttons["diary.calendar"].value as? String
+        tap(dayButton(-1, in: app))
+        XCTAssertTrue(dayButton(-1, in: app).isSelected)
         manualEntry(in: app)
         enter("Lunch", into: app.textFields["food.name"])
         enter("600", into: app.textFields["food.kcal"])
@@ -1287,9 +1289,9 @@ final class RitmUITests: XCTestCase {
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["diary.food"].label.contains("300"))
-        XCTAssertEqual(app.buttons["diary.calendar"].value as? String, dayKey(Date()))
-        tap(app.buttons["diary.date.previous"])
-        XCTAssertEqual(app.buttons["diary.calendar"].value as? String, yesterday)
+        XCTAssertTrue(dayButton(0, in: app).isSelected)
+        tap(dayButton(-1, in: app))
+        XCTAssertTrue(dayButton(-1, in: app).isSelected)
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
@@ -1456,7 +1458,7 @@ extension RitmUITests {
         let food = app.buttons["diary.food"]
         XCTAssertTrue(food.waitForExistence(timeout: 8))
         XCTAssertTrue(food.label.contains("6 pieces"))
-        XCTAssertTrue(app.buttons["diary.day." + dayKey(Date())].isHittable)
+        XCTAssertTrue(dayButton(0, in: app).isHittable)
     }
 
     func testSharedOrderSelectionAndPortionPersistWithoutLoggingUnselectedItems() {
@@ -1701,10 +1703,19 @@ extension RitmUITests {
             let app = layoutApp(["testSummary", "testSwipe"], large: large)
             let suffix = large ? "large" : "default"
             snapshot(app, "overview-" + suffix)
+            let days = app.collectionViews["date.days"]
+            let overview = days.frame
+            func checkFrame(_ frame: CGRect, against expected: CGRect) {
+                XCTAssertEqual(frame.minX, expected.minX, accuracy: 1, suffix)
+                XCTAssertEqual(frame.maxX, expected.maxX, accuracy: 1, suffix)
+                XCTAssertEqual(frame.minY, expected.minY, accuracy: 1, suffix)
+                XCTAssertEqual(frame.maxY, expected.maxY, accuracy: 1, suffix)
+            }
             tab("Diary", in: app)
             let prompt = app.staticTexts["Mark day as"].firstMatch
             XCTAssertTrue(prompt.waitForExistence(timeout: 5))
             snapshot(app, "diary-" + suffix)
+            checkFrame(days.frame, against: overview)
             let title = app.staticTexts["Food log"].firstMatch
             let choice = app.buttons["diary.status.incomplete"]
             let fasting = app.buttons["diary.status.fasting"]
@@ -1713,10 +1724,17 @@ extension RitmUITests {
             XCTAssertLessThanOrEqual(fasting.frame.maxX, app.frame.maxX - 30)
             XCTAssertFalse(choice.frame.intersects(fasting.frame))
             XCTAssertFalse(prompt.frame.intersects(choice.frame))
-            tap(app.buttons["diary.date.previous"])
+            tap(dayButton(-1, in: app))
             snapshot(app, "empty-" + suffix)
-            tap(app.buttons["diary.calendar"])
-            XCTAssertTrue(app.buttons["date.picker.today"].waitForExistence(timeout: 4))
+            checkFrame(days.frame, against: overview)
+            XCTAssertTrue(dayButton(-1, in: app).isSelected)
+            tab("Quality", in: app)
+            snapshot(app, "quality-" + suffix)
+            let period = app.descendants(matching: .any)["quality.period"]
+            checkFrame(period.frame, against: overview.insetBy(dx: -44, dy: 0))
+            tab("Overview", in: app)
+            XCTAssertTrue(dayButton(-1, in: app).isSelected)
+            checkFrame(days.frame, against: overview)
             snapshot(app, "calendar-" + suffix)
             app.terminate()
         }
@@ -1772,7 +1790,14 @@ extension RitmUITests {
         XCTAssertTrue(action.waitForExistence(timeout: 5))
         let keyboard = app.keyboards.firstMatch
         let boundary = keyboard.exists ? keyboard.frame.minY : app.frame.height
-        for _ in 0..<6 where !action.isHittable || action.frame.maxY > boundary + 1 {
+        // Long names and large text can put the footer many viewports away.
+        // Stop at the end of the scroll range and still require full clearance.
+        var previousY: CGFloat?
+        for _ in 0..<16 {
+            let y = action.frame.maxY
+            if action.isHittable && y <= boundary + 1 { break }
+            if let previousY, abs(previousY - y) < 1 { break }
+            previousY = y
             let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 18, dy: boundary * 0.8))
             start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -boundary * 0.5)))
         }
@@ -1787,12 +1812,14 @@ extension RitmUITests {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["RITM_LAYOUT"] == "1")
         continueAfterFailure = false
         let app = layoutApp(["testLongMeal"])
-        let date = app.buttons["overview.date.calendar"]
-        XCTAssertTrue(date.waitForExistence(timeout: 8))
+        let strip = app.collectionViews["date.days"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 8))
         snapshot(app, "long-overview")
-        let today = app.buttons["overview.date.today"]
-        XCTAssertGreaterThanOrEqual(date.frame.width, 90)
-        XCTAssertLessThanOrEqual(today.frame.maxX, app.frame.maxX - 14)
+        let today = dayButton(0, in: app)
+        XCTAssertTrue(today.isHittable)
+        XCTAssertGreaterThanOrEqual(today.frame.width, 44)
+        XCTAssertEqual(today.frame.midX, strip.frame.midX, accuracy: 2)
+        XCTAssertLessThanOrEqual(strip.frame.maxX, app.frame.maxX - 14)
         tab("Diary", in: app)
         snapshot(app, "long-diary")
         let entry = app.buttons.matching(identifier: "diary.food").firstMatch
@@ -1897,13 +1924,13 @@ extension RitmUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testBarcode", "YES"]
         app.launch()
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         tab("Add", in: app)
         let old = app.buttons["scan.day"].label
         enter("Pending breakfast", into: app.textFields["scan.note"])
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         tab("Diary", in: app)
-        tap(app.buttons["diary.date.next"])
+        tap(dayButton(0, in: app))
         tab("Add", in: app)
         let today = app.buttons["scan.day"].label
         XCTAssertNotEqual(old,today)
@@ -2050,7 +2077,7 @@ extension RitmUITests {
     func testCopyYesterdayToToday() {
         continueAfterFailure = false
         let app = layoutApp(["testRecordedYesterday"])
-        tap(app.buttons["overview.date.previous"])
+        tap(dayButton(-1, in: app))
         tab("Diary", in: app)
         let row = app.buttons["diary.food"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -2064,10 +2091,10 @@ extension RitmUITests {
         tap(half)
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["food.save"].waitForNonExistence(timeout: 6))
-        XCTAssertEqual(app.buttons["diary.calendar"].value as? String, dayKey(Date()))
+        XCTAssertTrue(dayButton(0, in: app).isSelected)
         XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 1)
         XCTAssertTrue(row.label.replacingOccurrences(of: ",", with: "").contains("1669"), row.label)
-        tap(app.buttons["diary.date.previous"])
+        tap(dayButton(-1, in: app))
         XCTAssertEqual(row.label, original)
     }
 
@@ -2175,13 +2202,13 @@ extension RitmUITests {
         XCTAssertTrue(day.waitForExistence(timeout: 5))
         let today = day.label
         tab("Diary", in: app)
-        tap(app.buttons["diary.week.previous"])
+        tap(app.buttons["date.week.previous"])
         tab("Quality", in: app)
         tap(app.buttons["quality.add"])
         XCTAssertTrue(day.waitForExistence(timeout: 5))
         XCTAssertEqual(day.label, today)
         tab("Diary", in: app)
-        tap(app.buttons["diary.week.previous"])
+        tap(app.buttons["date.week.previous"])
         tab("Add", in: app)
         enter("Lunch", into: app.textFields["scan.note"])
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
@@ -2304,6 +2331,7 @@ extension RitmUITests {
         XCTAssertTrue(save.label.contains("3 of 3"))
         XCTAssertTrue(save.label.contains("540 kcal"))
         XCTAssertFalse(app.buttons["scan.stop"].exists)
+        XCTAssertFalse(app.staticTexts["scan.stage"].exists)
         XCTAssertTrue(app.buttons.matching(identifier: "food.details").firstMatch.label.contains("Sourdough"))
     }
 
@@ -2325,6 +2353,9 @@ extension RitmUITests {
             tap(app.buttons["scan.analyze"])
             let stop = app.buttons["scan.stop"]
             XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            if edge.dx == 0.05 {
+                snapshot(app, "Analysis placeholder")
+            }
             XCTAssertGreaterThanOrEqual(stop.frame.width, 44)
             XCTAssertGreaterThanOrEqual(stop.frame.height, 44)
             stop.coordinate(withNormalizedOffset: edge).tap()

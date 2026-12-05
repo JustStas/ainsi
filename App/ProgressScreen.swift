@@ -95,7 +95,6 @@ struct ProgressScreen: View {
 }
 
 private struct WeightGraph: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
     let history: WeightHistory
     let goalWeight: Double?
     let end: Date
@@ -116,7 +115,8 @@ private struct WeightGraph: View {
             RuleMark(x: .value("Selected day", end))
                 .foregroundStyle(Theme.accent.opacity(0.3))
                 .lineStyle(StrokeStyle(lineWidth: 1.5))
-                .annotation(position: .top, alignment: .trailing) {
+                .annotation(position: .top, alignment: .trailing,
+                            overflowResolution: .init(x: .fit(to: .chart))) {
                     Text(marker)
                         .font(.caption2.bold()).foregroundStyle(Theme.hero)
                         .padding(.horizontal, 7).padding(.vertical, 3)
@@ -179,12 +179,12 @@ private struct WeightGraph: View {
         .padding(.top, 16)
         .accessibilityLabel("Weight history: 7-day moving average and weigh-ins. The vertical line marks " + (isToday ? "today, " : "") + shortDate(Day.key(end)))
         .accessibilityIdentifier("weight.chart")
-        let keyLayout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 14))
-        keyLayout {
+        CardPair(alignment: .center) {
             HStack(spacing: 5) {
                 Circle().fill(Theme.muted.opacity(0.65)).frame(width: 6, height: 6)
                 Text("Weigh-ins")
             }
+        } trailing: {
             HStack(spacing: 5) {
                 Rectangle().fill(Theme.accent).frame(width: 18, height: 2)
                 Text("7-day average")
