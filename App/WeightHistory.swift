@@ -335,6 +335,7 @@ private struct ForecastTouchSurface: UIViewRepresentable {
 }
 
 struct WeightForecastView<GoalField: View>: View {
+    @Environment(\.ritmTheme) private var theme
     let today: String
     let weight: Double?
     let maintenance: Double?
@@ -372,7 +373,7 @@ struct WeightForecastView<GoalField: View>: View {
                         .font(.subheadline.weight(.medium))
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain).foregroundStyle(theme.accent)
                     .accessibilityLabel("Plan settings")
                     .accessibilityValue(showPlan ? "Expanded" : "Collapsed")
                     .accessibilityIdentifier("goal.settings")
@@ -382,14 +383,14 @@ struct WeightForecastView<GoalField: View>: View {
                         Image(systemName: showDetails ? "info.circle.fill" : "info.circle")
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain).foregroundStyle(theme.accent)
                     .accessibilityLabel("How the forecast works")
                     .accessibilityValue(showDetails ? "Expanded" : "Collapsed")
                 }
             }
             if showDetails {
                 Text("Plan adjusts calories each week to maintain your chosen pace. Fixed intake uses [Chow and Hall’s model](https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/) to project weight at constant calories and activity. The grey line has its own calorie scale.")
-                    .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    .font(.footnote).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             let plan = GoalTimeline(weight: weight, goal: goal, direction: direction, pace: pace)
             let weekly = series(forecast, plan: plan, planned: true)
@@ -409,23 +410,23 @@ struct WeightForecastView<GoalField: View>: View {
             if let forecast, let display = isPlan ? weekly : fixed {
                 if !isPlan && forecast.outcome == .shortTerm {
                     Text("At over 1% body weight change per week, forecasts beyond seven days are unreliable.")
-                        .font(.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                        .font(.footnote).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("forecast.warning")
                 }
                 graph(display, forecast: forecast, isPlan: isPlan)
                 if plan != nil && weekly == nil {
                     Text("Weekly steps exceed the calorie or adjustment limits. Try a slower pace.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }
             } else {
-                Text(missingMessage).font(.footnote).foregroundStyle(Theme.muted)
+                Text(missingMessage).font(.footnote).foregroundStyle(theme.muted)
             }
             // Keep the goal field mounted while an incomplete input changes the forecast.
             if direction != .maintain {
                 goalField()
             }
         }
-        .foregroundStyle(Theme.ink)
+        .foregroundStyle(theme.ink)
         .onChange(of: calories) { _, _ in planned = false; inspectedDay = nil }
         .onChange(of: [weight, goal, maintenance, pace]) { _, _ in inspectedDay = nil }
     }
@@ -488,11 +489,11 @@ struct WeightForecastView<GoalField: View>: View {
                 content()
             }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(selected ? Theme.accent : Theme.ink)
+                .foregroundStyle(selected ? theme.accent : theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
                 .padding(.horizontal, 10).padding(.vertical, 2)
-                .background(Theme.accent.opacity(selected ? 0.11 : 0.035),
+                .background(theme.accent.opacity(selected ? 0.11 : 0.035),
                             in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(Rectangle())
         }
@@ -522,13 +523,13 @@ struct WeightForecastView<GoalField: View>: View {
             endpoints(series, isPlan: isPlan)
             if inspectedDay != nil {
                 HStack(spacing: 4) {
-                    Text(reading).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.ink)
+                    Text(reading).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("forecast.reading")
                     Button { inspectedDay = nil } label: {
                         Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
                     }
-                    .buttonStyle(.plain).foregroundStyle(Theme.muted)
+                    .buttonStyle(.plain).foregroundStyle(theme.muted)
                     .accessibilityLabel("Clear selected day")
                     .accessibilityIdentifier("forecast.clear")
                 }
@@ -549,11 +550,11 @@ struct WeightForecastView<GoalField: View>: View {
             }
             CardPair(spacing: 2) {
                 HStack(spacing: 5) {
-                    Capsule().fill(Theme.accent).frame(width: 18, height: 3).accessibilityHidden(true)
+                    Capsule().fill(theme.accent).frame(width: 18, height: 3).accessibilityHidden(true)
                     Text("Weight")
                 }
             } trailing: {
-                Text(kg(0) + " → " + kg(last) + " kg").foregroundStyle(Theme.ink)
+                Text(kg(0) + " → " + kg(last) + " kg").foregroundStyle(theme.ink)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("forecast.weightEndpoints")
@@ -563,18 +564,18 @@ struct WeightForecastView<GoalField: View>: View {
                         p.move(to: CGPoint(x: 0, y: 1))
                         p.addLine(to: CGPoint(x: 18, y: 1))
                     }
-                    .stroke(Theme.muted, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    .stroke(theme.muted, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
                     .frame(width: 18, height: 2).accessibilityHidden(true)
                     Text(isPlan ? "Weekly steps" : "Fixed intake")
                 }
             } trailing: {
                 Text(String(series.kcal(at: 0)) + " → " + String(series.kcal(at: last)) + " kcal/day")
-                    .foregroundStyle(Theme.ink)
+                    .foregroundStyle(theme.ink)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("forecast.energyEndpoints")
         }
-        .font(.caption).monospacedDigit().foregroundStyle(Theme.muted)
+        .font(.caption).monospacedDigit().foregroundStyle(theme.muted)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -611,7 +612,7 @@ struct WeightForecastView<GoalField: View>: View {
         fill.addLine(to: CGPoint(x: x(last), y: size.height))
         fill.addLine(to: CGPoint(x: x(0), y: size.height))
         fill.closeSubpath()
-        context.fill(fill, with: .linearGradient(Gradient(colors: [Theme.lime.opacity(0.62), Theme.lime.opacity(0.02)]),
+        context.fill(fill, with: .linearGradient(Gradient(colors: [theme.lime.opacity(0.62), theme.lime.opacity(0.02)]),
                                                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
         var energy = Path()
         var y = energyY(0)
@@ -628,25 +629,25 @@ struct WeightForecastView<GoalField: View>: View {
         energy.addLine(to: CGPoint(x: x(last), y: y))
         context.stroke(energy, with: .color(.gray.opacity(0.72)),
                        style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [4, 3.5]))
-        context.stroke(curve, with: .color(Theme.accent), lineWidth: 2.5)
-        dot(weightPoint(0), 3.5, Theme.accent)
+        context.stroke(curve, with: .color(theme.accent), lineWidth: 2.5)
+        dot(weightPoint(0), 3.5, theme.accent)
         let goalDay: Int?
         if isPlan { goalDay = last } else if case .crossing(let d) = forecast.outcome { goalDay = d } else { goalDay = nil }
-        dot(weightPoint(last), 3.5, Theme.accent)
+        dot(weightPoint(last), 3.5, theme.accent)
         if let goalDay {
-            dot(weightPoint(goalDay), 5, Theme.accent)
-            dot(weightPoint(goalDay), 3, Theme.lime)
+            dot(weightPoint(goalDay), 5, theme.accent)
+            dot(weightPoint(goalDay), 3, theme.lime)
         }
         if inspectedDay != nil {
             var cursor = Path()
             cursor.move(to: CGPoint(x: x(day), y: 0))
             cursor.addLine(to: CGPoint(x: x(day), y: size.height))
-            context.stroke(cursor, with: .color(Theme.ink.opacity(0.35)), lineWidth: 1)
+            context.stroke(cursor, with: .color(theme.ink.opacity(0.35)), lineWidth: 1)
             let kcalPoint = CGPoint(x: x(day), y: energyY(day))
             dot(kcalPoint, 5.5, .white)
             dot(kcalPoint, 4, .gray)
             dot(weightPoint(day), 6, .white)
-            dot(weightPoint(day), 4.5, Theme.accent)
+            dot(weightPoint(day), 4.5, theme.accent)
         }
     }
 }

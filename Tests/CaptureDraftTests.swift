@@ -57,6 +57,15 @@ final class CaptureDraftTests: XCTestCase {
         XCTAssertEqual(session.destination(for: "2026-12-02"), "2026-12-02")
     }
 
+    func testCountryStaysWithDraftUntilItIsEmpty() {
+        var session = CaptureSession()
+        XCTAssertNil(session.draftCountry)
+        session.record(CaptureDraft(day: "2026-12-01", note: "Dinner", country: "GB"))
+        XCTAssertEqual(session.draftCountry, "GB")
+        session.record(CaptureDraft(day: "2026-12-01"))
+        XCTAssertNil(session.draftCountry)
+    }
+
     func testBarcodeLabelDraftIsIsolatedAndRejectsUntrustedCode() throws {
         let label = try store.label(for: "4006381333931")
         defer { try? label.clear() }

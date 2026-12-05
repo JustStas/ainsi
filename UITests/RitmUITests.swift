@@ -534,7 +534,8 @@ final class RitmUITests: XCTestCase {
 
     func testHealthSettingsAreOptIn() {
         let app = launch()
-        tap(app.buttons["diary.health"])
+        tap(app.buttons["settings.open"])
+        tap(app.buttons["settings.health"])
         XCTAssertTrue(app.switches["health.readWeight"].waitForExistence(timeout: 8))
         let backupNotice = app.staticTexts["health.backupNotice"]
         for _ in 0..<4 where !backupNotice.exists { app.swipeUp() }
@@ -549,7 +550,78 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(app.switches["health.writeNutrition"].exists)
         XCTAssertFalse(app.buttons["health.sync"].exists)
         tap(app.buttons["health.close"])
+        tap(app.buttons["settings.close"])
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+    }
+
+    func testThemeGalleryAppliesOnlyConfirmedSelectionAndSurvivesRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testThemeDefaults", UUID().uuidString]
+        app.launch()
+
+        func expectPreview(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+            let selection = app.staticTexts["settings.theme.selection"]
+            XCTAssertTrue(selection.waitForExistence(timeout: 8), file: file, line: line)
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", name), object: selection)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed,
+                           "Expected \(name), found \(selection.label).", file: file, line: line)
+        }
+
+        let row = app.buttons["settings.theme"]
+        let galleryBar = app.navigationBars["Theme"]
+        let apply = galleryBar.buttons["settings.theme.apply"]
+        let back = galleryBar.buttons.matching(NSPredicate(format: "identifier != %@", "settings.theme.apply")).firstMatch
+        let carousel = app.descendants(matching: .any)["settings.theme.carousel"].firstMatch
+
+        func expectAppliedTheme(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(row.waitForExistence(timeout: 8), file: file, line: line)
+            XCTAssertTrue(row.label.contains(name) || row.value as? String == name || row.staticTexts[name].exists,
+                          "Expected \(name) as the applied theme in Settings.", file: file, line: line)
+        }
+
+        tap(app.buttons["settings.open"])
+        XCTAssertTrue(app.buttons["settings.health"].exists)
+        XCTAssertTrue(app.buttons["settings.account"].exists)
+        tap(row)
+        expectPreview("Emerald")
+        XCTAssertTrue(apply.waitForExistence(timeout: 8))
+        XCTAssertFalse(apply.isEnabled)
+        XCTAssertTrue(carousel.waitForExistence(timeout: 8))
+        carousel.swipeLeft()
+        expectPreview("Graphite")
+        XCTAssertTrue(apply.isEnabled)
+        snapshot(app, "theme-graphite-preview")
+        tap(back)
+        expectAppliedTheme("Emerald")
+
+        tap(row)
+        expectPreview("Emerald")
+        tap(app.buttons["settings.theme.next"])
+        expectPreview("Graphite")
+        tap(apply)
+        let applied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == NO"), object: apply)
+        XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: 8), .completed)
+        expectPreview("Graphite")
+        tap(back)
+        expectAppliedTheme("Graphite")
+
+        app.terminate()
+        app.launch()
+        tab("Diary", in: app)
+        snapshot(app, "diary-graphite")
+        tap(app.buttons["settings.open"])
+        tap(row)
+        expectPreview("Graphite")
+        carousel.swipeRight()
+        expectPreview("Emerald")
+        tap(back)
+        expectAppliedTheme("Graphite")
+        tap(app.buttons["settings.close"])
+        let diary = app.tabBars.buttons["Diary"]
+        XCTAssertTrue(diary.waitForExistence(timeout: 8))
+        XCTAssertTrue(diary.isSelected)
+        XCTAssertTrue(app.navigationBars["Diary"].exists)
     }
 
     private func scrollToMacros(_ app: XCUIApplication) {
@@ -1744,12 +1816,15 @@ extension RitmUITests {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["RITM_LAYOUT"] == "1")
         let large = ProcessInfo.processInfo.environment["RITM_LARGE"] == "1"
         let app = layoutApp(["testQuality"], large: large)
-        tap(app.buttons["diary.health"])
+        tap(app.buttons["settings.open"])
+        snapshot(app,"settings")
+        tap(app.buttons["settings.health"])
         snapshot(app,"health")
         tap(app.buttons["health.close"])
-        tap(app.buttons["diary.login"])
+        tap(app.buttons["settings.account"])
         snapshot(app,"account")
         tap(app.buttons["Done"])
+        tap(app.buttons["settings.close"])
         tab("Quality", in: app)
         snapshot(app,"quality")
         app.swipeUp()
@@ -1919,6 +1994,59 @@ extension RitmUITests {
     }
 }
 extension RitmUITests {
+    func testResumingMealKeepsItsCountryAndThePreferredCountry() {
+        let app = launch()
+        let preferredCountry = app.buttons["settings.country"]
+        let note = app.textFields["scan.note"]
+        let draftCountry = app.buttons["scan.country"]
+
+        func chooseCountry(_ name: String, code: String) {
+            for _ in 0..<4 where !preferredCountry.isHittable { app.swipeUp() }
+            tap(preferredCountry)
+            let search = app.searchFields.firstMatch
+            if !search.isHittable { app.swipeDown() }
+            enter(name, into: search)
+            let country = app.buttons.matching(NSPredicate(
+                format: "label == %@ OR (label BEGINSWITH %@ AND label ENDSWITH %@)", name, name, code
+            )).firstMatch
+            tap(country)
+        }
+
+        func expectCountry(_ name: String, in row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(row.waitForExistence(timeout: 8), file: file, line: line)
+            XCTAssertTrue(row.label.contains(name) || (row.value as? String) == name || row.staticTexts[name].exists,
+                          "Expected \(name) in \(row.identifier).", file: file, line: line)
+        }
+
+        tap(app.buttons["settings.open"])
+        chooseCountry("United Kingdom", code: "GB")
+        tap(app.buttons["settings.close"])
+        tab("Add", in: app)
+        enter("Pending breakfast", into: note)
+        if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
+        app.terminate()
+        app.launch()
+
+        tap(app.buttons["settings.open"])
+        chooseCountry("United States", code: "US")
+        expectCountry("United States", in: preferredCountry)
+        tap(app.buttons["settings.close"])
+        tab("Add", in: app)
+        tap(app.buttons["scan.resume"])
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+        XCTAssertEqual(note.value as? String, "Pending breakfast")
+        let restaurant = app.buttons["scan.restaurantOptions"]
+        reveal(restaurant, in: app)
+        tap(restaurant)
+        reveal(draftCountry, in: app)
+        expectCountry("United Kingdom", in: draftCountry)
+
+        tab("Diary", in: app)
+        tap(app.buttons["settings.open"])
+        expectCountry("United States", in: preferredCountry)
+        chooseCountry("United Kingdom", code: "GB")
+    }
+
     func testDraftDateUnifiesBarcodeManualAndReturn() {
         continueAfterFailure = false
         let app = XCUIApplication()

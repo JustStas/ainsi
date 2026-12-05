@@ -14,6 +14,7 @@ private func reviewDecision(_ decision: WeeklyReviewDecision) -> String {
 }
 
 struct ReviewReminder: View {
+    @Environment(\.ritmTheme) private var theme
     let today: String
     @State private var reviewing = false
 
@@ -25,13 +26,14 @@ struct ReviewReminder: View {
             .accessibilityIdentifier("weekly.open")
         .sheet(isPresented: $reviewing) {
             NavigationStack { WeeklyReview(today: today, intent: .review) }
-                .tint(Theme.accent)
+                .tint(theme.accent)
                 .environment(\.locale, weeklyLocale)
         }
     }
 }
 
 struct ProgrammeCard: View {
+    @Environment(\.ritmTheme) private var theme
     @EnvironmentObject private var store: Diary
     @State private var editing = false
     let today: String
@@ -56,12 +58,12 @@ struct ProgrammeCard: View {
                 } trailing: {
                     if let delta = summary.balance {
                         Text(delta == 0 ? "Maintenance" : "\(abs(delta)) kcal " + (delta < 0 ? "deficit" : "surplus"))
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent)
                             .accessibilityIdentifier("goal.summary.balance")
                     }
                 }
             } else {
-                Text("Set a daily calorie target").font(.subheadline).foregroundStyle(Theme.muted)
+                Text("Set a daily calorie target").font(.subheadline).foregroundStyle(theme.muted)
             }
             if settings.goal != .maintain, let goal = settings.goalWeight {
                 CardPair(spacing: 4) {
@@ -71,30 +73,30 @@ struct ProgrammeCard: View {
                 } trailing: {
                     if let day = summary.goalDay {
                         Text("Plan · " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(weeklyLocale)))
-                            .font(.subheadline).foregroundStyle(Theme.muted)
+                            .font(.subheadline).foregroundStyle(theme.muted)
                             .accessibilityIdentifier("goal.summary.date")
                     }
                 }
                 if summary.reached {
                     Text("Based on your 7-day average. Your saved calories stay in place until you change them.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 } else if let manual = summary.manualStart {
                     Text("Planning from " + PortionUnit.format(manual) + " kg. Progress uses recorded weigh-ins.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }
                 if summary.planLimited {
                     Text("No plan date at this pace. Weekly targets would exceed the calorie limits.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }
             } else if settings.goal != .maintain || summary.balance != 0 {
                 Text(settings.goal == .maintain ? "Maintain weight" : settings.goal == .lose ? "Lose weight" : "Gain weight")
-                    .font(.subheadline).foregroundStyle(Theme.muted)
+                    .font(.subheadline).foregroundStyle(theme.muted)
             }
         }
         .panel()
         .sheet(isPresented: $editing) {
             NavigationStack { WeeklyReview(today: today, intent: .goal) }
-                .tint(Theme.accent)
+                .tint(theme.accent)
                 .environment(\.locale, weeklyLocale)
         }
     }
@@ -164,6 +166,7 @@ private struct ReviewDismissalProtection: ViewModifier {
 }
 
 struct WeeklyReview: View {
+    @Environment(\.ritmTheme) private var theme
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
     @State private var proposal: WeeklyProposal?
@@ -341,7 +344,7 @@ struct WeeklyReview: View {
                             let old = proposal.current.calories.map(String.init) ?? "Unset"
                             let new = daily.map(String.init) ?? "Unset"
                             Text("\(old) → \(new) kcal · \(proposal.nutritionDays) logged days")
-                                .font(.subheadline.weight(.medium)).foregroundStyle(Theme.muted)
+                                .font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("weekly.change")
                         }
@@ -355,10 +358,10 @@ struct WeeklyReview: View {
                             }
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Additional").font(.title3.bold())
-                            nutrient(.fiber, title: "Fibre", color: Theme.accent, text: $fiber)
+                            nutrient(.fiber, title: "Fibre", color: theme.accent, text: $fiber)
                         }.panel()
                         Text("Targets apply from today.")
-                            .font(.footnote).foregroundStyle(Theme.muted)
+                            .font(.footnote).foregroundStyle(theme.muted)
                     }.padding(.horizontal, 16).padding(.vertical, 10)
                 }
             }
@@ -373,8 +376,8 @@ struct WeeklyReview: View {
                 }
             }
         }
-        .background(Theme.bg)
-        .foregroundStyle(Theme.ink)
+        .background(theme.bg)
+        .foregroundStyle(theme.ink)
         .navigationTitle(intent == .goal ? "Edit goal" : intent == .macros ? "Macro targets" : "Weekly review")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -543,13 +546,13 @@ struct WeeklyReview: View {
                     .frame(width: typeSize.isAccessibilitySize ? nil : calorieFieldWidth)
                     .minimumScaleFactor(0.75)
                     .accessibilityLabel("Daily calories").accessibilityIdentifier(prefix + ".calories")
-                    Text("kcal/day").font(.subheadline).foregroundStyle(Theme.muted)
+                    Text("kcal/day").font(.subheadline).foregroundStyle(theme.muted)
                 }
                 if let daily, let maintenance {
                     if !stackBalance { Spacer(minLength: 0) }
                     let delta = daily - Int(maintenance.rounded())
                     Text(delta == 0 ? "Maintenance" : "\(abs(delta)) " + (delta > 0 ? "surplus" : "deficit"))
-                        .font(.subheadline.bold()).foregroundStyle(Theme.accent)
+                        .font(.subheadline.bold()).foregroundStyle(theme.accent)
                         .accessibilityIdentifier("targets.balance")
                 }
             }.monospacedDigit()
@@ -582,7 +585,7 @@ struct WeeklyReview: View {
                             }
                         }
                     } else { limits }
-                }.font(.caption).foregroundStyle(Theme.muted)
+                }.font(.caption).foregroundStyle(theme.muted)
             }
             if !validCalories { Text("Enter 1,500–5,000 kcal or clear the field.").font(.footnote).foregroundStyle(.red) }
             WeightForecastView(today: today, weight: direction == .maintain ? proposal.referenceKg : startKg,
@@ -696,7 +699,7 @@ struct WeeklyReview: View {
     private func equationField(_ field: Field, _ label: String, _ description: String,
                                _ text: String, set: @escaping (String) -> Void) -> some View {
         VStack(spacing: 2) {
-            Text(label).font(.caption2.weight(.medium)).foregroundStyle(Theme.muted)
+            Text(label).font(.caption2.weight(.medium)).foregroundStyle(theme.muted)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
             TextField(field == .weeks && intakePace != nil ? "—" : "Set", text: Binding(get: { text }, set: { input in
                 // Focusing a rounded value can write the displayed string back to the binding.
@@ -708,8 +711,8 @@ struct WeeklyReview: View {
                 .accessibilityLabel(description).accessibilityIdentifier("goal." + field.rawValue)
         }
         .frame(maxWidth: .infinity, minHeight: 50)
-        .background(Theme.accent.opacity(field == .weight ? 0.13 : 0.06), in: RoundedRectangle(cornerRadius: 12))
-        .overlay { if editingField == field { RoundedRectangle(cornerRadius: 12).stroke(Theme.accent, lineWidth: 1.5) } }
+        .background(theme.accent.opacity(field == .weight ? 0.13 : 0.06), in: RoundedRectangle(cornerRadius: 12))
+        .overlay { if editingField == field { RoundedRectangle(cornerRadius: 12).stroke(theme.accent, lineWidth: 1.5) } }
         .contentShape(Rectangle()).onTapGesture { editingField = field }
         .id(field)
     }
@@ -752,14 +755,14 @@ struct WeeklyReview: View {
             }
             if let intakePace, intakePace.direction == direction, intakePace.planRate(for: direction) == nil, equationError == nil {
                 Text("This pace is outside your plan’s range.")
-                    .font(.footnote).foregroundStyle(Theme.muted)
+                    .font(.footnote).foregroundStyle(theme.muted)
             }
             if planningWeight != nil {
                 targetRow {
-                    Text("Planning weight only. Progress uses your 7-day average.").foregroundStyle(Theme.muted)
+                    Text("Planning weight only. Progress uses your 7-day average.").foregroundStyle(theme.muted)
                     if typeSize < .xxLarge { Spacer(minLength: 4) }
                     Button("Reset") { updateEndpoint(.start, PortionUnit.format(proposal?.referenceKg)) }
-                        .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain).foregroundStyle(theme.accent)
                 }.font(.footnote)
             }
         }
@@ -893,7 +896,7 @@ struct WeeklyReview: View {
                 Text("Macros").font(.title3.bold())
                 Spacer()
                 if selected == nil, !protein.value.isEmpty || !fat.isEmpty || !carbs.isEmpty {
-                    Text("Custom").font(.caption.bold()).foregroundStyle(Theme.muted)
+                    Text("Custom").font(.caption.bold()).foregroundStyle(theme.muted)
                 }
             }
             if let daily {
@@ -905,12 +908,12 @@ struct WeeklyReview: View {
                     let names = [(.protein as MacroLever, "protein"), (.fat, "fat"), (.carbs, "carbs")]
                         .filter { locked.contains($0.0) }.map { $0.1 }.joined(separator: " and ")
                     Text(locked.count >= 2 ? "Unlock one of the locked macros (\(names)) to adjust the sliders." : "Unlock \(names) to extend the other sliders’ range.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 } else if protein.value.isEmpty && fat.isEmpty && carbs.isEmpty {
-                    Text("Choose a preset or enter grams below.").font(.footnote).foregroundStyle(Theme.muted)
+                    Text("Choose a preset or enter grams below.").font(.footnote).foregroundStyle(theme.muted)
                 } else if locked.isEmpty, selected == .balanced, proteinBasis == nil {
                     Text(proposal.referenceKg == nil ? "Log your weight for a protein target in g/kg." : "Protein set to 20% to stay within the recommended range.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }
             } else if let idea = MacroSuggestion(calories: nil, kg: proposal.referenceKg) {
                 Button("Use 1.6 g/kg · " + PortionUnit.macroGrams(idea.protein) + " g protein") {
@@ -918,15 +921,15 @@ struct WeeklyReview: View {
                     savedBasis = idea.basis
                     protein = ProteinTargetInput(grams: idea.protein)
                 }.font(.subheadline.bold()).ritmActionStyle().disabled(locked.contains(.protein))
-                Text("Set calories to use presets.").font(.footnote).foregroundStyle(Theme.muted)
+                Text("Set calories to use presets.").font(.footnote).foregroundStyle(theme.muted)
             } else {
-                Text("Set calories to use presets.").font(.footnote).foregroundStyle(Theme.muted)
+                Text("Set calories to use presets.").font(.footnote).foregroundStyle(theme.muted)
             }
-            nutrient(.protein, title: "Protein", color: Theme.accent, text: $protein.value)
+            nutrient(.protein, title: "Protein", color: theme.accent, text: $protein.value)
             Divider()
-            nutrient(.fat, title: "Fat", color: Theme.fat, text: $fat)
+            nutrient(.fat, title: "Fat", color: Color("Fat"), text: $fat)
             Divider()
-            nutrient(.carbs, title: "Carbs", color: Theme.carbs, text: $carbs)
+            nutrient(.carbs, title: "Carbs", color: Color("Carbs"), text: $carbs)
             if !validMacros {
                 Text(perKg && proteinBasis == nil ? "Log a recent weight or switch to grams and enter a daily amount." : "Use 0–1,000 g or clear the field.")
                     .foregroundStyle(.red).font(.footnote)
@@ -938,7 +941,7 @@ struct WeeklyReview: View {
                         Text("Energy from macros")
                     } trailing: {
                         Text("\(total) kcal").bold()
-                    }.font(.subheadline).foregroundStyle(Theme.muted)
+                    }.font(.subheadline).foregroundStyle(theme.muted)
                 }
                 if let daily, abs(daily - total) > 1 {
                     if let fit = fit(m, at: daily), fit != m {
@@ -963,8 +966,8 @@ struct WeeklyReview: View {
             } label: {
                 Text(choice.title).font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 10).frame(minHeight: 44)
-                    .foregroundStyle(selected == choice ? Color.white : Theme.accent)
-                    .background(selected == choice ? Theme.hero : Theme.bg, in: Capsule())
+                    .foregroundStyle(selected == choice ? theme.heroInk : theme.accent)
+                    .background(selected == choice ? theme.hero : theme.bg, in: Capsule())
             }.buttonStyle(.plain)
             .disabled(locked.count >= 2)
             .accessibilityAddTraits(selected == choice ? .isSelected : [])
@@ -999,7 +1002,7 @@ struct WeeklyReview: View {
                         } label: {
                             Image(systemName: pinned ? "lock.fill" : "lock.open")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(pinned ? Theme.accent : Theme.muted)
+                                .foregroundStyle(pinned ? theme.accent : theme.muted)
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).disabled(amount == nil && !pinned)
@@ -1042,14 +1045,14 @@ struct WeeklyReview: View {
                         .accessibilityIdentifier("weekly.protein.unit")
                     } else {
                         HStack(spacing: 3) {
-                            Text("g").font(.subheadline).foregroundStyle(Theme.muted)
+                            Text("g").font(.subheadline).foregroundStyle(theme.muted)
                             Image(systemName: "chevron.up.chevron.down").font(.caption2).hidden()
                         }.frame(minWidth: 44)
                     }
                 }
             }
             if let secondary {
-                Text(secondary).font(.subheadline).monospacedDigit().foregroundStyle(Theme.muted)
+                Text(secondary).font(.subheadline).monospacedDigit().foregroundStyle(theme.muted)
                     .accessibilityIdentifier(prefix + "." + field.rawValue + ".reference")
             }
             GuidedSlider(value: Binding(get: { min(maxValue, amount ?? 0) },
@@ -1172,7 +1175,7 @@ struct WeeklyReview: View {
                         .disabled(!validCalories || !validMacros || hasEdits)
                     }
                     Text("Mark these days before editing targets.")
-                        .font(.caption).foregroundStyle(Theme.muted)
+                        .font(.caption).foregroundStyle(theme.muted)
                 }
                 .accessibilityIdentifier("weekly.unresolved")
             }
@@ -1190,7 +1193,7 @@ struct WeeklyReview: View {
     private func coverageMetric(_ label: String, days: Int) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("\(days) of 7 days").font(.headline)
-            Text(label).font(.caption).foregroundStyle(Theme.muted)
+            Text(label).font(.caption).foregroundStyle(theme.muted)
         }
     }
 
@@ -1210,7 +1213,7 @@ struct WeeklyReview: View {
             }
             if proposal.coach.capped {
                 Text("The proposed adjustment is limited to 15% of expenditure, so your pace may be slower than selected.")
-                    .font(.footnote).foregroundStyle(Theme.muted)
+                    .font(.footnote).foregroundStyle(theme.muted)
             }
             DisclosureGroup("How the estimate works") {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1220,7 +1223,7 @@ struct WeeklyReview: View {
                     Text("Until there’s enough history, we use your starting maintenance calories. Goal progress uses your average weight over the past 7 days.")
                     Text("Water, body composition and logging accuracy affect the estimate. The 7,700 factor is approximate. Targets change only when you apply a review or save a goal edit.")
                 }
-                .font(.footnote).foregroundStyle(Theme.muted).padding(.vertical, 8)
+                .font(.footnote).foregroundStyle(theme.muted).padding(.vertical, 8)
             }
         } header: {
             Text("Estimate · 2–4 weeks")
@@ -1236,7 +1239,7 @@ struct WeeklyReview: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(Day.date(entry.day).formatted(.dateTime.day().month(.abbreviated).year().locale(weeklyLocale))
                                  + " · " + (entry.manualOverride ? "Custom targets" : reviewDecision(entry.decision))).font(.subheadline.bold())
-                            Text(summary(entry.applied)).font(.footnote).foregroundStyle(Theme.muted)
+                            Text(summary(entry.applied)).font(.footnote).foregroundStyle(theme.muted)
                         }
                     }
                 }
@@ -1298,6 +1301,7 @@ struct WeeklyReview: View {
 
 /// Keep reference marks independent of target selection, editing and macro locks.
 private struct GuidedSlider: View {
+    @Environment(\.ritmTheme) private var theme
     @Binding var value: Double
     let maximum: Double
     let guide: NutrientGuide
@@ -1343,7 +1347,7 @@ private struct GuidedSlider: View {
     }
 
     private func marker(filled: Bool) -> some View {
-        Circle().fill(filled ? color : Theme.panel)
+        Circle().fill(filled ? color : theme.panel)
             .overlay(Circle().strokeBorder(color, lineWidth: 1.5))
             .frame(width: 8, height: 8).accessibilityHidden(true)
     }
@@ -1357,7 +1361,7 @@ private struct GuidedSlider: View {
             if let first = marks.first, let last = marks.last {
                 let display = guide == .fiber ? PortionUnit.format : PortionUnit.macroGrams
                 legend(first: display(first), last: display(last))
-                    .font(.caption).monospacedDigit().foregroundStyle(Theme.muted)
+                    .font(.caption).monospacedDigit().foregroundStyle(theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(identifier + ".guide")
@@ -1398,7 +1402,7 @@ private struct GuidedSlider: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
                 marker(filled: rate == "1.6")
-                Text(name).fontWeight(.semibold).foregroundStyle(Theme.ink)
+                Text(name).fontWeight(.semibold).foregroundStyle(theme.ink)
             }
             Text(rate + " g/kg · " + grams + " g")
         }.fixedSize(horizontal: false, vertical: true)

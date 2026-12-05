@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HealthScreen: View {
+    @Environment(\.ritmTheme) private var theme
     @EnvironmentObject private var store: Diary
     @EnvironmentObject private var health: HealthService
     @Environment(\.dismiss) private var dismiss
@@ -96,7 +97,7 @@ struct HealthScreen: View {
             }
             .disabled(busy)
             .scrollContentBackground(.hidden)
-            .background(Theme.bg)
+            .background(theme.bg)
             .navigationTitle("Apple Health")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -128,7 +129,7 @@ struct HealthScreen: View {
                 Text(sharingSummary)
             }
         }
-        .tint(Theme.accent)
+        .tint(theme.accent)
     }
 
     private var hasSelection: Bool {

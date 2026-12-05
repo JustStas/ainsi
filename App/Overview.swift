@@ -185,6 +185,7 @@ struct NutritionWeek {
 
 struct OverviewScreen: View {
     @EnvironmentObject private var store: Diary
+    @Environment(\.ritmTheme) private var theme
     @State private var weightEntry: WeightEntry?
     let today: Date
     @Binding var selectedDate: Date
@@ -234,7 +235,7 @@ struct OverviewScreen: View {
             NavigationStack {
                 WeightEditor(day: entry.id, weight: store.weights[entry.id])
             }
-            .tint(Theme.accent)
+            .tint(theme.accent)
             .environment(\.locale, journalLocale)
         }
     }
@@ -262,15 +263,15 @@ struct NutritionMetric: Identifiable {
     let field: KeyPath<Food, Double?>
     let targetField: KeyPath<MacroTargets, Double?>?
     let unit: String
-    let color: Color
+    let color: KeyPath<Theme, Color>
     var fractionDigits: Int { field == \.fiber ? 1 : 0 }
 
-    static let energy = Self(id: "kcal", name: "Calories", field: \.kcal, targetField: nil, unit: "kcal", color: Theme.accent)
+    static let energy = Self(id: "kcal", name: "Calories", field: \.kcal, targetField: nil, unit: "kcal", color: \.accent)
     static let macros = [
-        Self(id: "protein", name: "Protein", field: \.protein, targetField: \.protein, unit: "g", color: Theme.lime),
-        Self(id: "fat", name: "Fat", field: \.fat, targetField: \.fat, unit: "g", color: .orange),
-        Self(id: "carbs", name: "Carbs", field: \.carbs, targetField: \.carbs, unit: "g", color: .cyan),
-        Self(id: "fiber", name: "Fibre", field: \.fiber, targetField: \.fiber, unit: "g", color: Theme.fibre)
+        Self(id: "protein", name: "Protein", field: \.protein, targetField: \.protein, unit: "g", color: \.lime),
+        Self(id: "fat", name: "Fat", field: \.fat, targetField: \.fat, unit: "g", color: \.fat),
+        Self(id: "carbs", name: "Carbs", field: \.carbs, targetField: \.carbs, unit: "g", color: \.carbs),
+        Self(id: "fiber", name: "Fibre", field: \.fiber, targetField: \.fiber, unit: "g", color: \.fibre)
     ]
 }
 
@@ -300,6 +301,7 @@ struct CardPair<Leading: View, Trailing: View>: View {
 
 struct MealBudgetPreview: View {
     @EnvironmentObject private var store: Diary
+    @Environment(\.ritmTheme) private var theme
     let day: String
     let foods: [Food]
 
@@ -308,7 +310,7 @@ struct MealBudgetPreview: View {
         let after = before.afterSaving(foods)
         if before.foods.first?.sourceType == "apple_health", before.foods.first?.fromRitmDevice != true {
             Text("Saving replaces this day’s imported total in Ritm.")
-                .font(.caption).foregroundStyle(Theme.muted)
+                .font(.caption).foregroundStyle(theme.muted)
         }
         if let targets = store.targets(on: day), targets.calories != nil || targets.macros?.isEmpty == false {
             let balance = NutritionBudget(intake: after.amount(\.kcal), target: targets.calories.map(Double.init))
@@ -380,6 +382,7 @@ struct LabelNutrientRow: View {
 }
 
 struct DayNutritionCard: View {
+    @Environment(\.ritmTheme) private var theme
     let nutrition: DayNutrition
     let target: Int?
     let macroTargets: MacroTargets?
@@ -415,7 +418,7 @@ struct DayNutritionCard: View {
                 Text("Remaining").tag(true)
             }
             .pickerStyle(.segmented)
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, theme.heroAppearance)
             .accessibilityIdentifier("overview.mode")
 
             Group {
@@ -435,7 +438,7 @@ struct DayNutritionCard: View {
                         if let target {
                             let prefix = showRemaining && budget.isOver ? "over" : "of"
                             Text("\(prefix) \(target.formatted(.number.locale(journalLocale))) kcal")
-                                .font(.subheadline).foregroundStyle(Theme.lime)
+                                .font(.subheadline).foregroundStyle(theme.lime)
                                 .accessibilityLabel("Calorie target")
                                 .accessibilityValue("\(String(target)) kcal")
                                 .accessibilityIdentifier("goal.target")
@@ -450,7 +453,7 @@ struct DayNutritionCard: View {
                 }
             }
             if showMacros {
-                Rectangle().fill(.white.opacity(0.2)).frame(height: 1)
+                Rectangle().fill(theme.heroInk.opacity(0.2)).frame(height: 1)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .topLeading),
                                          count: typeSize >= .xxLarge ? 1 : 2), spacing: 14) {
                     ForEach(NutritionMetric.macros) { metric in
@@ -461,7 +464,7 @@ struct DayNutritionCard: View {
             if isToday && showMacroSetup && needsMacroTargets {
                 Button { review = ReviewDay(id: nutrition.id) } label: {
                     Label("Set macro targets", systemImage: "target")
-                        .font(.subheadline.bold()).foregroundStyle(Theme.lime)
+                        .font(.subheadline.bold()).foregroundStyle(theme.lime)
                         .frame(minHeight: 44, alignment: .leading)
                 }
                 .accessibilityHint("Edit macro targets without completing your weekly review.")
@@ -480,11 +483,11 @@ struct DayNutritionCard: View {
                         }
                     }.padding(.top, 12)
                 } label: {
-                    Text("More nutrients").font(.subheadline.bold()).foregroundStyle(Theme.lime)
+                    Text("More nutrients").font(.subheadline.bold()).foregroundStyle(theme.lime)
                         .accessibilityIdentifier("overview.moreNutrition")
-                }.tint(Theme.lime)
+                }.tint(theme.lime)
             }
-            Divider().overlay(.white.opacity(0.18))
+            Divider().overlay(theme.heroInk.opacity(0.18))
             if nutrition.status != .recorded || onLogWeight != nil {
                 if nutrition.status == .unresolved {
                     CardPair(alignment: .center) {
@@ -500,8 +503,8 @@ struct DayNutritionCard: View {
                                 .padding(.horizontal, onLogWeight == nil ? 16 : 10)
                                 .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
                                 .frame(minWidth: 44, minHeight: 44)
-                                .foregroundStyle(Theme.heroEnd)
-                                .background(Theme.lime, in: actionShape)
+                                .foregroundStyle(theme.heroEnd)
+                                .background(theme.lime, in: actionShape)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -513,20 +516,20 @@ struct DayNutritionCard: View {
                 }
             }
             DayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + nutrition.id,
-                             hasFood: !nutrition.foods.isEmpty, onSelect: onSelectStatus)
-                .environment(\.colorScheme, .dark)
+                             hasFood: !nutrition.foods.isEmpty, isOnHero: true, onSelect: onSelectStatus)
+                .environment(\.colorScheme, theme.heroAppearance)
         }
         // Start a fresh set of numbers on date changes. Only animate edits within a day.
         .id(nutrition.id)
         .padding(18)
-        .foregroundStyle(.white)
+        .foregroundStyle(theme.heroInk)
         .background(
-            LinearGradient(colors: [Theme.hero, Theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 26)
+            LinearGradient(colors: [theme.hero, theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: Theme.panelShape
         )
         .sheet(item: $review) { day in
             NavigationStack { WeeklyReview(today: day.id, intent: .macros) }
-                .tint(Theme.accent)
+                .tint(theme.accent)
                 .environment(\.locale, journalLocale)
         }
     }
@@ -551,7 +554,7 @@ struct DayNutritionCard: View {
             if let grams, grams > 0, let value = amount.value, !showRemaining || !amount.isPartial {
                 let progress = min(1, max(0, value / grams))
                 ProgressView(value: showRemaining ? 1 - progress : progress)
-                    .tint(metric.color).accessibilityHidden(true)
+                    .tint(theme[keyPath: metric.color]).accessibilityHidden(true)
             }
         }
         .animation(budgetChange, value: amount)
@@ -569,7 +572,7 @@ struct DayNutritionCard: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
                     .frame(minWidth: 44, minHeight: 44)
-                    .background(.white.opacity(0.12), in: actionShape)
+                    .background(theme.heroInk.opacity(0.12), in: actionShape)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -585,7 +588,7 @@ struct DayNutritionCard: View {
     }
 
     private var statusLabel: some View {
-        Text(statusCopy).font(.caption).foregroundStyle(.white.opacity(0.8))
+        Text(statusCopy).font(.caption).foregroundStyle(theme.heroInk.opacity(0.8))
     }
 
     private var statusCopy: String {
@@ -600,6 +603,7 @@ struct DayNutritionCard: View {
 }
 
 private struct WeekNutritionCard: View {
+    @Environment(\.ritmTheme) private var theme
     let week: NutritionWeek
     let title: String
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -615,13 +619,13 @@ private struct WeekNutritionCard: View {
             CardPair {
                 Text("Week").font(.title3.bold())
             } trailing: {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.muted)
             }
             if hasEnergy || containsToday {
                 energyChart
             }
             if !hasEnergy {
-                Text("No calorie data this week.").font(.subheadline).foregroundStyle(Theme.muted)
+                Text("No calorie data this week.").font(.subheadline).foregroundStyle(theme.muted)
             }
             if !week.analysisDays.isEmpty {
                 Divider()
@@ -646,13 +650,13 @@ private struct WeekNutritionCard: View {
         Chart {
             if containsToday {
                 RuleMark(x: .value("Today", todayKey))
-                    .foregroundStyle(Theme.accent.opacity(0.5))
+                    .foregroundStyle(theme.accent.opacity(0.5))
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     .accessibilityLabel("Today")
             }
             ForEach(week.analysisDays) { day in
                 let amount = day.amount(\.kcal)
-                let base = day.id == todayKey ? Theme.accent : Theme.muted
+                let base = day.id == todayKey ? theme.accent : theme.muted
                 let tint = amount.isPartial ? base.opacity(0.55) : base
                 let caption = chartDate(day)
                 if let kcal = amount.value {
@@ -679,7 +683,7 @@ private struct WeekNutritionCard: View {
                     AxisValueLabel {
                         Text(day.date.formatted(.dateTime.weekday(compact ? .narrow : .abbreviated).locale(journalLocale)))
                             .fontWeight(key == todayKey ? .bold : .regular)
-                            .foregroundStyle(key == todayKey ? Theme.accent : Theme.muted)
+                            .foregroundStyle(key == todayKey ? theme.accent : theme.muted)
                             .accessibilityLabel(chartDate(day))
                     }
                 }
@@ -702,7 +706,7 @@ private struct WeekNutritionCard: View {
             Text(metric.name)
             if days < week.analysisDays.count {
                 Text("\(days) of \(week.analysisDays.count) days")
-                    .font(.caption).foregroundStyle(Theme.muted)
+                    .font(.caption).foregroundStyle(theme.muted)
             }
         }
         .accessibilityElement(children: .combine)
@@ -732,7 +736,7 @@ private struct WeekNutritionCard: View {
                 Text("Total").gridColumnAlignment(.trailing)
                 Text("Daily average").fixedSize().gridColumnAlignment(.trailing)
             }
-            .font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+            .font(.caption.weight(.semibold)).foregroundStyle(theme.muted)
             ForEach([NutritionMetric.energy] + NutritionMetric.macros) { metric in
                 let amount = week.amount(metric.field)
                 GridRow {

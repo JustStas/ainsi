@@ -1,6 +1,16 @@
 import XCTest
 @testable import Ritm
 
+final class ThemeCatalogTests: XCTestCase {
+    func testThemeOrderAndDefault() {
+        XCTAssertEqual(RitmTheme.defaultTheme, .emerald)
+        XCTAssertEqual(RitmTheme.allCases, [
+            .emerald, .graphite, .sage, .terracotta, .cobalt, .plum, .honey,
+            .midnight, .redWine, .cocoa, .tarragon, .forestMoss
+        ])
+    }
+}
+
 @MainActor final class LockScreenSnapshotTests: XCTestCase {
     func testSnapshotUsesTodaysPortionsAndTargetAndPreservesMissingNutrients() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -274,14 +284,16 @@ final class ReviewSnapshotTests: XCTestCase {
             (343, .large, .recorded), (288, .xxxLarge, .incomplete)
         ]
         for (width, size, status) in cases {
+            let theme: RitmTheme = width == 343 ? .emerald : .graphite
             let day = DayNutrition(date: date, foods: status == .unresolved ? [] : [meal], status: status)
             let card = DayNutritionCard(nutrition: day, target: 1860,
                                         macroTargets: MacroTargets(protein: 123, fat: 62, carbs: 202, fiber: 30),
                                         isToday: true, onAdd: {}, onLogWeight: {}, onSelectStatus: { _ in })
-                .dynamicTypeSize(size).environment(\.locale, journalLocale).background(Theme.bg)
+                .dynamicTypeSize(size).environment(\.locale, journalLocale)
+                .environment(\.ritmTheme, theme.palette).background(theme.palette.bg)
             let host = UIHostingController(rootView: card)
             host.safeAreaRegions = []
-            host.overrideUserInterfaceStyle = width == 343 ? .dark : .light
+            host.overrideUserInterfaceStyle = theme.appearance == .dark ? .dark : .light
             window.rootViewController = host
             window.isHidden = false
             let bounds = host.sizeThatFits(in: CGSize(width: width, height: 3000))
@@ -305,8 +317,8 @@ final class ReviewSnapshotTests: XCTestCase {
         try XCTSkipUnless(os.majorVersion == 26 && os.minorVersion == 2, "Reference images are for iOS 26.2.")
         let date = Day.date("2026-12-03")
         let day = DayNutrition(date: date, foods: [Food(name: "Lunch", kcal: 730, protein: 44, fat: 32, carbs: 64, fiber: 4)])
-        for theme in [ColorScheme.light, .dark] {
-            let suffix = theme == .light ? "light" : "dark"
+        for theme in [RitmTheme.graphite, .emerald] {
+            let suffix = theme.appearance == .light ? "light" : "dark"
             let header = JournalDateStrip(date: .constant(date), today: date)
                 .environmentObject(Diary(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
             try compare(header, theme: theme, name: "date-" + suffix)
@@ -319,13 +331,15 @@ final class ReviewSnapshotTests: XCTestCase {
         }
     }
 
-    @MainActor private func compare<V: View>(_ content: V, theme: ColorScheme, name: String) throws {
-        let view = content.padding(16).frame(width: 375).background(Theme.bg).foregroundStyle(Theme.ink)
-            .tint(Theme.accent).environment(\.locale, journalLocale).environment(\.colorScheme, theme)
+    @MainActor private func compare<V: View>(_ content: V, theme: RitmTheme, name: String) throws {
+        let palette = theme.palette
+        let view = content.padding(16).frame(width: 375).background(palette.bg).foregroundStyle(palette.ink)
+            .tint(palette.accent).environment(\.locale, journalLocale)
+            .environment(\.ritmTheme, palette).environment(\.colorScheme, theme.appearance)
             .dynamicTypeSize(.large).environment(\.displayScale, 2)
         let host = UIHostingController(rootView: view)
         host.safeAreaRegions = []
-        host.overrideUserInterfaceStyle = theme == .dark ? .dark : .light
+        host.overrideUserInterfaceStyle = theme.appearance == .dark ? .dark : .light
         let size = host.sizeThatFits(in: CGSize(width: 375, height: 1400))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -412,6 +426,7 @@ extension ReviewSnapshotTests {
         let date = Day.date("2026-12-03")
         diary.save([Food(name: "Wholegrain chicken and avocado sandwich with salad", portion: "1 serving", kcal: 405),
                     Food(name: "Cheddar", portion: "2 slices", kcal: 180)], day: Day.key(date))
+        let palette = RitmTheme.emerald.palette
         for (width, rail, size) in [(320, 0, DynamicTypeSize.large), (454, 84, .large),
                                     (454, 84, .xxxLarge), (844, 84, .large), (740, 84, .large)] {
             let available = width - rail
@@ -427,9 +442,10 @@ extension ReviewSnapshotTests {
                 }
                 .environmentObject(diary).environment(\.locale, journalLocale)
                 .environment(\.horizontalSizeClass, width >= 700 ? .regular : .compact)
-                .dynamicTypeSize(size).tint(Theme.accent)
+                .environment(\.ritmTheme, palette)
+                .dynamicTypeSize(size).tint(palette.accent)
                 .safeAreaInset(edge: .trailing, spacing: 0) { Color.clear.frame(width: CGFloat(rail)) }
-                .background(Theme.bg)
+                .background(palette.bg)
                 let host = UIHostingController(rootView: page)
                 host.safeAreaRegions = []
                 host.overrideUserInterfaceStyle = .dark
@@ -500,14 +516,17 @@ extension ReviewSnapshotTests {
                                   ("ax4", .accessibility4), ("ax5", .accessibility5)] {
                 for selection in [date, empty] {
                     let title = "\(width)x\(height)-\(label)-" + (selection == empty ? "empty" : "long")
+                    let theme: RitmTheme = width == 430 || size == .accessibility5 ? .emerald : .graphite
+                    let palette = theme.palette
                     let content = DiaryScreen(date: .constant(selection), today: date,
                                               onAdd: {}, onEdit: { _ in }, onRepeat: { _ in }, onCopy: { _ in })
                         .environmentObject(diary).environment(\.locale, journalLocale)
                         .environment(\.horizontalSizeClass, width > 700 ? .regular : .compact)
-                        .dynamicTypeSize(size).tint(Theme.accent)
+                        .environment(\.ritmTheme, palette)
+                        .dynamicTypeSize(size).tint(palette.accent)
                     let host = UIHostingController(rootView: content)
                     host.safeAreaRegions = []
-                    host.overrideUserInterfaceStyle = width == 430 || size == .accessibility5 ? .dark : .light
+                    host.overrideUserInterfaceStyle = theme.appearance == .dark ? .dark : .light
                     host.traitOverrides.accessibilityContrast = size == .accessibility5 ? .high : .normal
                     parent.addChild(host)
                     parent.view.addSubview(host.view)
@@ -554,11 +573,12 @@ extension ReviewSnapshotTests {
             Food(name: "Золотое суфле черносмородиновое", kcal: 63, gramsPerServing: 15, portionUnit: .grams),
             Food(name: "Мишка косолапый", kcal: 69, servingCount: 1)
         ]
+        let palette = RitmTheme.emerald.palette
         for (width, size) in [(CGFloat(266), DynamicTypeSize.large), (312, .large), (345, .xxxLarge), (280, .accessibility5)] {
             func render(_ food: Food) throws -> CGImage {
                 let row = DiaryFoodRow(food: food, showsChevron: true)
-                    .frame(width: width).padding(12).background(Theme.panel)
-                    .environment(\.colorScheme, .dark).dynamicTypeSize(size)
+                    .frame(width: width).padding(12).background(palette.panel)
+                    .environment(\.ritmTheme, palette).environment(\.colorScheme, .dark).dynamicTypeSize(size)
                 let renderer = ImageRenderer(content: row)
                 renderer.scale = 2
                 return try XCTUnwrap(renderer.cgImage)
@@ -589,8 +609,8 @@ extension ReviewSnapshotTests {
                     DiaryFoodRow(food: meal, showsChevron: true).padding(.vertical, 12)
                     Divider()
                 }
-            }.frame(width: width).padding(16).background(Theme.panel)
-                .environment(\.colorScheme, .dark).dynamicTypeSize(size)
+            }.frame(width: width).padding(16).background(palette.panel)
+                .environment(\.ritmTheme, palette).environment(\.colorScheme, .dark).dynamicTypeSize(size)
             let attachment = XCTAttachment(image: try XCTUnwrap(ImageRenderer(content: list).uiImage))
             attachment.name = "diary-column-\(Int(width))"
             attachment.lifetime = .keepAlways

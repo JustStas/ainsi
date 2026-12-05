@@ -2,11 +2,11 @@ import SwiftUI
 import Charts
 
 extension QualityRow {
-    var colour: Color {
+    func colour(in theme: Theme) -> Color {
         switch status {
-        case .met, .within: Theme.accent
-        case .high, .low, .limit: Theme.fat
-        default: Theme.muted
+        case .met, .within: Color("RitmAccent")
+        case .high, .low, .limit: Color("Fat")
+        default: theme.muted
         }
     }
 
@@ -47,6 +47,7 @@ private extension QualityReport.Contribution {
 }
 
 struct QualityFoodDetails: View {
+    @Environment(\.ritmTheme) private var theme
     let food: Food
     var body: some View {
         DisclosureGroup("Diet quality") {
@@ -58,7 +59,7 @@ struct QualityFoodDetails: View {
                     }
                 }
                 if let plants = food.plantFoods, !plants.isEmpty {
-                    Text(plants.joined(separator: ", ").capitalized).foregroundStyle(Theme.muted)
+                    Text(plants.joined(separator: ", ").capitalized).foregroundStyle(theme.muted)
                 }
             }.font(.subheadline).padding(.top, 8)
         }.accessibilityIdentifier("food.quality")
@@ -66,6 +67,7 @@ struct QualityFoodDetails: View {
 }
 
 struct QualityScreen: View {
+    @Environment(\.ritmTheme) private var theme
     @EnvironmentObject private var store: Diary
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var scoreSize = 46
@@ -126,12 +128,12 @@ struct QualityScreen: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(metric.spec.name).font(.headline)
-                                Text(impact.summary(metric)).font(.subheadline).foregroundStyle(Theme.muted)
+                                Text(impact.summary(metric)).font(.subheadline).foregroundStyle(theme.muted)
                             }
                             Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(Theme.muted).accessibilityHidden(true)
+                            Image(systemName: "chevron.right").foregroundStyle(theme.muted).accessibilityHidden(true)
                         }.frame(minHeight: 44).padding(16)
-                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+                            .background(theme.panel, in: RoundedRectangle(cornerRadius: 16))
                     }.buttonStyle(.plain).accessibilityHint("Show days and meals with the largest average point loss")
                         .accessibilityIdentifier("quality.priority")
                 }
@@ -197,7 +199,7 @@ struct QualityScreen: View {
         let coverage = "\(report.points.count) of \(length) days scored"
         return VStack(alignment: .leading, spacing: 8) {
             Text(currentDay ? "Today so far" : selected == nil ? "Ritm score" : "Daily score")
-                .font(.headline).foregroundStyle(Theme.lime)
+                .font(.headline).foregroundStyle(theme.lime)
             VStack(alignment: .leading, spacing: 8) {
                 CardPair(spacing: 3) {
                     Text(range).font(.subheadline)
@@ -242,20 +244,20 @@ struct QualityScreen: View {
                         Button("View meals") { detail = .meals }
                             .frame(minHeight: 44).accessibilityIdentifier("quality.meals")
                     }
-                }.font(.subheadline.bold()).foregroundStyle(Theme.lime)
+                }.font(.subheadline.bold()).foregroundStyle(theme.lime)
             }
             if !missing.isEmpty {
                 Text("Review a meal to enter missing values or choose Fill missing nutrients.").font(.subheadline)
                 Button(missing.count == 1 ? "Review 1 meal" : "Review \(missing.count) meals") {
                     if missing.count == 1 { editing = missing.first } else { detail = .missing }
                 }
-                .font(.headline).foregroundStyle(Theme.lime).frame(minHeight: 44)
+                .font(.headline).foregroundStyle(theme.lime).frame(minHeight: 44)
                 .accessibilityIdentifier("quality.review")
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.white).padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [Theme.hero, Theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
+        .foregroundStyle(theme.heroInk).padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [theme.hero, theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
                     in: RoundedRectangle(cornerRadius: 26))
     }
 
@@ -263,19 +265,19 @@ struct QualityScreen: View {
         let selectedPoint = report.points.first { $0.date == selected }
         return Chart {
             ForEach([0, 50, 100], id: \.self) { tick in
-                RuleMark(y: .value("Points", tick)).foregroundStyle(.white.opacity(0.2))
+                RuleMark(y: .value("Points", tick)).foregroundStyle(theme.heroInk.opacity(0.2))
             }
             ForEach(report.points) { point in
                 LineMark(x: .value("Day", point.date), y: .value("Score", point.score),
                          series: .value("Run", point.segment))
-                    .foregroundStyle(Theme.lime).lineStyle(StrokeStyle(lineWidth: 2.5))
+                    .foregroundStyle(theme.lime).lineStyle(StrokeStyle(lineWidth: 2.5))
                 PointMark(x: .value("Day", point.date), y: .value("Score", point.score))
-                    .foregroundStyle(Theme.lime).symbolSize(length > 28 ? 8 : 30)
+                    .foregroundStyle(theme.lime).symbolSize(length > 28 ? 8 : 30)
             }
             if let selectedPoint {
-                RuleMark(x: .value("Day", selectedPoint.date)).foregroundStyle(.white.opacity(0.65))
+                RuleMark(x: .value("Day", selectedPoint.date)).foregroundStyle(theme.heroInk.opacity(0.65))
                 PointMark(x: .value("Day", selectedPoint.date), y: .value("Score", selectedPoint.score))
-                    .foregroundStyle(.white).symbolSize(65)
+                    .foregroundStyle(theme.heroInk).symbolSize(65)
             }
         }
         .chartYScale(domain: 0...100, range: .plotDimension(padding: 5))
@@ -317,10 +319,11 @@ struct QualityScreen: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.title3.bold())
-                Text(subtitle).font(.subheadline).foregroundStyle(Theme.muted)
+                Text(subtitle).font(.subheadline).foregroundStyle(theme.muted)
             }
             ForEach(metrics) { metric in
                 let row = focus.visible.row(metric)
+                let statusColor = row.colour(in: theme)
                 Divider()
                 Button {
                     detail = .metric(metric)
@@ -331,25 +334,25 @@ struct QualityScreen: View {
                         } trailing: {
                             HStack {
                                 Text(row.amount).font(.headline.monospacedDigit())
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
                                     .accessibilityHidden(true)
                             }
                         }
                         CardPair(alignment: .center, spacing: 4) {
-                            Text(metric.spec.target).font(.footnote).foregroundStyle(Theme.muted)
+                            Text(metric.spec.target).font(.footnote).foregroundStyle(theme.muted)
                         } trailing: {
                             Text(row.status.rawValue).font(.caption.weight(.semibold))
-                                .foregroundStyle(row.colour).padding(.horizontal, 9).padding(.vertical, 4)
-                                .background(row.colour.opacity(0.09), in: Capsule())
+                                .foregroundStyle(statusColor).padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(statusColor.opacity(0.09), in: Capsule())
                         }
                         if focus.selected == nil {
                             let basis = metric == .saturated || metric == .processedEnergy ? " · Share of total energy" : ""
                             Text("\(row.daysWithData) of \(focus.visible.window) days with data\(basis)")
-                                .font(.caption).foregroundStyle(Theme.muted)
+                                .font(.caption).foregroundStyle(theme.muted)
                         }
                         if let impact = focus.visible.contribution(metric) {
                             Text(impact.loss > 0 ? impact.summary(metric) : "20 / 20 points")
-                                .font(.footnote.weight(.medium)).foregroundStyle(Theme.accent)
+                                .font(.footnote.weight(.medium)).foregroundStyle(theme.accent)
                         }
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).id(metric)
@@ -358,13 +361,14 @@ struct QualityScreen: View {
             }
             if metrics.contains(.iron) {
                 Text("Iron and magnesium needs vary by age and sex. A low food estimate doesn’t diagnose a deficiency.")
-                    .font(.footnote).foregroundStyle(Theme.muted)
+                    .font(.footnote).foregroundStyle(theme.muted)
             }
         }.panel()
     }
 }
 
 private struct QualityMeals: View {
+    @Environment(\.ritmTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     let title: String
     let metric: QualityMetric?
@@ -415,7 +419,7 @@ private struct QualityMeals: View {
                 HStack {
                     row(entry)
                     Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(Theme.muted).accessibilityHidden(true)
+                    Image(systemName: "chevron.right").foregroundStyle(theme.muted).accessibilityHidden(true)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Edit meal")
         } else { row(entry) }

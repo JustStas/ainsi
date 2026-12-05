@@ -18,6 +18,7 @@ private func parseWeight(_ text: String) -> Double? {
 }
 
 struct ProgressScreen: View {
+    @Environment(\.ritmTheme) private var theme
     @EnvironmentObject private var store: Diary
     @State private var range = WeightHistory.Range.month
     let day: String
@@ -39,12 +40,12 @@ struct ProgressScreen: View {
             }
             if let last = history.days.last(where: { $0.weight != nil }), let value = last.weight {
                 let weighed = Text("Weighed on \(shortDate(last.day))")
-                    .font(.subheadline).foregroundStyle(Theme.muted)
+                    .font(.subheadline).foregroundStyle(theme.muted)
                 let current = Text("\(kg(value)) kg")
                     .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
-                let caption = Text("7-day average").font(.subheadline).foregroundStyle(Theme.muted)
+                let caption = Text("7-day average").font(.subheadline).foregroundStyle(theme.muted)
                 let average = Text(history.days.last?.average.map { "\(kg($0)) kg" } ?? "—")
-                    .font(.headline.monospacedDigit()).foregroundStyle(Theme.accent)
+                    .font(.headline.monospacedDigit()).foregroundStyle(theme.accent)
                     .accessibilityIdentifier("weight.average")
                 ViewThatFits(in: .horizontal) {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
@@ -66,16 +67,16 @@ struct ProgressScreen: View {
                 }
                 if let source = store.healthWeightSource(last.day) {
                     Label(source, systemImage: "heart.fill")
-                        .font(.caption).foregroundStyle(Theme.muted)
+                        .font(.caption).foregroundStyle(theme.muted)
                 }
             } else {
                 Text("No weigh-ins in this period.")
-                    .font(.subheadline).foregroundStyle(Theme.muted)
+                    .font(.subheadline).foregroundStyle(theme.muted)
             }
             if let change = history.weeklyDifference {
                 let value = abs(change) < 0.005 ? "Unchanged" : (change > 0 ? "+" : "−") + kg(abs(change)) + " kg"
                 Text(value + " vs previous 7-day average")
-                    .font(.subheadline).foregroundStyle(Theme.muted)
+                    .font(.subheadline).foregroundStyle(theme.muted)
                     .accessibilityIdentifier("weight.change")
             }
             if !store.weights.isEmpty {
@@ -95,6 +96,7 @@ struct ProgressScreen: View {
 }
 
 private struct WeightGraph: View {
+    @Environment(\.ritmTheme) private var theme
     let history: WeightHistory
     let goalWeight: Double?
     let end: Date
@@ -113,19 +115,19 @@ private struct WeightGraph: View {
         let start = history.days.first.map { Day.date($0.day) } ?? Day.calendar.date(byAdding: .day, value: -28, to: end)!
         Chart {
             RuleMark(x: .value("Selected day", end))
-                .foregroundStyle(Theme.accent.opacity(0.3))
+                .foregroundStyle(theme.accent.opacity(0.3))
                 .lineStyle(StrokeStyle(lineWidth: 1.5))
                 .annotation(position: .top, alignment: .trailing,
                             overflowResolution: .init(x: .fit(to: .chart))) {
                     Text(marker)
-                        .font(.caption2.bold()).foregroundStyle(Theme.hero)
+                        .font(.caption2.bold()).foregroundStyle(theme.hero)
                         .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(Theme.lime, in: Capsule())
+                        .background(theme.lime, in: Capsule())
                 }
                 .accessibilityLabel(marker)
             if let goalWeight {
                 RuleMark(y: .value("Goal weight", goalWeight))
-                    .foregroundStyle(Theme.muted)
+                    .foregroundStyle(theme.muted)
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [8, 5]))
                     .accessibilityLabel("Goal weight")
                     .accessibilityValue("\(kg(goalWeight)) kg")
@@ -137,7 +139,7 @@ private struct WeightGraph: View {
                                  y: .value("7-day average", average),
                                  series: .value("Segment", segment.id))
                             .interpolationMethod(.linear)
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(theme.accent)
                             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .butt,
                                                    dash: segment.isDashed ? [3, 3] : []))
                             .accessibilityLabel(shortDate(point.day) + (point.weight == nil ? ", no weigh-in" : ""))
@@ -149,7 +151,7 @@ private struct WeightGraph: View {
                 if let average = point.average {
                     PointMark(x: .value("Date", Day.date(point.day)), y: .value("7-day average", average))
                         .symbol(.diamond).symbolSize(35)
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(theme.accent)
                         .accessibilityLabel("7-day average, " + shortDate(point.day))
                         .accessibilityValue("\(kg(average)) kg")
                 }
@@ -158,7 +160,7 @@ private struct WeightGraph: View {
                 if let weight = point.weight {
                     PointMark(x: .value("Date", Day.date(point.day)), y: .value("Weight", weight))
                         .symbolSize(point.day == Day.key(end) ? 45 : 25)
-                        .foregroundStyle(point.day == Day.key(end) ? Theme.accent : Theme.muted.opacity(0.65))
+                        .foregroundStyle(point.day == Day.key(end) ? theme.accent : theme.muted.opacity(0.65))
                         .accessibilityLabel("Weigh-in, " + shortDate(point.day))
                         .accessibilityValue("\(kg(weight)) kg")
                 }
@@ -181,24 +183,25 @@ private struct WeightGraph: View {
         .accessibilityIdentifier("weight.chart")
         CardPair(alignment: .center) {
             HStack(spacing: 5) {
-                Circle().fill(Theme.muted.opacity(0.65)).frame(width: 6, height: 6)
+                Circle().fill(theme.muted.opacity(0.65)).frame(width: 6, height: 6)
                 Text("Weigh-ins")
             }
         } trailing: {
             HStack(spacing: 5) {
-                Rectangle().fill(Theme.accent).frame(width: 18, height: 2)
+                Rectangle().fill(theme.accent).frame(width: 18, height: 2)
                 Text("7-day average")
             }
-        }.font(.caption).foregroundStyle(Theme.muted)
+        }.font(.caption).foregroundStyle(theme.muted)
         if let goalWeight {
             Text("Goal weight \(kg(goalWeight)) kg")
-                .font(.caption).foregroundStyle(Theme.muted)
+                .font(.caption).foregroundStyle(theme.muted)
                 .accessibilityIdentifier("weight.chart.target")
         }
     }
 }
 
 struct WeightEditor: View {
+    @Environment(\.ritmTheme) private var theme
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -287,7 +290,7 @@ struct WeightEditor: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Theme.bg)
+        .background(theme.bg)
         .navigationTitle("Weight")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

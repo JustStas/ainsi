@@ -149,6 +149,7 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
 }
 
 struct Nearby: View {
+    @Environment(\.ritmTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     var enterManually: () -> Void
     var select: (Venue) -> Void
@@ -163,7 +164,7 @@ struct Nearby: View {
                 if let message = search.message {
                     ScrollView {
                         VStack(spacing: 16) {
-                            Image(systemName: "mappin.slash").font(.title).foregroundStyle(Theme.accent)
+                            Image(systemName: "mappin.slash").font(.title).foregroundStyle(theme.accent)
                             Text(message).multilineTextAlignment(.center)
                             Button("Enter manually") { enterManually(); dismiss() }
                                 .ritmActionStyle(prominent: true).accessibilityIdentifier("nearby.manual")
@@ -195,11 +196,11 @@ struct Nearby: View {
                                     layout {
                                         VStack(alignment: .leading, spacing: 5) {
                                             Text(venue.name).font(.headline)
-                                            Text(venue.address).font(.caption).foregroundStyle(Theme.muted)
+                                            Text(venue.address).font(.caption).foregroundStyle(theme.muted)
                                         }.multilineTextAlignment(.leading)
                                         if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                                         Text(search.approximate ? "Nearby" : "\(Int(venue.distance.rounded())) m").fixedSize()
-                                            .font(.subheadline.monospacedDigit()).foregroundStyle(Theme.accent)
+                                            .font(.subheadline.monospacedDigit()).foregroundStyle(theme.accent)
                                     }.panel()
                                 }
                                 .buttonStyle(.plain)
@@ -226,6 +227,6 @@ struct Nearby: View {
             }
             .onAppear(perform: search.start)
             .onDisappear(perform: search.stop)
-        }.tint(Theme.accent)
+        }.tint(theme.accent)
     }
 }

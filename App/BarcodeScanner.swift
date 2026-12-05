@@ -4,6 +4,7 @@ import Vision
 import VisionKit
 
 struct BarcodeScannerSheet: View {
+    @Environment(\.ritmTheme) private var theme
     let onCode: (String) -> Void
 
     private enum Camera { case checking, scanning, denied, unavailable }
@@ -29,11 +30,11 @@ struct BarcodeScannerSheet: View {
                             .focused($enteringCode)
                             .accessibilityIdentifier("barcode.input")
                             .padding(12)
-                            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 14))
+                            .background(theme.bg, in: RoundedRectangle(cornerRadius: 14))
                             .onSubmit { submit(digits) }
                         if !digits.isEmpty && BarcodeCode.validated(digits) == nil {
                             Text("Check the digits, including any leading zeros.")
-                                .font(.footnote).foregroundStyle(Theme.muted)
+                                .font(.footnote).foregroundStyle(theme.muted)
                         }
                         Button { submit(digits) } label: {
                             Text("Look up product").font(.headline)
@@ -45,7 +46,7 @@ struct BarcodeScannerSheet: View {
                         .accessibilityIdentifier("barcode.lookup")
                     }.panel()
                     Text("New lookups send the code to Open Food Facts.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                     BarcodeAnalysisPreference()
                 }.padding(.vertical, MainTabLayout.top)
             }
@@ -79,7 +80,7 @@ struct BarcodeScannerSheet: View {
             }
             .onDisappear { finished = true }
         }
-        .tint(Theme.accent)
+        .tint(theme.accent)
     }
 
     @ViewBuilder private var cameraPanel: some View {
@@ -98,7 +99,7 @@ struct BarcodeScannerSheet: View {
                     .frame(height: verticalSizeClass == .compact ? 160 : 252)
                     .clipShape(RoundedRectangle(cornerRadius: 24))
                 Text("Scan a barcode or GS1 product QR code.")
-                    .font(.subheadline).foregroundStyle(Theme.muted)
+                    .font(.subheadline).foregroundStyle(theme.muted)
             }
         case .denied, .unavailable:
             VStack(alignment: .leading, spacing: 10) {
@@ -106,7 +107,7 @@ struct BarcodeScannerSheet: View {
                       systemImage: "barcode.viewfinder").font(.headline)
                 if camera == .denied {
                     Text("Allow camera access in Settings to scan, or enter the number below.")
-                        .font(.subheadline).foregroundStyle(Theme.muted)
+                        .font(.subheadline).foregroundStyle(theme.muted)
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }.ritmActionStyle()
@@ -179,14 +180,24 @@ private struct LiveBarcodeCamera: UIViewControllerRepresentable {
 
 
 struct BarcodeAnalysisPreference: View {
+    @Environment(\.ritmTheme) private var theme
     @AppStorage("barcodeAutoFill") private var autoFill: Bool?
+    var showsPanel = true
 
     var body: some View {
+        if showsPanel {
+            preference.panel()
+        } else {
+            preference
+        }
+    }
+
+    private var preference: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Fill missing nutrients automatically", isOn: Binding(get: { autoFill ?? false }, set: { autoFill = $0 }))
                 .font(.subheadline.bold()).accessibilityIdentifier("barcode.autoFill")
             Text("When signed in, this sends the product name, ingredients, serving and nutrition to OpenAI after each scan.")
-                .font(.footnote).foregroundStyle(Theme.muted)
-        }.panel()
+                .font(.footnote).foregroundStyle(theme.muted)
+        }
     }
 }

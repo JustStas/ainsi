@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LoginScreen: View {
+    @Environment(\.ritmTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var auth = Auth.shared
     @State private var error: String?
@@ -16,11 +17,11 @@ struct LoginScreen: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Image(systemName: auth.connected ? "checkmark.seal.fill" : "viewfinder.circle.fill")
                             .font(.largeTitle).accessibilityHidden(true)
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(theme.accent)
                         Text(auth.connected ? "ChatGPT connected" : "Food analysis")
                             .font(.title2.bold())
                         Text("Analysis and web searches use your ChatGPT plan or credits.")
-                            .foregroundStyle(Theme.muted)
+                            .foregroundStyle(theme.muted)
                         if auth.connected, let current = auth.active {
                             Text(label(current)).font(.subheadline.weight(.medium))
                             CardPair {
@@ -63,19 +64,18 @@ struct LoginScreen: View {
                             Button("Add a ChatGPT account") { signIn(nil, startNew: true) }
                         }.frame(maxWidth: .infinity, alignment: .leading).panel().disabled(auth.busy)
                     }
-                    BarcodeAnalysisPreference()
                     if auth.busy { ProgressView("Please wait…") }
                     if let error { Text(error).foregroundStyle(.red).font(.subheadline) }
                     Text("Analysis sends your description, selected photos, restaurant details and region to OpenAI. Switching accounts keeps the same diary.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                     Link("ChatGPT usage and settings", destination: URL(string: "https://chatgpt.com/#settings/Usage")!)
                         .font(.subheadline)
                 }
                 .padding(20)
             }
-            .foregroundStyle(Theme.ink)
-            .background(Theme.bg)
-            .tint(Theme.accent)
+            .foregroundStyle(theme.ink)
+            .background(theme.bg)
+            .tint(theme.accent)
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -11,6 +11,7 @@ struct CaptureSession {
     var restaurant = ""
     var city = ""
     var website = ""
+    var draftCountry: String?
     var summary = ""
     var photos: [CapturePhoto] = []
     var drafts: [FoodDraft] = []
@@ -25,6 +26,7 @@ struct CaptureSession {
 
     mutating func record(_ draft: CaptureDraft) {
         draftDay = draft.isEmpty ? nil : draft.day
+        draftCountry = draft.isEmpty ? nil : draft.country
     }
 
     mutating func followDashboard() { explicitDay = nil }

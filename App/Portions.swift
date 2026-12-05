@@ -94,6 +94,7 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
 }
 
 struct IngredientBreakdown: View {
+    @Environment(\.ritmTheme) private var theme
     let ingredients: [FoodIngredient]
     let multiplier: Double
 
@@ -114,8 +115,8 @@ struct IngredientBreakdown: View {
                     .font(.subheadline.bold())
                     .accessibilityIdentifier("food.ingredients")
             }
-            .foregroundStyle(Theme.ink)
-            .tint(Theme.accent)
+            .foregroundStyle(theme.ink)
+            .tint(theme.accent)
         }
     }
 
@@ -145,7 +146,7 @@ struct IngredientBreakdown: View {
                 }
             }
             Text(verbatim: macros.joined(separator: " · "))
-                .font(.caption.monospacedDigit()).foregroundStyle(Theme.muted)
+                .font(.caption.monospacedDigit()).foregroundStyle(theme.muted)
         }
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .ignore)

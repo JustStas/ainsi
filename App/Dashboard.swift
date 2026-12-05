@@ -1,21 +1,6 @@
 import BackgroundTasks
 import SwiftUI
 
-enum Theme {
-    static let bg = Color("Background")
-    static let ink = Color("Ink")
-    static let accent = Color("RitmAccent")
-    static let muted = Color("Muted")
-    static let panel = Color("Panel")
-    static let panelShape = RoundedRectangle(cornerRadius: 26)
-    static let hero = Color("Hero")
-    static let heroEnd = Color("HeroEnd")
-    static let lime = Color("Lime")
-    static let fibre = Color("Fibre")
-    static let fat = Color("Fat")
-    static let carbs = Color("Carbs")
-}
-
 enum MainTabLayout {
     static let margin: CGFloat = 16
     static let top: CGFloat = 12
@@ -24,24 +9,45 @@ enum MainTabLayout {
 
 // Match the period picker to the date strip at every text size.
 private struct MainTabHeader: ViewModifier {
+    @Environment(\.ritmTheme) private var theme
     @ScaledMetric private var dayHeight: CGFloat = 60
 
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity)
             .frame(height: max(56, dayHeight) + 8)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24))
+            .background(theme.panel, in: RoundedRectangle(cornerRadius: 24))
+    }
+}
+
+private struct MainTabPage: ViewModifier {
+    @Environment(\.ritmTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, MainTabLayout.margin)
+            .background(theme.bg)
+            .foregroundStyle(theme.ink)
+    }
+}
+
+private struct PanelStyle: ViewModifier {
+    @Environment(\.ritmTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.panel, in: Theme.panelShape)
     }
 }
 
 private struct ProminentAction: ViewModifier {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.ritmTheme) private var theme
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.buttonStyle(.glassProminent).tint(Theme.hero).foregroundStyle(enabled ? Color.white : Theme.muted)
+            content.buttonStyle(.glassProminent).tint(theme.hero).foregroundStyle(enabled ? theme.heroInk : theme.muted)
         } else {
-            content.buttonStyle(.borderedProminent).tint(Theme.hero).foregroundStyle(enabled ? Color.white : Theme.muted)
+            content.buttonStyle(.borderedProminent).tint(theme.hero).foregroundStyle(enabled ? theme.heroInk : theme.muted)
         }
     }
 }
@@ -54,14 +60,11 @@ extension View {
     // Keep the scroll container itself inside the safe area. List can merge
     // scroll-content margins with a side rail, losing the trailing gutter.
     func mainTabPage() -> some View {
-        padding(.horizontal, MainTabLayout.margin)
-            .background(Theme.bg)
-            .foregroundStyle(Theme.ink)
+        modifier(MainTabPage())
     }
 
     func panel() -> some View {
-        padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.panel, in: Theme.panelShape)
+        modifier(PanelStyle())
     }
 
     @ViewBuilder
@@ -274,6 +277,19 @@ struct QuantityEditingArea: UIViewRepresentable {
     @StateObject private var health = HealthService()
     @StateObject private var cloud = CloudSync(transport: AppleCloudTransport())
     @AppStorage("foodRegion") private var foodRegion = "GB"
+    @AppStorage(RitmTheme.storageKey, store: Ritm.themeDefaults) private var themeSelection = RitmTheme.defaultTheme
+
+    private static var themeDefaults: UserDefaults {
+        #if DEBUG
+        if let id = UserDefaults.standard.string(forKey: "testThemeDefaults"),
+           let uuid = UUID(uuidString: id),
+           let defaults = UserDefaults(suiteName: "RitmThemeTests.\(uuid)") {
+            return defaults
+        }
+        #endif
+        return .standard
+    }
+
     @StateObject private var store: Diary = {
         #if DEBUG
         if let id = UserDefaults.standard.string(forKey:"testDiary"), UUID(uuidString:id) != nil {
@@ -350,13 +366,16 @@ struct QuantityEditingArea: UIViewRepresentable {
     }()
     var body: some Scene {
         WindowGroup {
-            Home().environmentObject(store).environmentObject(health)
+            Home(themeSelection: $themeSelection)
+                .environmentObject(store).environmentObject(health)
+                .environment(\.ritmTheme, themeSelection.palette)
+                .preferredColorScheme(themeSelection.appearance)
                 .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
                 .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
                 .environment(\.locale, journalLocale)
-                .tint(Theme.accent)
+                .tint(themeSelection.palette.accent)
                 .alert("Diary", isPresented: Binding(get:{!store.readFailed && store.error != nil}, set:{if !$0 {store.error = nil}})) {
                     Button("OK") { store.error = nil }
                 } message: { Text(store.error ?? "") }
@@ -396,8 +415,9 @@ struct QuantityEditingArea: UIViewRepresentable {
 struct Home: View {
     @EnvironmentObject private var store: Diary
     @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject private var auth = Auth.shared
+    @Environment(\.ritmTheme) private var theme
     @EnvironmentObject private var health: HealthService
+    @Binding var themeSelection: RitmTheme
     @State private var addPinned = false
     @State private var qualityAddRequest = 0
     @State private var tab = HomeTab.overview
@@ -410,13 +430,12 @@ struct Home: View {
     }
 
     private enum Sheet: Identifiable {
-        case login, health, copy(Food), edit(Food, day: String), repeatFood(Food, day: String)
+        case settings, copy(Food), edit(Food, day: String), repeatFood(Food, day: String)
 
         var id: String {
             switch self {
             case .copy(let food): return "copy-" + food.id.uuidString
-            case .login: return "login"
-            case .health: return "health"
+            case .settings: return "settings"
             case .edit(let food, _): return food.id.uuidString
             case .repeatFood(let food, _): return "repeat-" + food.id.uuidString
             }
@@ -470,8 +489,11 @@ struct Home: View {
                 Capture(day: day, manual: true, editing: food, onLoggedDay: { date = Day.date($0) })
             case .repeatFood(let food, let day):
                 Capture(day: day, manual: false, reusing: food, onLoggedDay: { date = Day.date($0) })
-            case .login: LoginScreen()
-            case .health: HealthScreen()
+            case .settings:
+                NavigationStack {
+                    SettingsScreen(selection: $themeSelection)
+                }
+                .preferredColorScheme(themeSelection.appearance)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateToday() }
@@ -531,7 +553,9 @@ struct Home: View {
                            onAdd: { tab = .add })
                 .navigationTitle("Overview")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { integrations }
+                .toolbarBackground(theme.bg, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbar { settingsButton }
         }
     }
 
@@ -542,7 +566,9 @@ struct Home: View {
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) })
                 .navigationTitle("Diary")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { integrations }
+                .toolbarBackground(theme.bg, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbar { settingsButton }
         }
     }
 
@@ -553,6 +579,9 @@ struct Home: View {
                 qualityAddRequest += 1
                 tab = .add
             })
+            .toolbarBackground(theme.bg, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar { settingsButton }
         }
     }
 
@@ -562,23 +591,21 @@ struct Home: View {
             .qualityRequest(qualityAddRequest)
     }
 
-    @ToolbarContentBuilder
-    private var integrations: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
+    private var settingsButton: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
             let checkHealth = store.healthSettings.enabled && health.needsWriteAccess
-            Button { screen = .health } label: {
-                Image(systemName: checkHealth ? "heart.text.clipboard" : "heart")
-                    .overlay(alignment: .topTrailing) { if checkHealth { Image(systemName: "exclamationmark.circle.fill").font(.caption2).foregroundStyle(.orange).offset(x: 5, y: -4) } }
+            Button { screen = .settings } label: {
+                Image(systemName: "gearshape")
+                    .overlay(alignment: .topTrailing) {
+                        if checkHealth {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.caption2).foregroundStyle(.orange).offset(x: 5, y: -4)
+                        }
+                    }
             }
-            .accessibilityLabel(checkHealth ? "Check Health access" : "Apple Health")
-            .accessibilityIdentifier("diary.health")
-
-            Button { screen = .login } label: {
-                Image(systemName: auth.connected ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
-            }
-            .accessibilityLabel("Account")
-            .accessibilityValue(auth.connected ? "Connected" : "Signed out")
-            .accessibilityIdentifier("diary.login")
+            .accessibilityLabel("Settings")
+            .accessibilityHint(checkHealth ? "Check Apple Health access in Settings" : "")
+            .accessibilityIdentifier("settings.open")
         }
     }
 
@@ -624,19 +651,24 @@ struct JournalCalendarPicker: View {
 }
 
 struct DayStatusActions: View {
+    @Environment(\.ritmTheme) private var theme
     let status: DayLogStatus
     let prefix: String
     var daySuffix = ""
     var prompt = "Mark day as"
     var hasFood = false
+    var isOnHero = false
     let onSelect: (DayLogStatus) -> Void
     @State private var askFasting = false
     @State private var previous: DayLogStatus?
 
+    private var captionColor: Color { isOnHero ? theme.heroInk.opacity(0.88) : theme.muted }
+    private var actionTint: Color { isOnHero ? theme.lime : theme.accent }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             CardPair(alignment: .center, spacing: 8) {
-                Text(prompt).font(.subheadline).foregroundStyle(Theme.muted)
+                Text(prompt).font(.subheadline).foregroundStyle(captionColor)
             } trailing: {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) { choices }.fixedSize()
@@ -646,7 +678,7 @@ struct DayStatusActions: View {
             }
             if let previous, status == .incomplete || status == .notLogged {
                 HStack {
-                    Text("Marked incomplete").font(.footnote).foregroundStyle(Theme.muted)
+                    Text("Marked incomplete").font(.footnote).foregroundStyle(captionColor)
                     Spacer(minLength: 4)
                     Button {
                         self.previous = nil
@@ -656,6 +688,7 @@ struct DayStatusActions: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
+                    .tint(actionTint)
                     .accessibilityLabel("Undo marking day incomplete")
                     .accessibilityIdentifier("day.undo")
                 }
@@ -693,6 +726,7 @@ struct DayStatusActions: View {
         }
             .controlSize(.large)
             .ritmActionStyle(prominent: active)
+            .tint(actionTint)
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityHint(active ? "Tap again to clear this status" : "Mark this day as " + name.lowercased())
             .accessibilityIdentifier(prefix + "." + value.rawValue + daySuffix)
@@ -747,6 +781,7 @@ private extension Food {
 }
 
 struct DiaryFoodRow: View {
+    @Environment(\.ritmTheme) private var theme
     let food: Food
     let showsChevron: Bool
     @ScaledMetric(relativeTo: .subheadline) private var columnWidth: CGFloat = 86
@@ -763,10 +798,10 @@ struct DiaryFoodRow: View {
                     Text(food.name).font(.headline)
                 }
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.caption).foregroundStyle(Theme.muted)
+                    Text(subtitle).font(.caption).foregroundStyle(theme.muted)
                 }
             }
-            .foregroundStyle(Theme.ink)
+            .foregroundStyle(theme.ink)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 4) {
@@ -779,19 +814,19 @@ struct DiaryFoodRow: View {
                             Text("kcal").font(.caption)
                         }
                     }
-                    .font(.subheadline.bold()).foregroundStyle(Theme.accent)
+                    .font(.subheadline.bold()).foregroundStyle(theme.accent)
                     .accessibilityElement(children: .ignore).accessibilityLabel("\(amount) kcal")
                 } else {
                     Text(imported ? "No calories imported" : "—").font(.subheadline)
                 }
                 if !portion.isEmpty {
-                    Text(portion).font(.caption).foregroundStyle(Theme.muted)
+                    Text(portion).font(.caption).foregroundStyle(theme.muted)
                 }
             }
             .monospacedDigit()
             .multilineTextAlignment(.trailing)
             .frame(width: min(116, columnWidth), alignment: .trailing)
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
                 .opacity(showsChevron ? 1 : 0).accessibilityHidden(true)
         }
         .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
@@ -802,6 +837,7 @@ struct DiaryFoodRow: View {
 
 struct DiaryScreen: View {
     @EnvironmentObject private var store: Diary
+    @Environment(\.ritmTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var date: Date
@@ -844,7 +880,7 @@ struct DiaryScreen: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(food.name).font(.title2.bold())
                 FoodSource(item: food)
-                if !food.portionDisplay.isEmpty { Text(food.portionDisplay).foregroundStyle(Theme.muted) }
+                if !food.portionDisplay.isEmpty { Text(food.portionDisplay).foregroundStyle(theme.muted) }
                 Text(facts.energyDescription).font(.title.bold()).monospacedDigit()
                 ForEach(NutritionMetric.macros) { metric in
                     LabeledContent(metric.name, value: facts.amount(metric.field).formatted(unit: "g", fractionDigits: metric.fractionDigits))
@@ -854,7 +890,7 @@ struct DiaryScreen: View {
                     Button("Edit entry", systemImage: "pencil") { onEdit(food) }
                         .controlSize(.large).ritmActionStyle(prominent: true)
                 } else {
-                    Text(food.note).font(.subheadline).foregroundStyle(Theme.muted)
+                    Text(food.note).font(.subheadline).foregroundStyle(theme.muted)
                 }
                 if food.canRepeat {
                     Button("Copy to…", systemImage: "doc.on.doc") { onCopy(food) }
@@ -875,7 +911,7 @@ struct DiaryScreen: View {
                             .id(day)
                             .padding(typeSize.isAccessibilitySize ? 10 : 16)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 26))
+                            .background(theme.panel, in: Theme.panelShape)
                     }
                 }
                 .buttonStyle(.borderless)
@@ -908,7 +944,7 @@ struct DiaryScreen: View {
                                                        bottomLeadingRadius: last ? 26 : 0,
                                                        bottomTrailingRadius: last ? 26 : 0,
                                                        topTrailingRadius: first ? 26 : 0)
-                                    .fill(selected ? Theme.accent.opacity(0.12) : Theme.panel)
+                                    .fill(selected ? theme.accent.opacity(0.12) : theme.panel)
                             )
                     }
                 }
@@ -917,7 +953,7 @@ struct DiaryScreen: View {
             if typeSize.isAccessibilitySize {
                 Section {
                     dayControls(nutrition).id(day)
-                        .listRowBackground(RoundedRectangle(cornerRadius: 26).fill(Theme.panel))
+                        .listRowBackground(Theme.panelShape.fill(theme.panel))
                 }
                 .listSectionSeparator(.hidden)
             }
@@ -943,7 +979,7 @@ struct DiaryScreen: View {
                     Text("Food log").font(.title2.bold())
                 } trailing: {
                     if energy.value != nil {
-                        Text(nutrition.energyDescription).font(.subheadline.bold()).foregroundStyle(Theme.muted)
+                        Text(nutrition.energyDescription).font(.subheadline.bold()).foregroundStyle(theme.muted)
                     }
                 }
             }
@@ -951,7 +987,7 @@ struct DiaryScreen: View {
                 Text(nutrition.status == .fasting
                      ? "Fasting · Saved entries count as zero."
                      : "Incomplete · Excluded from trends.")
-                    .font(.footnote.weight(.medium)).foregroundStyle(Theme.ink)
+                    .font(.footnote.weight(.medium)).foregroundStyle(theme.ink)
                     .accessibilityIdentifier("diary.status.summary")
             }
             if !typeSize.isAccessibilitySize { dayControls(nutrition) }
@@ -1039,7 +1075,7 @@ struct DiaryScreen: View {
                 }
             }
             Text(food.fromRitmDevice == true ? "Edit on the original device, then sync with Apple Health." : "Daily total. Changes in the source app appear after syncing.")
-                .font(.caption).foregroundStyle(Theme.muted)
+                .font(.caption).foregroundStyle(theme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)

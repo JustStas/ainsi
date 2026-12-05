@@ -21,6 +21,7 @@ extension Binding where Value == [FoodDraft] {
 }
 
 struct Capture: View {
+    @Environment(\.ritmTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .caption) private var actionWidth: CGFloat = 94
     let day: String
@@ -72,7 +73,7 @@ struct Capture: View {
     @State private var removedPhoto: (photo: CapturePhoto, index: Int)?
     @AccessibilityFocusState private var focusedPhoto: UUID?
     @AccessibilityFocusState private var undoPhotoFocused: Bool
-    @AppStorage("foodRegion") private var country = "GB"
+    @AppStorage("foodRegion") private var preferredCountry = "GB"
     @State private var pickingRegion = false
     @State private var pickingPlace = false
     @State private var showingCamera = false
@@ -142,6 +143,7 @@ struct Capture: View {
     private var orderReview: Bool { (embedded || reusing != nil) && session.drafts.usesOrderReview }
     private var reviewAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.22) }
     private var loggingDay: String { session.destination(for: day) }
+    private var country: String { session.draftCountry ?? preferredCountry }
     private var hasSheetChanges: Bool {
         !embedded && (loggingDay != day || session.drafts != initialDrafts || !session.photos.isEmpty || !session.note.isEmpty || loadingPhotos || !selected.isEmpty || cameraImage != nil || task != nil)
     }
@@ -234,7 +236,7 @@ struct Capture: View {
                     session.restaurant = place.name
                     session.city = place.city
                     session.website = place.website
-                    if !place.country.isEmpty { country = place.country.uppercased() }
+                    if !place.country.isEmpty { selectCountry(place.country.uppercased()) }
                 }
             }
             .sheet(isPresented: $pickingRegion) {
@@ -242,8 +244,8 @@ struct Capture: View {
                     if country != code {
                         session.city = ""
                         session.website = ""
-                        country = code
                     }
+                    selectCountry(code)
                 }
             }
             .sheet(isPresented: $showingLogin, onDismiss: {
@@ -315,7 +317,7 @@ struct Capture: View {
                 }
                 Button("Keep manual", role: .cancel) { autoFill = false }
             } message: {
-                Text("After each scan, Ritm can send the product name, ingredients, serving and nutrition to OpenAI. Change this in Account or Barcode.")
+                Text("After each scan, Ritm can send the product name, ingredients, serving and nutrition to OpenAI. Change this in Settings or Barcode.")
             }
             .alert("Analysis interrupted", isPresented: Binding(
                 get: { scenePhase == .active && analysisInterruption != nil },
@@ -330,7 +332,7 @@ struct Capture: View {
                 Button("Close", role: .cancel) {}
             } message: { Text(error ?? "") }
         }
-        .tint(Theme.accent)
+        .tint(theme.accent)
         .interactiveDismissDisabled(hasSheetChanges)
         .task(id: barcodeAttempt) {
             guard let barcode else { return }
@@ -470,11 +472,11 @@ struct Capture: View {
         if task == nil {
             DisclosureGroup(isExpanded: $showingPrivacy) {
                 Text(barcode != nil ? "Analyze sends your photos and description to OpenAI. Ritm keeps photos on this device until you log or discard the draft. Only product details sync through iCloud." : "Draft text and results sync through iCloud. Ritm keeps photos on this device until you log or discard the draft. Analyze sends your description, photos and restaurant details to OpenAI. Ritm tries to trim order numbers, payment and delivery details on recognised English Deliveroo receipts. Other images may be sent in full. Crop private details before adding photos. Apple Maps uses your location for nearby search.")
-                    .font(.caption).foregroundStyle(Theme.muted)
+                    .font(.caption).foregroundStyle(theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } label: {
                 Label("How analysis uses your data", systemImage: "info.circle")
-                    .font(.caption).foregroundStyle(Theme.muted)
+                    .font(.caption).foregroundStyle(theme.muted)
             }.accessibilityIdentifier("scan.privacy")
         }
     }
@@ -485,7 +487,7 @@ struct Capture: View {
                 CardPair(alignment: .center) {
                     Text("Photos").font(.headline)
                 } trailing: {
-                    Text("\(session.photos.count) of \(Analyzer.maximumImages)").font(.caption).foregroundStyle(Theme.muted)
+                    Text("\(session.photos.count) of \(Analyzer.maximumImages)").font(.caption).foregroundStyle(theme.muted)
                 }
             }
             if !session.photos.isEmpty {
@@ -510,7 +512,7 @@ struct Capture: View {
                                     undoPhotoFocused = true
                                 } label: {
                                     Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                                        .foregroundStyle(.white, Theme.hero.opacity(0.90)).font(.title2)
+                                        .foregroundStyle(.white, .black.opacity(0.78)).font(.title2)
                                         .frame(width: 44, height: 44).contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("Remove photo " + position)
@@ -602,7 +604,7 @@ struct Capture: View {
                 Divider()
                 Button { pickingRegion = true } label: {
                     HStack {
-                        Text("Preferred country").foregroundStyle(Theme.muted)
+                        Text("Preferred country").foregroundStyle(theme.muted)
                         Spacer()
                         Text(RegionPicker.name(country)).multilineTextAlignment(.trailing)
                         Image(systemName: "chevron.down").font(.caption.bold())
@@ -612,7 +614,7 @@ struct Capture: View {
                     .accessibilityIdentifier("scan.restaurant")
                 TextField("City", text: placeField($session.city)).accessibilityIdentifier("scan.city")
                 if let host = URL(string: session.website)?.host {
-                    Label(host, systemImage: "link").font(.caption).foregroundStyle(Theme.muted)
+                    Label(host, systemImage: "link").font(.caption).foregroundStyle(theme.muted)
                 }
             }.padding(.top, 12)
         } label: {
@@ -625,7 +627,7 @@ struct Capture: View {
         VStack(alignment: .leading, spacing: 14) {
             Label(code, systemImage: "barcode").font(.headline.monospacedDigit())
             if let barcodeProblem {
-                Text(barcodeProblem).font(.subheadline).foregroundStyle(Theme.muted)
+                Text(barcodeProblem).font(.subheadline).foregroundStyle(theme.muted)
                 Button(action: beginLabel) {
                     Label("Use a nutrition label", systemImage: "camera").frame(maxWidth: .infinity, minHeight: 30)
                 }.ritmActionStyle(prominent: true).accessibilityIdentifier("barcode.label")
@@ -733,7 +735,7 @@ struct Capture: View {
             VStack(alignment: .leading, spacing: 4) {
                 if failedQualityID == draft.id {
                     Text("Couldn’t fill in missing nutrients. You can still save this food.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }
                 Button {
                     hideKeyboard()
@@ -745,7 +747,7 @@ struct Capture: View {
                         .font(.subheadline.bold()).frame(minHeight: 44)
                 }.disabled(qualityRequest != nil).accessibilityIdentifier("food.estimateQuality")
                 Text("Sends the food name, serving, ingredients and nutrition to OpenAI.")
-                    .font(.caption).foregroundStyle(Theme.muted)
+                    .font(.caption).foregroundStyle(theme.muted)
             }
         }
     }
@@ -763,7 +765,7 @@ struct Capture: View {
                 Label(barcode, systemImage: "barcode").font(.footnote.monospacedDigit())
             } trailing: {
                 if cachedBarcode { Text("Saved product").font(.caption) }
-            }.foregroundStyle(Theme.muted)
+            }.foregroundStyle(theme.muted)
         }
         if orderReview {
             orderHeader
@@ -794,7 +796,7 @@ struct Capture: View {
                 .accessibilityIdentifier("food.partialAnalysis")
         } else if !session.summary.isEmpty {
             DisclosureGroup("Analysis notes") {
-                Text(session.summary).font(.subheadline).foregroundStyle(Theme.muted)
+                Text(session.summary).font(.subheadline).foregroundStyle(theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
             }.font(.subheadline).accessibilityIdentifier("food.summary")
         }
@@ -904,14 +906,14 @@ struct Capture: View {
         }
         .padding(orderReview && !expanded ? 10 : 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: orderReview ? 20 : 26))
+        .background(theme.panel, in: RoundedRectangle(cornerRadius: orderReview ? 20 : 26))
     }
 
     private var footer: some View {
         VStack(spacing: 8) {
             if draftWriteFailed {
                 Text("Your latest changes may be lost if the app closes. Check your available storage.")
-                    .font(.footnote).foregroundStyle(Theme.ink)
+                    .font(.footnote).foregroundStyle(theme.ink)
             }
             if reviewing {
                 let selected = session.drafts.selectedDrafts
@@ -940,7 +942,7 @@ struct Capture: View {
                             }
                         }.accessibilityIdentifier("food.fixSelected")
                     } else {
-                        Text(problem).foregroundStyle(Theme.muted).font(.footnote)
+                        Text(problem).foregroundStyle(theme.muted).font(.footnote)
                     }
                 } else if ready && onAddToSelection == nil {
                     MealBudgetPreview(day: loggingDay, foods: foods)
@@ -990,7 +992,7 @@ struct Capture: View {
     private var pendingReview: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                ProgressView().tint(Theme.accent)
+                ProgressView().tint(theme.accent)
                 Text(analysisProgress).font(.headline)
                     .accessibilityIdentifier("scan.stage")
                 Spacer(minLength: 0)
@@ -998,17 +1000,17 @@ struct Capture: View {
             ForEach(0..<max(1, previewNames.count), id: \.self) { index in
                 let name = previewNames.indices.contains(index) ? previewNames[index] : ""
                 HStack(spacing: 14) {
-                    Circle().stroke(Theme.muted.opacity(0.2), lineWidth: 2)
+                    Circle().stroke(theme.muted.opacity(0.2), lineWidth: 2)
                         .frame(width: 21, height: 21)
                     VStack(alignment: .leading, spacing: 10) {
                         if name.isEmpty {
-                            Capsule().fill(Theme.muted.opacity(0.18)).frame(maxWidth: 205, minHeight: 16, maxHeight: 16)
+                            Capsule().fill(theme.muted.opacity(0.18)).frame(maxWidth: 205, minHeight: 16, maxHeight: 16)
                         } else {
                             Text(verbatim: name).font(.subheadline.bold())
                                 .fixedSize(horizontal: false, vertical: true)
                                 .contentTransition(.opacity)
                         }
-                        Capsule().fill(Theme.muted.opacity(0.12)).frame(maxWidth: 122, minHeight: 11, maxHeight: 11)
+                        Capsule().fill(theme.muted.opacity(0.12)).frame(maxWidth: 122, minHeight: 11, maxHeight: 11)
                     }
                 }
                 .panel()
@@ -1295,12 +1297,13 @@ struct Capture: View {
 }
 
 private struct AnalysisShimmer: View {
+    @Environment(\.ritmTheme) private var theme
     var body: some View {
         // A shared clock keeps rows in sync as streamed names animate into place.
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
             let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.1) / 2.1
             GeometryReader { geometry in
-                LinearGradient(colors: [.clear, Theme.accent.opacity(0.16), .clear],
+                LinearGradient(colors: [.clear, theme.accent.opacity(0.16), .clear],
                                startPoint: UnitPoint(x: 0.18, y: 0),
                                endPoint: UnitPoint(x: 0.82, y: 1))
                     .offset(x: geometry.size.width * (2 * phase - 1))
@@ -1326,6 +1329,11 @@ private func shortCaptureDate(_ key: String) -> String {
 }
 
 private extension Capture {
+    func selectCountry(_ code: String) {
+        session.draftCountry = snapshot.isEmpty ? nil : code
+        preferredCountry = code
+    }
+
     func discardAndClose() {
         do {
             if readingLabel {
@@ -1402,7 +1410,7 @@ private extension Capture {
                     }.accessibilityLabel("Discard saved draft")
                 }
             }
-            Text("New for " + shortCaptureDate(day)).font(.caption.bold()).foregroundStyle(Theme.muted)
+            Text("New for " + shortCaptureDate(day)).font(.caption.bold()).foregroundStyle(theme.muted)
                 .accessibilityIdentifier("scan.new")
         }
         .confirmationDialog("Delete this draft and its local photos?", isPresented: Binding(
@@ -1496,7 +1504,7 @@ private extension Capture {
         session.restaurant = draft.restaurant
         session.city = draft.city
         session.website = draft.website
-        country = draft.country
+        session.draftCountry = draft.country
         session.summary = draft.summary
         session.drafts = draft.foods
         recovery = .ready
@@ -1558,6 +1566,7 @@ private struct ScanLabelStyle: LabelStyle {
 }
 
 private struct OrderFoodRow: View {
+    @Environment(\.ritmTheme) private var theme
     @Binding var draft: FoodDraft
     let expanded: Bool
     let showDetails: () -> Void
@@ -1578,7 +1587,7 @@ private struct OrderFoodRow: View {
                 UISelectionFeedbackGenerator().selectionChanged()
             } label: {
                 Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                    .font(.title2).foregroundStyle(included ? Theme.accent : Theme.muted)
+                    .font(.title2).foregroundStyle(included ? theme.accent : theme.muted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -1589,11 +1598,11 @@ private struct OrderFoodRow: View {
             Button(action: showDetails) {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(name).font(.subheadline.bold()).foregroundStyle(Theme.ink)
-                        Text(quantity).font(.footnote).foregroundStyle(Theme.muted).monospacedDigit()
+                        Text(name).font(.subheadline.bold()).foregroundStyle(theme.ink)
+                        Text(quantity).font(.footnote).foregroundStyle(theme.muted).monospacedDigit()
                     }.fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(Theme.muted)
+                    Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(theme.muted)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                         .accessibilityHidden(true)
                 }
@@ -1610,6 +1619,7 @@ private struct CorrectionError: LocalizedError {
 }
 
 private struct CorrectionSheet: View {
+    @Environment(\.ritmTheme) private var theme
     let draft: FoodDraft
     let summary: String
     let savedEntry: Bool
@@ -1668,7 +1678,7 @@ private struct CorrectionSheet: View {
                         .accessibilityIdentifier("correction.submit")
                     }
                     Text(savedEntry ? "OpenAI receives this saved food, its available ingredients and your comments. Original photos are not stored with diary entries." : "OpenAI receives this food, your comments, the original description, restaurant details and any photos available on this device. This uses your ChatGPT plan.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }.padding(.vertical, MainTabLayout.top)
             }
             .mainTabPage()
@@ -1682,11 +1692,12 @@ private struct CorrectionSheet: View {
             .onAppear { focused = true }
             .onDisappear { task?.cancel() }
             .interactiveDismissDisabled(task != nil)
-        }.tint(Theme.accent)
+        }.tint(theme.accent)
     }
 }
 
 struct FoodSource: View {
+    @Environment(\.ritmTheme) private var theme
     let item: Food
 
     private var source: (title: String, icon: String)? {
@@ -1716,14 +1727,14 @@ struct FoodSource: View {
             Link(destination: url) {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(linkTitle).font(.caption).foregroundStyle(Theme.muted)
+                        Text(linkTitle).font(.caption).foregroundStyle(theme.muted)
                         Text(verbatim: host).font(.subheadline.bold())
                     }
                     .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
                     Image(systemName: "arrow.up.right.square").accessibilityHidden(true)
                 }
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(theme.accent)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -1739,13 +1750,14 @@ struct FoodSource: View {
             }
         } else if let source {
             Label(source.title, systemImage: source.icon)
-                .font(.caption.bold()).foregroundStyle(Theme.accent)
+                .font(.caption.bold()).foregroundStyle(theme.accent)
                 .accessibilityIdentifier("food.source")
         }
     }
 }
 
 private struct FoodEditor<QualityAction: View>: View {
+    @Environment(\.ritmTheme) private var theme
     @Binding var draft: FoodDraft
     let onCorrect: (() -> Void)?
     @ViewBuilder let qualityAction: () -> QualityAction
@@ -1782,7 +1794,7 @@ private struct FoodEditor<QualityAction: View>: View {
             TextField("Serving description", text: $draft.portion, axis: .vertical)
                 .lineLimit(1...4).font(.subheadline).frame(minHeight: 44).accessibilityIdentifier("food.portion")
             if !item.restaurant.isEmpty {
-                Label(item.restaurant, systemImage: "mappin").font(.caption).foregroundStyle(Theme.muted)
+                Label(item.restaurant, systemImage: "mappin").font(.caption).foregroundStyle(theme.muted)
             }
             Divider()
             portionControls
@@ -1790,7 +1802,7 @@ private struct FoodEditor<QualityAction: View>: View {
             if let ingredients = draft.original.ingredients, let multiplier = draft.consumedMultiplier {
                 if draft.recipeNutritionChanged {
                     Text("Changing original calories or macros removes the old ingredient breakdown.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 } else {
                     if !draft.removeIngredients {
                         IngredientBreakdown(ingredients: ingredients, multiplier: multiplier)
@@ -1827,10 +1839,10 @@ private struct FoodEditor<QualityAction: View>: View {
             if !item.note.isEmpty {
                 Divider()
                 if item.kcal == nil || item.sourceType == "openfoodfacts" || item.sourceType == "label" {
-                    Text(verbatim: item.note).font(.footnote).foregroundStyle(Theme.muted)
+                    Text(verbatim: item.note).font(.footnote).foregroundStyle(theme.muted)
                 } else {
                     DisclosureGroup("Food notes") {
-                        Text(verbatim: item.note).font(.footnote).foregroundStyle(Theme.muted)
+                        Text(verbatim: item.note).font(.footnote).foregroundStyle(theme.muted)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                     }.font(.subheadline)
                 }
@@ -1851,7 +1863,7 @@ private struct FoodEditor<QualityAction: View>: View {
                             .frame(minWidth: 60, maxWidth: .infinity, minHeight: 52)
                             .accessibilityLabel("Food quantity").accessibilityIdentifier("food.quantity")
                         Text(draft.unit.isHundredUnit ? draft.unit.quantitySuffix : draft.unit.title(for: draft.quantity))
-                            .font(.subheadline).foregroundStyle(Theme.muted)
+                            .font(.subheadline).foregroundStyle(theme.muted)
                             .accessibilityHidden(draft.unit.isHundredUnit)
                     }
                 }
@@ -1862,7 +1874,7 @@ private struct FoodEditor<QualityAction: View>: View {
                 .onTapGesture { editingQuantity = true }
                 if editingQuantity {
                     Button { draft.quantity = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(theme.muted)
                             .frame(width: 44, height: 52).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1871,10 +1883,10 @@ private struct FoodEditor<QualityAction: View>: View {
                     .accessibilityIdentifier("food.quantity.clear")
                 }
             }
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 14))
+            .background(theme.bg, in: RoundedRectangle(cornerRadius: 14))
             .overlay {
                 RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(editingQuantity ? Theme.accent : Theme.muted.opacity(0.3), lineWidth: editingQuantity ? 2 : 1)
+                    .strokeBorder(editingQuantity ? theme.accent : theme.muted.opacity(0.3), lineWidth: editingQuantity ? 2 : 1)
                     .allowsHitTesting(false)
             }
             .background { if editingQuantity { QuantityEditingArea() } }
@@ -1920,7 +1932,7 @@ private struct FoodEditor<QualityAction: View>: View {
                             draft.gramsPerServing.isEmpty ? "" : draft.gramsPerServing + " g",
                             draft.millilitresPerServing.isEmpty ? "" : draft.millilitresPerServing + " mL"]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
-                Text("1 serving = " + size).font(.footnote).foregroundStyle(Theme.muted)
+                Text("1 serving = " + size).font(.footnote).foregroundStyle(theme.muted)
                     .accessibilityIdentifier("food.referenceSize")
             }
             DisclosureGroup(isExpanded: $editingMeasurements) {
@@ -1936,7 +1948,7 @@ private struct FoodEditor<QualityAction: View>: View {
                             .accessibilityLabel("Volume per serving in millilitres").accessibilityIdentifier("food.servingMillilitres")
                     }
                     Text("Enter both to convert between grams and millilitres.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }.padding(.top, 12)
             } label: {
                 Text("Serving weight and volume").font(.subheadline)
@@ -1977,7 +1989,7 @@ private struct FoodEditor<QualityAction: View>: View {
                 }
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 18))
+            .background(theme.bg, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func total(_ value: String, field: String) -> String {
@@ -1990,7 +2002,7 @@ private struct FoodEditor<QualityAction: View>: View {
 
     private func totalMetric(_ label: String, _ value: String, _ field: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption2).foregroundStyle(Theme.muted)
+            Text(label).font(.caption2).foregroundStyle(theme.muted)
             Text(total(value, field: field) + " g").font(.caption.bold()).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -2015,18 +2027,18 @@ private struct FoodEditor<QualityAction: View>: View {
                     labelField("Total sugars", "sugars", $draft.sugars)
                     labelField("Free sugars", "freeSugarsG", qualityBinding(.freeSugarsG))
                     Text("Count added sugars, honey, syrups and sugars from juice or purée. Leave unknown amounts blank. Enter 0 for none.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                     Divider()
                     labelField("Fruit & veg", "fruitVegG", qualityBinding(.fruitVegG))
                     labelField("Cooked pulses", "legumesG", qualityBinding(.legumesG))
                     labelField("Juice & smoothies", "juiceMl", qualityBinding(.juiceMl), unit: "mL")
                     Text("Exclude potatoes, pulses and juice from Fruit & veg. Enter pulses and juice separately, including 0 for none.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                     Divider()
                     labelField("Salt", "salt", $draft.salt)
                     labelField("Sodium", "sodium", $draft.sodium, unit: "mg")
                     Text("Enter either salt or sodium.")
-                        .font(.footnote).foregroundStyle(Theme.muted)
+                        .font(.footnote).foregroundStyle(theme.muted)
                 }.padding(.top, 12)
             } label: {
                 Text("More nutrients").font(.subheadline)
@@ -2038,7 +2050,7 @@ private struct FoodEditor<QualityAction: View>: View {
                     .accessibilityIdentifier("food.nutrientWarning")
             }
             Text("Values for " + PortionUnit.serving.display(draft.original.servingCount ?? 1))
-                .font(.footnote).foregroundStyle(Theme.muted)
+                .font(.footnote).foregroundStyle(theme.muted)
         }
     }
 
@@ -2066,11 +2078,11 @@ private struct FoodEditor<QualityAction: View>: View {
 
     private func grams(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(name + ", g").font(.caption).foregroundStyle(Theme.muted)
+            Text(name + ", g").font(.caption).foregroundStyle(theme.muted)
             numberField(name, id, value).font(.body.bold()).monospacedDigit()
         }.frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 13).padding(.vertical, 10)
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 14))
+        .background(theme.bg, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func qualityBinding(_ key: MealSchema.QualityKey) -> Binding<String> {
@@ -2091,14 +2103,15 @@ private struct FoodEditor<QualityAction: View>: View {
                 Spacer(minLength: 0)
                 input().multilineTextAlignment(.trailing)
                     .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 130)
-                Text(unit).font(.subheadline).foregroundStyle(Theme.muted)
+                Text(unit).font(.subheadline).foregroundStyle(theme.muted)
                     .fixedSize().frame(minWidth: unitWidth, alignment: .trailing)
             }
         }
     }
 }
 
-private struct RegionPicker: View {
+struct RegionPicker: View {
+    @Environment(\.ritmTheme) private var theme
     var select: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -2124,9 +2137,9 @@ private struct RegionPicker: View {
                     dismiss()
                 } label: {
                     HStack {
-                        Text(Self.name(code)).foregroundStyle(Theme.ink)
+                        Text(Self.name(code)).foregroundStyle(theme.ink)
                         Spacer()
-                        Text(code).foregroundStyle(Theme.muted)
+                        Text(code).foregroundStyle(theme.muted)
                     }
                 }
             }.navigationTitle("Preferred country")
@@ -2163,6 +2176,7 @@ private struct CameraView: UIViewControllerRepresentable {
 }
 
 private struct AnalysisPhotoPreview: View {
+    @Environment(\.ritmTheme) private var theme
     let photo: CapturePhoto
     @Environment(\.dismiss) private var dismiss
     @State private var preview: Data?
@@ -2181,7 +2195,7 @@ private struct AnalysisPhotoPreview: View {
                 } else { ProgressView() }
             }
             .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.bg).foregroundStyle(Theme.ink)
+            .background(theme.bg).foregroundStyle(theme.ink)
             .navigationTitle("Photo for analysis").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) {
                 Button("Done") { dismiss() }.accessibilityIdentifier("scan.previewClose")

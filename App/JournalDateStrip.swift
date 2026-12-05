@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct JournalDateStrip: View {
+    @Environment(\.ritmTheme) private var theme
     @State private var stripMirror = DayStripMirror()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -45,7 +46,7 @@ struct JournalDateStrip: View {
                 ScrollingDays(date: date, today: today, size: days.size, minWidth: days.minWidth,
                               reduceMotion: reduceMotion, mirror: stripMirror, isRim: true,
                               select: { _ in }, content: { dayLabel($0).accessibilityHidden(true) })
-                    .background(Theme.panel)
+                    .background(theme.panel)
                     .scaleEffect(x: 0.925, y: 1.025)
                     .mask {
                         shape.strokeBorder(lineWidth: 5.5)
@@ -58,11 +59,11 @@ struct JournalDateStrip: View {
                     .mask { shape.strokeBorder(.white.opacity(0.54), lineWidth: 1.5) }
                     .overlay {
                         if colorScheme == .light {
-                            shape.strokeBorder(Theme.accent.opacity(0.28), lineWidth: 0.8)
+                            shape.strokeBorder(theme.accent.opacity(0.28), lineWidth: 0.8)
                         }
                     }
             } else {
-                shape.strokeBorder(Theme.accent, lineWidth: 2).frame(width: width)
+                shape.strokeBorder(theme.accent, lineWidth: 2).frame(width: width)
             }
         }
         .frame(width: days.size.width, height: days.size.height)
@@ -100,17 +101,17 @@ struct JournalDateStrip: View {
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .foregroundStyle(current ? Theme.accent : Theme.muted)
+                .foregroundStyle(current ? theme.accent : theme.muted)
             Text(day.formatted(.dateTime.day().locale(journalLocale)))
                 .font(.system(.headline, design: .rounded))
-            Circle().fill(Theme.accent)
+            Circle().fill(theme.accent)
                 .frame(width: 5, height: 5)
                 .opacity(status == .recorded || status == .incomplete ? 1 : 0)
         }
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, minHeight: 52)
         .contentShape(Rectangle())
-        .foregroundStyle(Theme.ink)
+        .foregroundStyle(theme.ink)
         .opacity(future ? 0.38 : 1)
     }
 

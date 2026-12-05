@@ -125,6 +125,7 @@ private extension Food {
 }
 
 struct FavouriteButton: View {
+    @Environment(\.ritmTheme) private var theme
     let food: Food
     var compact = false
     var identifier: String? = nil
@@ -137,7 +138,7 @@ struct FavouriteButton: View {
         Button { store.toggleFavourite(food) } label: {
             if compact {
                 Image(systemName: symbol)
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(theme.accent)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                     .accessibilityLabel(title + ", " + food.name)
@@ -152,6 +153,7 @@ struct FavouriteButton: View {
 // MARK: - Recent foods and favorites
 
 struct RecentFoodsSheet: View {
+    @Environment(\.ritmTheme) private var theme
     let day: String
     let onLoggedDay: ((String) -> Void)?
     let onSaved: () -> Void
@@ -200,10 +202,10 @@ struct RecentFoodsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Label("Logging for " + Day.date(day).formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "en_GB"))), systemImage: "calendar")
-                        .font(.subheadline).foregroundStyle(Theme.muted)
+                        .font(.subheadline).foregroundStyle(theme.muted)
                         .accessibilityIdentifier("recent.day")
                     HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
+                        Image(systemName: "magnifyingglass").foregroundStyle(theme.muted)
                         TextField("Search food or restaurant", text: $query)
                             .autocorrectionDisabled().focused($searching)
                             .accessibilityIdentifier("recent.search")
@@ -211,7 +213,7 @@ struct RecentFoodsSheet: View {
                             Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44) }
                                 .accessibilityLabel("Clear search")
                         }
-                    }.padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+                    }.padding(14).background(theme.panel, in: RoundedRectangle(cornerRadius: 16))
                     if entries.isEmpty {
                         if !favoritesOnly {
                             Button(selectedFoods.isEmpty ? "Add manually" : "Add manually to selection") {
@@ -235,7 +237,7 @@ struct RecentFoodsSheet: View {
             .onChange(of: store.localRevision, initial: true) { reloadCatalogue() }
             .onChange(of: store.favourites) { if favoritesOnly { reloadCatalogue() } }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.bg).foregroundStyle(Theme.ink)
+            .background(theme.bg).foregroundStyle(theme.ink)
             .navigationTitle(favoritesOnly ? "Favorites" : "Recent foods")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
@@ -253,7 +255,7 @@ struct RecentFoodsSheet: View {
                         }.frame(maxWidth: .infinity, minHeight: 32)
                     }.ritmActionStyle(prominent: true).controlSize(.large)
                         .accessibilityIdentifier("recent.review")
-                        .padding().background(Theme.bg)
+                        .padding().background(theme.bg)
                 }
             }
             .sheet(isPresented: $reviewing) {
@@ -265,7 +267,7 @@ struct RecentFoodsSheet: View {
                         onAddToSelection: selectedFoods.isEmpty ? nil : addToSelection, onLoggedDay: onLoggedDay,
                         onSaved: { manual = false; onSaved() })
             }
-        }.tint(Theme.accent)
+        }.tint(theme.accent)
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -289,7 +291,7 @@ struct RecentFoodsSheet: View {
         let selected = selectedFoods.contains { $0.id == entry.id }
         let selection = Button { toggle(entry) } label: {
             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.title2).foregroundStyle(selected ? Theme.accent : Theme.muted)
+                .font(.title2).foregroundStyle(selected ? theme.accent : theme.muted)
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityLabel((selected ? "Deselect " : "Select ") + entry.food.name)
@@ -318,12 +320,12 @@ struct RecentFoodsSheet: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(entry.food.name).font(.headline)
             if !entry.food.restaurant.isEmpty {
-                Text(entry.food.restaurant).font(.subheadline).foregroundStyle(Theme.muted)
+                Text(entry.food.restaurant).font(.subheadline).foregroundStyle(theme.muted)
             }
-            Text(entry.food.repeatDetails).font(.caption).foregroundStyle(Theme.muted)
+            Text(entry.food.repeatDetails).font(.caption).foregroundStyle(theme.muted)
             if let day = entry.day {
                 Text("Last logged " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB"))))
-                    .font(.caption2).foregroundStyle(Theme.muted)
+                    .font(.caption2).foregroundStyle(theme.muted)
             }
         }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
