@@ -156,6 +156,82 @@ final class PortionTests: XCTestCase {
         XCTAssertNil(draft.macroDisplay("carbs"))
     }
 
+    func testPortionNutritionEditsScaleOnceAcrossQuantityChangesAndDraftRecovery() throws {
+        let ingredient = FoodIngredient(name: "Oats", kcal: 200, protein: 8.7, fat: 4, carbs: 32)
+        let food = Food(name: "Porridge", kcal: 200, protein: 8.7, fat: 4, carbs: 32, fiber: 1,
+                        sourceType: "estimate", multiplier: 0.5, servingCount: 2, gramsPerServing: 200,
+                        ingredients: [ingredient])
+        var draft = FoodDraft(food)
+        XCTAssertEqual(draft.portionNutritionText(for: .protein, editing: false), "4")
+        XCTAssertEqual(draft.portionNutritionText(for: .protein, editing: true), "4.35")
+        XCTAssertEqual(draft.food, food)
+
+        draft.setPortionNutrition("125", for: .kcal)
+        draft.setPortionNutrition("9,25", for: .protein)
+        draft.setPortionNutrition("0", for: .fat)
+        draft.setPortionNutrition("", for: .carbs)
+        draft.setPortionNutrition("1.25", for: .fiber)
+
+        let restored = try JSONDecoder().decode(FoodDraft.self, from: JSONEncoder().encode(draft))
+        let updated = try XCTUnwrap(restored.food)
+        XCTAssertEqual(updated.kcal, 250)
+        XCTAssertEqual(updated.protein, 18.5)
+        XCTAssertEqual(updated.fat, 0)
+        XCTAssertNil(updated.carbs)
+        XCTAssertEqual(updated.fiber, 2.5)
+        XCTAssertEqual(updated.multiplier, 0.5)
+        XCTAssertNil(updated.ingredients)
+        XCTAssertEqual(updated.sourceType, "manual")
+        XCTAssertEqual([updated].total(\.kcal).value, 125)
+        XCTAssertEqual(restored.portionNutritionText(for: .protein, editing: true), "9,25")
+
+        draft = restored
+        XCTAssertTrue(draft.selectUnit(.grams))
+        draft.quantity = "100"
+        XCTAssertEqual(draft.portionNutritionText(for: .kcal, editing: true), "62.5")
+        XCTAssertEqual(draft.portionNutritionText(for: .fiber, editing: true), "0.625")
+        XCTAssertEqual([try XCTUnwrap(draft.food)].total(\.kcal).value, 62.5)
+    }
+
+    func testInvalidPortionNutritionKeepsTheInputAndBlocksSaving() {
+        var draft = FoodDraft(Food(name: "Soup", kcal: 100, multiplier: 0.5))
+        XCTAssertEqual(draft.portionNutritionText(for: .fiber, editing: false), "")
+        draft.setPortionNutrition(",", for: .fiber)
+        XCTAssertEqual(draft.portionNutritionText(for: .fiber, editing: true), ",")
+        XCTAssertNotNil(draft.problem)
+        XCTAssertNil(draft.food)
+
+        draft.setPortionNutrition("0,", for: .fiber)
+        XCTAssertEqual(draft.portionNutritionText(for: .fiber, editing: true), "0,")
+        XCTAssertEqual(draft.portionNutritionText(for: .fiber, editing: false), "0")
+        draft.setPortionNutrition("25001", for: .kcal)
+        XCTAssertEqual(draft.problem, "Enter calories between 0 and 25,000 kcal.")
+        XCTAssertNil(draft.food)
+
+        draft.quantity = ""
+        draft.setPortionNutrition("200", for: .kcal)
+        draft.quantity = "0.5"
+        XCTAssertEqual(draft.portionNutritionText(for: .kcal, editing: true), "25001")
+        draft.setPortionNutrition("25000", for: .kcal)
+        XCTAssertEqual(draft.food?.kcal, 50_000)
+    }
+
+    func testInvalidNutritionMustBeReenteredAfterChangingQuantity() {
+        var draft = FoodDraft(Food(name: "Soup", kcal: 100, multiplier: 0.5))
+        draft.setPortionNutrition("25001", for: .kcal)
+        XCTAssertNil(draft.food)
+
+        draft.quantity = "1"
+        XCTAssertEqual(draft.portionNutritionText(for: .kcal, editing: true), "25001")
+        XCTAssertEqual(draft.problem, "Re-enter calories for the selected quantity.")
+        XCTAssertNil(draft.food)
+
+        draft.setPortionNutrition("25001", for: .kcal)
+        XCTAssertNil(draft.problem)
+        XCTAssertEqual(draft.food?.kcal, 25_001)
+        XCTAssertEqual(draft.food?.multiplier, 1)
+    }
+
     func testRestartAfterSavingOnlyPartOfAnOrderDoesNotOfferItAgain() throws {
         let eaten = Food(name: "Wrap", kcal: 340)
         let omitted = FoodDraft(Food(name: "Juice", kcal: 160))

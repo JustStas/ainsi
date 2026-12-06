@@ -435,7 +435,7 @@ extension ReviewSnapshotTests {
                 let page = Group {
                     switch tab {
                     case "Overview": OverviewScreen(today: date, selectedDate: .constant(date), onAdd: {})
-                    case "Diary": DiaryScreen(date: .constant(date), today: date, onAdd: {}, onEdit: { _ in },
+                    case "Diary": DiaryScreen(date: .constant(date), today: date, onEdit: { _ in },
                                               onRepeat: { _ in }, onCopy: { _ in })
                     default: QualityScreen(today: date, onAdd: {})
                     }
@@ -479,7 +479,9 @@ extension ReviewSnapshotTests {
                 let pixels = try rgba(XCTUnwrap(shot.cgImage))
                 func green(_ x: Int, _ y: Int) -> Int { Int(pixels[4 * (width * y + x) + 1]) }
                 let background = green(2, 46)
-                for y in [46, 148] {
+                // Sample within the saved-food card, below its rounded corners.
+                let contentRow = tab == "Diary" ? 230 : 148
+                for y in [46, contentRow] {
                     let content = (0..<width).filter { green($0, y) > background + 10 }
                     // Rounded edges are antialiased when rendered at 1x.
                     XCTAssertEqual(try XCTUnwrap(content.first), 16, accuracy: 1, title)
@@ -519,7 +521,7 @@ extension ReviewSnapshotTests {
                     let theme: RitmTheme = width == 430 || size == .accessibility5 ? .emerald : .graphite
                     let palette = theme.palette
                     let content = DiaryScreen(date: .constant(selection), today: date,
-                                              onAdd: {}, onEdit: { _ in }, onRepeat: { _ in }, onCopy: { _ in })
+                                              onEdit: { _ in }, onRepeat: { _ in }, onCopy: { _ in })
                         .environmentObject(diary).environment(\.locale, journalLocale)
                         .environment(\.horizontalSizeClass, width > 700 ? .regular : .compact)
                         .environment(\.ritmTheme, palette)

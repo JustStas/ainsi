@@ -12,6 +12,30 @@ struct FoodCorrection: Encodable {
 }
 
 struct FoodDraft: Identifiable, Codable, Equatable {
+    enum PrimaryNutrient: String, CaseIterable {
+        case kcal, protein, fat, carbs, fiber
+
+        fileprivate var fields: (input: KeyPath<FoodDraft, String>, value: WritableKeyPath<Food, Double?>) {
+            switch self {
+            case .kcal: (\.kcal, \.kcal)
+            case .protein: (\.protein, \.protein)
+            case .fat: (\.fat, \.fat)
+            case .carbs: (\.carbs, \.carbs)
+            case .fiber: (\.fiber, \.fiber)
+            }
+        }
+
+        fileprivate var maximum: Double { self == .kcal ? 50_000 : 10_000 }
+        fileprivate var roundsToWholeGrams: Bool { self != .kcal && self != .fiber }
+        fileprivate var inputName: String {
+            switch self {
+            case .kcal: "calories"
+            case .fiber: "fibre"
+            default: rawValue
+            }
+        }
+    }
+
     let original: Food
     var id: UUID { original.id }
     // A non-nil flag keeps order controls visible even after removing rows.
@@ -25,6 +49,12 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     var fat: String
     var carbs: String
     var fiber: String
+    // Preserve the raw input and the quantity it describes, including unfinished edits.
+    private struct PortionNutritionEdit: Codable, Equatable {
+        let text: String
+        let multiplier: Double
+    }
+    private var portionNutritionEdits: [String: PortionNutritionEdit]?
     // Optional overrides keep saved drafts from earlier builds decodable.
     // A nil override preserves the source. An empty override clears its value.
     private var sugarsEdit: String?
@@ -44,29 +74,22 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         }
     }
 
-    var removeIngredients: Bool {
-        get { discardIngredients == true }
-        set { discardIngredients = newValue ? true : nil }
-    }
+    var removeIngredients: Bool { discardIngredients == true }
 
     var recipeNutritionChanged: Bool {
-        number(kcal, preserving: original.kcal) != original.kcal ||
-        number(protein, preserving: original.protein) != original.protein ||
-        number(fat, preserving: original.fat) != original.fat ||
-        number(carbs, preserving: original.carbs) != original.carbs ||
-        number(fiber, preserving: original.fiber) != original.fiber
+        PrimaryNutrient.allCases.contains { primaryValue($0) != original[keyPath: $0.fields.value] }
     }
 
     var nutrientConflict: String? {
         if let saturated = number(saturatedFat, preserving: original.saturatedFat),
-           let total = number(fat, preserving: original.fat), saturated > total + 1e-8 {
+           let total = primaryValue(.fat), saturated > total + 1e-8 {
             return "Saturated fat exceeds total fat. Check both amounts in More nutrients and Fat."
         }
         if let free = number(self[quality: .freeSugarsG], preserving: original.publishedQuality?["freeSugarsG"]) {
             if let total = number(sugars, preserving: original.sugars), free > total + 1e-8 {
                 return "Free sugars exceed total sugars. Check both in More nutrients."
             }
-            if let total = number(carbs, preserving: original.carbs), free > total + 1e-8 {
+            if let total = primaryValue(.carbs), free > total + 1e-8 {
                 return "Free sugars exceed carbs. Check Free sugars in More nutrients or adjust Carbs."
             }
         }
@@ -192,16 +215,63 @@ struct FoodDraft: Identifiable, Codable, Equatable {
 
     /// Round only the displayed amount, after scaling the original nutrient value.
     func macroDisplay(_ field: String, multiplier: Double = 1) -> String? {
-        let raw: String
-        let source: Double?
-        switch field {
-        case "protein": (raw, source) = (protein, original.protein)
-        case "fat": (raw, source) = (fat, original.fat)
-        case "carbs": (raw, source) = (carbs, original.carbs)
-        default: return nil
-        }
-        guard let amount = number(raw, limit: 10_000, preserving: source) else { return nil }
+        guard let nutrient = PrimaryNutrient(rawValue: field), nutrient.roundsToWholeGrams,
+              let amount = primaryValue(nutrient) else { return nil }
         return PortionUnit.macroGrams(amount * multiplier)
+    }
+
+    func portionNutritionText(for nutrient: PrimaryNutrient, editing: Bool) -> String {
+        guard let multiplier = consumedMultiplier else { return "" }
+        let edit = portionNutritionEdits?[nutrient.rawValue]
+        if editing, let edit, edit.multiplier == multiplier { return edit.text }
+        guard let value = primaryValue(nutrient) else { return edit?.text ?? "" }
+        let amount = value * multiplier
+        if editing { return Self.format(amount) }
+        if nutrient.roundsToWholeGrams { return PortionUnit.macroGrams(amount) }
+        return amount.formatted(.number.locale(journalLocale).grouping(.never).precision(.fractionLength(0...1)))
+    }
+
+    mutating func setPortionNutrition(_ text: String, for nutrient: PrimaryNutrient) {
+        guard let multiplier = consumedMultiplier,
+              text != portionNutritionText(for: nutrient, editing: true) || primaryInputNeedsReentry(nutrient)
+        else { return }
+        if portionNutritionEdits == nil { portionNutritionEdits = [:] }
+        portionNutritionEdits?[nutrient.rawValue] = PortionNutritionEdit(text: text, multiplier: multiplier)
+    }
+
+    private func primaryValue(_ nutrient: PrimaryNutrient) -> Double? {
+        let reference = original[keyPath: nutrient.fields.value]
+        guard let edit = portionNutritionEdits?[nutrient.rawValue] else {
+            return number(self[keyPath: nutrient.fields.input], limit: nutrient.maximum, preserving: reference)
+        }
+        guard let amount = number(edit.text), edit.multiplier.isFinite, edit.multiplier > 0 else { return nil }
+        let value = amount / edit.multiplier
+        guard (0...nutrient.maximum.nextUp).contains(value) else { return nil }
+        // Keep the original precision when the entered amount reproduces the source.
+        if let reference, reference <= nutrient.maximum, amount == reference * edit.multiplier { return reference }
+        return min(value, nutrient.maximum)
+    }
+
+    private func primaryInputIsMissing(_ nutrient: PrimaryNutrient) -> Bool {
+        let text = portionNutritionEdits?[nutrient.rawValue]?.text ?? self[keyPath: nutrient.fields.input]
+        return trimmed(text).isEmpty
+    }
+
+    private func primaryInputNeedsReentry(_ nutrient: PrimaryNutrient) -> Bool {
+        guard let edit = portionNutritionEdits?[nutrient.rawValue], let multiplier = consumedMultiplier,
+              edit.multiplier != multiplier, !trimmed(edit.text).isEmpty else { return false }
+        return primaryValue(nutrient) == nil
+    }
+
+    private func primaryInputProblem(_ nutrient: PrimaryNutrient) -> String {
+        if primaryInputNeedsReentry(nutrient) {
+            return "Re-enter \(nutrient.inputName) for the selected quantity."
+        }
+        let multiplier = portionNutritionEdits?[nutrient.rawValue] == nil ? 1 : consumedMultiplier ?? 1
+        let limit = (nutrient.maximum * multiplier)
+            .formatted(.number.locale(journalLocale).precision(.fractionLength(0...6)))
+        if nutrient == .kcal { return "Enter calories between 0 and \(limit) kcal." }
+        return "Enter a value between 0 and \(limit) g or leave the field blank."
     }
 
     static func recognized(_ items: [Food], restaurant: String = "") -> [FoodDraft] {
@@ -341,12 +411,12 @@ struct FoodDraft: Identifiable, Codable, Equatable {
 
     private func validationProblem(allowMissingCalories: Bool) -> String? {
         guard !trimmed(name).isEmpty else { return "Enter a food name." }
-        guard (allowMissingCalories && trimmed(kcal).isEmpty) || number(kcal, limit: 50_000) != nil else {
-            return "Enter calories between 0 and 50,000 kcal."
+        guard (allowMissingCalories && primaryInputIsMissing(.kcal)) || primaryValue(.kcal) != nil else {
+            return primaryInputProblem(.kcal)
         }
-        guard [protein, fat, carbs, fiber].allSatisfy({
-            trimmed($0).isEmpty || number($0, limit: 10_000) != nil
-        }) else { return "Enter a value between 0 and 10,000 g or leave the field blank." }
+        if let invalid = [PrimaryNutrient.protein, .fat, .carbs, .fiber].first(where: {
+            !primaryInputIsMissing($0) && primaryValue($0) == nil
+        }) { return primaryInputProblem(invalid) }
         guard [sugars, saturatedFat].allSatisfy({
             trimmed($0).isEmpty || number($0, limit: 10_000) != nil
         }) else { return "Check total sugars and saturated fat in More nutrients." }
@@ -381,11 +451,9 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         var item = original
         item.name = trimmed(name)
         item.portion = trimmed(portion)
-        item.kcal = number(kcal, limit: 50_000, preserving: original.kcal)
-        item.protein = number(protein, limit: 10_000, preserving: original.protein)
-        item.fat = number(fat, limit: 10_000, preserving: original.fat)
-        item.carbs = number(carbs, limit: 10_000, preserving: original.carbs)
-        item.fiber = number(fiber, limit: 10_000, preserving: original.fiber)
+        for nutrient in PrimaryNutrient.allCases {
+            item[keyPath: nutrient.fields.value] = primaryValue(nutrient)
+        }
         item.sugars = number(sugars, limit: 10_000, preserving: original.sugars)
         item.saturatedFat = number(saturatedFat, limit: 10_000, preserving: original.saturatedFat)
         item.sodium = sodiumMg

@@ -43,6 +43,81 @@ final class CaptureDraftTests: XCTestCase {
         XCTAssertEqual(try store.parked().count, 1)
     }
 
+    func testMealSummariesListIndependentDraftsWithoutReadingOrRemovingPhotos() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let legacy = CaptureDraftStore(diaryURL: root.appendingPathComponent("diary"))
+        let reviewed = legacy.newMeal()
+        let photoOnly = legacy.newMeal()
+        let unpublished = legacy.newMeal()
+        let unreadable = legacy.newMeal()
+        let label = try legacy.label(for: "4006381333931")
+        XCTAssertNotEqual(reviewed, photoOnly)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: reviewed.directory.path))
+        XCTAssertTrue(legacy.ownsMealDirectory(legacy.directory))
+        XCTAssertTrue(legacy.ownsMealDirectory(reviewed.directory))
+        XCTAssertFalse(legacy.ownsMealDirectory(label.directory))
+        XCTAssertFalse(legacy.ownsMealDirectory(reviewed.directory.appendingPathComponent("nested")))
+
+        let day = "2026-12-01"
+        let meal = Food(name: "Toast", kcal: 200)
+        var excluded = FoodDraft(Food(name: "Juice", kcal: 100))
+        excluded.isExcluded = true
+        let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in })
+        try reviewed.save(CaptureDraft(day: day, note: "Breakfast", foods: [excluded, FoodDraft(meal)]), photos: [])
+        try photoOnly.save(CaptureDraft(day: day, photoIDs: [photo.id]), photos: [photo])
+        try legacy.save(CaptureDraft(day: "2026-12-02", note: "  Dinner  "), photos: [])
+        try label.save(CaptureDraft(day: day, note: "Label"), photos: [])
+        try unreadable.save(CaptureDraft(day: day, note: "Damaged"), photos: [])
+        try Data("broken".utf8).write(to: unreadable.directory.appendingPathComponent("draft.json"))
+        try FileManager.default.createDirectory(at: unpublished.directory, withIntermediateDirectories: true)
+        let unreadablePhoto = photoOnly.directory.appendingPathComponent(photo.id.uuidString + ".jpg")
+        try Data("not a JPEG".utf8).write(to: unreadablePhoto)
+
+        for (offset, draftStore) in [reviewed, photoOnly, legacy].enumerated() {
+            let date = Date(timeIntervalSince1970: Double(offset + 1) * 60)
+            try FileManager.default.setAttributes([.modificationDate: date],
+                                                  ofItemAtPath: draftStore.directory.appendingPathComponent("draft.json").path)
+        }
+
+        let summaries = try legacy.mealSummaries()
+        XCTAssertEqual(summaries.map(\.id), [legacy.directory, photoOnly.directory, reviewed.directory])
+        XCTAssertEqual(summaries.map(\.title), ["Dinner", "Photo draft", "Toast"])
+        XCTAssertEqual(summaries.map(\.day), ["2026-12-02", day, day])
+        XCTAssertFalse(summaries[1].alreadyLogged([meal]))
+        XCTAssertFalse(summaries[2].alreadyLogged([excluded.original]))
+        XCTAssertTrue(summaries[2].alreadyLogged([meal]))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unpublished.directory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unreadable.directory.path))
+        XCTAssertEqual(try String(contentsOf: unreadablePhoto, encoding: .utf8), "not a JPEG")
+    }
+
+    func testPeerEditingSavedMealKeepsPhotosUnderTheSameIdentity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = CaptureDraftStore(diaryURL: root.appendingPathComponent("local"))
+        let remote = CaptureDraftStore(diaryURL: root.appendingPathComponent("remote"))
+        let meal = local.newMeal()
+        let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in })
+        try meal.save(CaptureDraft(day: "2026-12-01", note: "Toast", photoIDs: [photo.id]), photos: [photo])
+
+        let originalEntries = try local.cloudEntries()
+        XCTAssertEqual(originalEntries.count, 1)
+        XCTAssertTrue(try XCTUnwrap(originalEntries.keys.first).hasPrefix("saved."))
+        try remote.applyCloudEntries(originalEntries)
+        let remoteMeal = try XCTUnwrap(remote.mealSummaries().first?.store)
+        try remoteMeal.save(CaptureDraft(day: "2026-12-02", note: "Toast and tea"), photos: [])
+        try local.applyCloudEntries(remote.cloudEntries())
+
+        let summaries = try local.mealSummaries()
+        XCTAssertEqual(summaries.map(\.id), [meal.directory])
+        XCTAssertEqual(summaries.first?.title, "Toast and tea")
+        XCTAssertEqual(summaries.first?.day, "2026-12-02")
+        let restored = try XCTUnwrap(meal.load())
+        XCTAssertEqual(try meal.photos(for: restored).first?.jpeg, photo.jpeg)
+        XCTAssertEqual(try local.cloudEntries(), try remote.cloudEntries())
+    }
+
     func testSessionDatesProtectEnteredContentAndFollowUnpinnedDay() {
         var session = CaptureSession()
         XCTAssertEqual(session.destination(for: "2026-12-01"), "2026-12-01")

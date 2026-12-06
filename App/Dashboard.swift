@@ -465,7 +465,7 @@ struct Home: View {
     @EnvironmentObject private var health: HealthService
     @Binding var themeSelection: RitmTheme
     @State private var addPinned = false
-    @State private var qualityAddRequest = 0
+    @State private var mealRequest: CaptureMealRequest?
     @State private var tab = HomeTab.overview
     @State private var today = Day.calendar.startOfDay(for: Date())
     @State private var date = Day.calendar.startOfDay(for: Date())
@@ -556,7 +556,7 @@ struct Home: View {
         } else if #available(iOS 18.0, *) {
             modernTabs
         } else {
-            TabView(selection: $tab) {
+            TabView(selection: tabSelection) {
                 overviewPage
                     .tabItem { Label("Overview", systemImage: "chart.bar.xaxis").accessibilityIdentifier("tab.overview") }
                     .tag(HomeTab.overview)
@@ -575,7 +575,7 @@ struct Home: View {
 
     @available(iOS 18.0, *)
     private var modernTabs: some View {
-        TabView(selection: $tab) {
+        TabView(selection: tabSelection) {
             Tab("Overview", systemImage: "chart.bar.xaxis", value: HomeTab.overview) { overviewPage }
                 .accessibilityIdentifier("tab.overview")
             Tab("Diary", systemImage: "book", value: HomeTab.diary) { diaryPage }
@@ -596,7 +596,7 @@ struct Home: View {
     private var overviewPage: some View {
         NavigationStack {
             OverviewScreen(today: today, selectedDate: $date,
-                           onAdd: { tab = .add })
+                           onAdd: startMeal)
                 .navigationTitle("Overview")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(theme.bg, for: .navigationBar)
@@ -608,8 +608,9 @@ struct Home: View {
     private var diaryPage: some View {
         NavigationStack {
             DiaryScreen(date: $date, today: today,
-                        onAdd: { tab = .add }, onEdit: { screen = .edit($0, day: Day.key(date)) },
-                        onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) })
+                        onEdit: { screen = .edit($0, day: Day.key(date)) },
+                        onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) },
+                        onOpenDraft: openMeal)
                 .navigationTitle("Diary")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(theme.bg, for: .navigationBar)
@@ -622,8 +623,7 @@ struct Home: View {
         NavigationStack {
             QualityScreen(today: today, onAdd: {
                 date = today
-                qualityAddRequest += 1
-                tab = .add
+                startMeal()
             })
             .toolbarBackground(theme.bg, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
@@ -632,9 +632,26 @@ struct Home: View {
     }
 
     private var addPage: some View {
-        Capture(day: Day.key(date), manual: false, embedded: true, onDatePinned: { addPinned = $0 },
+        Capture(day: Day.key(date), manual: false, embedded: true, mealRequest: mealRequest,
+                onDatePinned: { addPinned = $0 },
                 onLoggedDay: { date = Day.date($0) }, onSaved: { tab = .diary })
-            .qualityRequest(qualityAddRequest)
+    }
+
+    private var tabSelection: Binding<HomeTab> {
+        Binding(get: { tab }, set: { selection in
+            if selection == .add { startMeal() }
+            else { tab = selection }
+        })
+    }
+
+    private func startMeal() {
+        mealRequest = CaptureMealRequest(store: store.captureDraftStore.newMeal(), restoresDraft: false)
+        tab = .add
+    }
+
+    private func openMeal(_ draftStore: CaptureDraftStore) {
+        mealRequest = CaptureMealRequest(store: draftStore, restoresDraft: true)
+        tab = .add
     }
 
     private var settingsButton: some ToolbarContent {
@@ -881,6 +898,34 @@ struct DiaryFoodRow: View {
     }
 }
 
+private struct DiaryDraftRow: View {
+    @Environment(\.ritmTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Draft").font(.caption.bold()).foregroundStyle(theme.muted)
+                Text(verbatim: title).font(.headline).foregroundStyle(theme.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .frame(minHeight: 44)
+        .background(Theme.panelShape.fill(theme.panel))
+        .overlay {
+            Theme.panelShape.strokeBorder(theme.muted, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                .allowsHitTesting(false)
+        }
+        .contentShape(Theme.panelShape)
+    }
+}
+
 struct DiaryScreen: View {
     @EnvironmentObject private var store: Diary
     @Environment(\.ritmTheme) private var theme
@@ -888,12 +933,13 @@ struct DiaryScreen: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var date: Date
     let today: Date
-    let onAdd: () -> Void
     let onEdit: (Food) -> Void
     let onRepeat: (Food) -> Void
     let onCopy: (Food) -> Void
+    var onOpenDraft: (CaptureDraftStore) -> Void = { _ in }
 
     @State private var inspected: UUID?
+    @State private var drafts: [CaptureDraftSummary] = []
     private var day: String { Day.key(date) }
 
     var body: some View {
@@ -918,6 +964,25 @@ struct DiaryScreen: View {
         .scrollIndicators(.hidden, axes: .vertical)
         .mainTabPage()
         .onChange(of: day) { inspected = nil }
+        .onAppear(perform: refreshDrafts)
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("RitmSidecarChanged"))) { notification in
+            guard let directory = notification.object as? URL,
+                  store.captureDraftStore.ownsMealDirectory(directory) else { return }
+            refreshDrafts()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("RitmDraftsImported"))) { notification in
+            guard notification.object as? URL == store.captureDraftStore.directory else { return }
+            refreshDrafts()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            refreshDrafts()
+        }
+    }
+
+    private func refreshDrafts() {
+        if let summaries = try? store.captureDraftStore.mealSummaries() {
+            drafts = summaries
+        }
     }
 
     private func detail(_ food: Food) -> some View {
@@ -948,17 +1013,16 @@ struct DiaryScreen: View {
     }
 
     private func entries(_ nutrition: DayNutrition, wide: Bool) -> some View {
-        List {
+        let unfinished = drafts.filter { $0.day == nutrition.id && !$0.alreadyLogged(nutrition.foods) }
+        return List {
             Section {
                 VStack(alignment: .leading, spacing: MainTabLayout.gap) {
                     if !wide { JournalDateStrip(date: $date, today: today) }
-                    if !typeSize.isAccessibilitySize || !nutrition.foods.isEmpty || nutrition.status != .unresolved {
-                        logHeader(nutrition)
-                            .id(day)
-                            .padding(typeSize.isAccessibilitySize ? 10 : 16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(theme.panel, in: Theme.panelShape)
-                    }
+                    logHeader(nutrition)
+                        .id(day)
+                        .padding(typeSize.isAccessibilitySize ? 10 : 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.panel, in: Theme.panelShape)
                 }
                 .buttonStyle(.borderless)
                 .lineLimit(nil)
@@ -966,16 +1030,21 @@ struct DiaryScreen: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
-            if typeSize.isAccessibilitySize && nutrition.foods.isEmpty {
-                Button(action: onAdd) {
-                    Text("Add entry").font(.headline)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+            if !unfinished.isEmpty {
+                Section {
+                    ForEach(unfinished) { draft in
+                        Button { onOpenDraft(draft.store) } label: {
+                            DiaryDraftRow(title: draft.title)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Draft, " + draft.title)
+                        .accessibilityIdentifier("diary.draft")
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
                 }
-                .ritmActionStyle(prominent: true)
-                .accessibilityIdentifier("diary.add")
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
+                .listSectionSeparator(.hidden)
             }
             if !nutrition.foods.isEmpty {
                 Section {
@@ -993,13 +1062,6 @@ struct DiaryScreen: View {
                                     .fill(selected ? theme.accent.opacity(0.12) : theme.panel)
                             )
                     }
-                }
-                .listSectionSeparator(.hidden)
-            }
-            if typeSize.isAccessibilitySize {
-                Section {
-                    dayControls(nutrition).id(day)
-                        .listRowBackground(Theme.panelShape.fill(theme.panel))
                 }
                 .listSectionSeparator(.hidden)
             }
@@ -1029,52 +1091,14 @@ struct DiaryScreen: View {
                     }
                 }
             }
-            if !nutrition.foods.isEmpty && (nutrition.status == .fasting || nutrition.status == .incomplete) {
+            if nutrition.foods.isEmpty && !typeSize.isAccessibilitySize {
+                Text(emptyDayTitle(nutrition.status)).font(.headline)
+            } else if !nutrition.foods.isEmpty && (nutrition.status == .fasting || nutrition.status == .incomplete) {
                 Text(nutrition.status == .fasting
                      ? "Fasting · Saved entries count as zero."
                      : "Incomplete · Excluded from trends.")
                     .font(.footnote.weight(.medium)).foregroundStyle(theme.ink)
                     .accessibilityIdentifier("diary.status.summary")
-            }
-            if !typeSize.isAccessibilitySize { dayControls(nutrition) }
-        }
-    }
-
-    private func dayControls(_ nutrition: DayNutrition) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if nutrition.foods.isEmpty {
-                emptyDay(nutrition)
-            } else {
-                DayStatusActions(status: nutrition.status, prefix: "diary.status", hasFood: true) {
-                    store.setLogStatus($0, day: day, overridingFood: $0 == .fasting)
-                }
-            }
-        }
-    }
-
-    private func emptyDay(_ nutrition: DayNutrition) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CardPair {
-                if !typeSize.isAccessibilitySize || nutrition.status == .unresolved {
-                    Text(emptyDayTitle(nutrition.status)).font(.headline)
-                }
-            } trailing: {
-                if nutrition.status == .notLogged || nutrition.status == .fasting {
-                    Button("Clear status") { store.setLogStatus(nil, day: day) }
-                        .font(.subheadline)
-                        .accessibilityIdentifier("diary.status.clear")
-                }
-            }
-            DayStatusActions(status: nutrition.status, prefix: "diary.status") {
-                store.setLogStatus($0, day: day)
-            }
-            if !typeSize.isAccessibilitySize {
-                Button(action: onAdd) {
-                    Label("Add entry", systemImage: "plus").font(.subheadline.bold())
-                }
-                .controlSize(.large)
-                .ritmActionStyle(prominent: true)
-                .accessibilityIdentifier("diary.add")
             }
         }
     }
@@ -1082,8 +1106,8 @@ struct DiaryScreen: View {
     private func emptyDayTitle(_ status: DayLogStatus) -> String {
         switch status {
         case .fasting: return "Fasting"
-        case .notLogged: return "Incomplete"
-        default: return "No entries yet"
+        case .incomplete, .notLogged: return "Incomplete"
+        default: return drafts.contains { $0.day == day } ? "No saved entries yet" : "No entries yet"
         }
     }
 

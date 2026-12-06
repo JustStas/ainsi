@@ -20,6 +20,12 @@ extension Binding where Value == [FoodDraft] {
     }
 }
 
+struct CaptureMealRequest: Equatable {
+    let id = UUID()
+    let store: CaptureDraftStore
+    let restoresDraft: Bool
+}
+
 struct Capture: View {
     @Environment(\.ritmTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -30,6 +36,7 @@ struct Capture: View {
     let reusing: Food?
     let embedded: Bool
     let barcode: String?
+    let mealRequest: CaptureMealRequest?
     @State private var keyboardVisible = false
     @State private var showingBarcodeScanner = false
     @State private var pendingBarcode: String?
@@ -39,15 +46,6 @@ struct Capture: View {
     @State private var barcodeAttempt = 0
     @State private var cachedBarcode = false
     @State private var qualityRequest: FoodDraft?
-    private var qualityAddRequest = 0
-    @State private var handledQualityAdd = 0
-    @State private var choosingDraftDay = false
-
-    func qualityRequest(_ value: Int) -> Self {
-        var result = self
-        result.qualityAddRequest = value
-        return result
-    }
     @State private var failedQualityID: UUID?
     let onAddToSelection: (([Food]) -> Void)?
     let onDatePinned: ((Bool) -> Void)?
@@ -96,8 +94,8 @@ struct Capture: View {
     @State private var recovery = Recovery.unchecked
     @State private var lastStored: CaptureDraft?
     @State private var session: CaptureSession
-    @State private var parked: [ParkedMeal] = []
-    @State private var removingParked: ParkedMeal?
+    @State private var mealStore: CaptureDraftStore?
+    @State private var queuedMeal: CaptureMealRequest?
     @State private var showingLibrary = false
     @State private var cameraDenied = false
     @State private var manualPlace = false
@@ -115,6 +113,7 @@ struct Capture: View {
     @State private var draftWriteFailed = false
 
     init(day: String, manual: Bool, editing: Food? = nil, reusing: Food? = nil, repeating: [Food] = [], embedded: Bool = false, barcode: String? = nil,
+         mealRequest: CaptureMealRequest? = nil,
          initialName: String = "", onAddToSelection: (([Food]) -> Void)? = nil,
          onDatePinned: ((Bool) -> Void)? = nil, onLoggedDay: ((String) -> Void)? = nil, onSaved: (() -> Void)? = nil) {
         self.day = day
@@ -125,6 +124,7 @@ struct Capture: View {
         self.onDatePinned = onDatePinned
         self.embedded = embedded
         self.barcode = barcode
+        self.mealRequest = mealRequest
         self.onLoggedDay = onLoggedDay
         self.onSaved = onSaved
         var initial = CaptureSession()
@@ -151,7 +151,7 @@ struct Capture: View {
     private var needsRecovery: Bool { (embedded || barcode != nil) && recovery != .ready }
     private var draftStore: CaptureDraftStore? {
         if let barcode { return try? store.captureDraftStore.label(for: barcode) }
-        return embedded ? store.captureDraftStore : nil
+        return mealStore
     }
     private var hasInput: Bool { !session.photos.isEmpty || (barcode == nil && !session.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
 
@@ -194,7 +194,12 @@ struct Capture: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if !embedded {
+                    if embedded {
+                        if !needsRecovery && !snapshot.isEmpty {
+                            Button("New meal", systemImage: "plus", action: startNew)
+                                .accessibilityIdentifier("scan.new")
+                        }
+                    } else {
                         Button("Close") {
                             if hasSheetChanges { confirmingClose = true } else { dismiss() }
                         }
@@ -343,20 +348,16 @@ struct Capture: View {
             if let qualityRequest { await estimateQuality(qualityRequest) }
         }
         .onAppear {
-            if embedded { refreshCloudDraft() }
+            if embedded, mealStore == nil { openRequestedMeal(mealRequest) }
             if draftWriteFailed { checkpoint() }
-            if embedded { followDay() }
         }
+        .onChange(of: mealRequest) { _, request in openRequestedMeal(request) }
         .onChange(of: snapshot) { _, draft in scheduleWrite(draft) }
-        .onChange(of: day) { _, _ in followDay() }
-        .onChange(of: qualityAddRequest) { _, _ in followDay() }
-        .alert("Keep your unfinished meal?", isPresented: $choosingDraftDay) {
-            Button("Start new for " + shortCaptureDate(day)) { startNew() }
-                .accessibilityIdentifier("scan.startForQuality")
-            Button("Continue " + shortCaptureDate(loggingDay), role: .cancel) { onLoggedDay?(loggingDay) }
-                .accessibilityIdentifier("scan.continueDraft")
-        } message: {
-            Text("Starting a new meal keeps your draft for " + shortCaptureDate(loggingDay) + ". You can resume it later.")
+        .onChange(of: loadingPhotos || !selected.isEmpty) { _, importing in
+            if !importing, let queuedMeal {
+                self.queuedMeal = nil
+                switchMeal(to: queuedMeal)
+            }
         }
         .onChange(of: session.pinned || loadingPhotos || showingManual || foodList != nil || scannedBarcode != nil || showingBarcodeScanner) { _, pinned in
             if embedded { onDatePinned?(pinned) }
@@ -388,7 +389,6 @@ struct Capture: View {
             ScrollView {
                 VStack(spacing: MainTabLayout.gap) {
                     if !needsRecovery || recovery == .offered { dateField }
-                    if !needsRecovery, embedded, snapshot.isEmpty, !parked.isEmpty { parkedPanel }
                     if needsRecovery { recoveryPanel }
                     else if task != nil { pendingReview }
                     else if reviewing { review }
@@ -436,19 +436,7 @@ struct Capture: View {
     @ViewBuilder private var choosePhoto: some View {
         if barcode == nil {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label("What did you eat?", systemImage: "text.bubble").font(.headline)
-                    Spacer(minLength: 0)
-                    if keyboardVisible {
-                        Button {
-                            hideKeyboard()
-                            showingLibrary = true
-                        } label: {
-                            Image(systemName: "paperclip").frame(width: 44, height: 44)
-                        }.accessibilityIdentifier("scan.attach").accessibilityLabel("Attach photos")
-                            .disabled(loadingPhotos || session.photos.count >= Analyzer.maximumImages)
-                    }
-                }
+                Label("What did you eat?", systemImage: "text.bubble").font(.headline)
                 TextField(typeSize.isAccessibilitySize ? "Eggs and toast" : "Two eggs, toast and coffee with milk", text: $session.note, axis: .vertical)
                     .lineLimit(2...7).accessibilityIdentifier("scan.note")
             }.panel()
@@ -1124,7 +1112,7 @@ struct Capture: View {
         previewNames = []
     }
 
-    private func resetDraft() {
+    private func clearEditor() {
         stopAnalysis()
         pendingWrite?.cancel()
         pendingWrite = nil
@@ -1134,8 +1122,14 @@ struct Capture: View {
         removedPhoto = nil
         session = CaptureSession()
         expandedFood = nil
+        correcting = nil
         previousCorrection = nil
         showingRestaurant = false
+        analysisInterruption = nil
+    }
+
+    private func resetDraft() {
+        clearEditor()
         do {
             try draftStore?.clear()
             lastStored = nil
@@ -1315,12 +1309,6 @@ private struct AnalysisShimmer: View {
     }
 }
 
-private struct ParkedMeal: Identifiable {
-    let store: CaptureDraftStore
-    let day: String?
-    var id: URL { store.directory }
-}
-
 private func shortCaptureDate(_ key: String) -> String {
     let date = Day.date(key)
     let format = Date.FormatStyle.dateTime.day().month(.abbreviated)
@@ -1348,77 +1336,42 @@ private extension Capture {
         }
     }
 
-    func refreshParked() {
+    func openRequestedMeal(_ request: CaptureMealRequest?) {
         guard embedded else { return }
-        do {
-            parked = try store.captureDraftStore.parked().map { archived in
-                ParkedMeal(store: archived, day: try? archived.load()?.day)
-            }
-        } catch {
-            self.error = "Saved drafts are unavailable. Try again after unlocking your iPhone."
-        }
-    }
-
-    func followDay() {
-        guard task == nil, embedded, recovery != .unchecked, !choosingDraftDay else { return }
-        let fromQuality = qualityAddRequest != handledQualityAdd
-        if fromQuality { handledQualityAdd = qualityAddRequest }
-        // Restored drafts already offer Resume and New for the requested date.
-        guard recovery == .ready, day != loggingDay else { return }
-        if snapshot.isEmpty { session.followDashboard() }
-        else if fromQuality { choosingDraftDay = true }
-        else { startNew() }
+        if let request { switchMeal(to: request) }
+        else if mealStore == nil { startNew() }
     }
 
     func startNew() {
-        guard let draftStore else { return }
-        if recovery == .ready {
-            checkpoint()
-            guard !draftWriteFailed else { return }
-        }
-        do {
-            try draftStore.park()
-            resetDraft()
-            refreshParked()
-        } catch {
-            self.error = "Couldn’t set this draft aside. Your meal is still here."
-        }
+        switchMeal(to: CaptureMealRequest(store: store.captureDraftStore.newMeal(), restoresDraft: false))
     }
 
-    func restoreParked(_ saved: ParkedMeal) {
-        guard snapshot.isEmpty else { return }
-        do {
-            try store.captureDraftStore.restore(saved.store)
+    func switchMeal(to request: CaptureMealRequest) {
+        if mealStore == request.store {
+            queuedMeal = nil
+            return
+        }
+        if loadingPhotos || !selected.isEmpty {
+            queuedMeal = request
+            return
+        }
+        checkpoint()
+        guard !draftWriteFailed else {
+            error = "Couldn’t save your current draft. Try again after unlocking your iPhone."
+            return
+        }
+        hideKeyboard()
+        clearEditor()
+        mealStore = request.store
+        lastStored = nil
+        recovery = .ready
+        onDatePinned?(false)
+        if request.restoresDraft {
             checkForDraft()
-            if let lastStored, recovery == .offered { resume(lastStored) }
-        } catch {
-            self.error = "Couldn’t open this draft. Try again."
-        }
-    }
-
-    @ViewBuilder var parkedPanel: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(parked) { saved in
-                HStack {
-                    Button { restoreParked(saved) } label: {
-                        Label(saved.day.map { "Resume " + shortCaptureDate($0) } ?? "Retry saved draft",
-                              systemImage: "clock.arrow.circlepath")
-                            .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }.accessibilityIdentifier("scan.resume")
-                    Button(role: .destructive) { removingParked = saved } label: {
-                        Image(systemName: "trash").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Discard saved draft")
-                }
-            }
-            Text("New for " + shortCaptureDate(day)).font(.caption.bold()).foregroundStyle(theme.muted)
-                .accessibilityIdentifier("scan.new")
-        }
-        .confirmationDialog("Delete this draft and its local photos?", isPresented: Binding(
-            get: { removingParked != nil }, set: { if !$0 { removingParked = nil } }
-        ), titleVisibility: .visible, presenting: removingParked) { saved in
-            Button("Discard draft", role: .destructive) {
-                do { try saved.store.clear(); refreshParked() }
-                catch { self.error = "Couldn’t remove this draft. Try again." }
+            if recovery == .offered, let lastStored { resume(lastStored) }
+            else if recovery == .ready {
+                mealStore = store.captureDraftStore.newMeal()
+                error = "This draft is no longer available."
             }
         }
     }
@@ -1469,10 +1422,10 @@ private extension Capture {
         guard draftStore != nil, task == nil, !loadingPhotos, !draftWriteFailed, pendingWrite == nil,
               snapshot.isEmpty, !showingCamera, !showingLibrary, !showingManual, !readingLabel else { return }
         checkForDraft()
+        if embedded, recovery == .offered, let lastStored { resume(lastStored) }
     }
 
     func checkForDraft() {
-        refreshParked()
         do {
             lastStored = try draftStore?.load()
             if let draft = lastStored {
@@ -1508,6 +1461,9 @@ private extension Capture {
         session.summary = draft.summary
         session.drafts = draft.foods
         recovery = .ready
+        if embedded, draft.analysing {
+            analysisInterruption = "Your analysis was interrupted. Check your draft before trying again."
+        }
         if session.photos.count != draft.photoIDs.count {
             error = "Some photos are missing. Check your meal and add them again if needed."
         }
@@ -1764,10 +1720,9 @@ private struct FoodEditor<QualityAction: View>: View {
     @FocusState private var editingName: Bool
     @FocusState private var editingQuantity: Bool
     @FocusState private var editingNutrient: String?
-    @State private var editingNutrition = false
-    @State private var editingMeasurements = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var unitWidth: CGFloat = 26
+    @ScaledMetric(relativeTo: .title) private var calorieWidth: CGFloat = 128
 
     private var fieldLayout: AnyLayout {
         typeSize >= .xxLarge
@@ -1790,7 +1745,7 @@ private struct FoodEditor<QualityAction: View>: View {
                         .buttonStyle(.plain).font(.title3)
                 }
             }
-            if draft.original.kcal == nil { nutritionEditor }
+            if draft.original.kcal == nil { consumedNutrition }
             TextField("Serving description", text: $draft.portion, axis: .vertical)
                 .lineLimit(1...4).font(.subheadline).frame(minHeight: 44).accessibilityIdentifier("food.portion")
             if !item.restaurant.isEmpty {
@@ -1798,17 +1753,13 @@ private struct FoodEditor<QualityAction: View>: View {
             }
             Divider()
             portionControls
-            if draft.original.kcal != nil || draft.consumedMultiplier != 1 { consumedNutrition }
+            if draft.original.kcal != nil { consumedNutrition }
             if let ingredients = draft.original.ingredients, let multiplier = draft.consumedMultiplier {
                 if draft.recipeNutritionChanged {
-                    Text("Changing original calories or macros removes the old ingredient breakdown.")
+                    Text("Nutrition changes remove the old ingredient breakdown.")
                         .font(.footnote).foregroundStyle(theme.muted)
-                } else {
-                    if !draft.removeIngredients {
-                        IngredientBreakdown(ingredients: ingredients, multiplier: multiplier)
-                    }
-                    Toggle("Remove old breakdown for a changed recipe", isOn: $draft.removeIngredients)
-                        .font(.subheadline).accessibilityIdentifier("food.removeIngredients")
+                } else if !draft.removeIngredients {
+                    IngredientBreakdown(ingredients: ingredients, multiplier: multiplier)
                 }
             }
             if let onCorrect {
@@ -1826,16 +1777,6 @@ private struct FoodEditor<QualityAction: View>: View {
                 QualityFoodDetails(food: food)
             }
             qualityAction()
-            if draft.original.kcal != nil {
-                Divider()
-                DisclosureGroup(isExpanded: $editingNutrition) {
-                    nutritionEditor.padding(.top, 12)
-                } label: {
-                    Text("Edit original nutrition")
-                        .font(.subheadline.bold())
-                        .accessibilityIdentifier("food.nutritionEditor")
-                }
-            }
             if !item.note.isEmpty {
                 Divider()
                 if item.kcal == nil || item.sourceType == "openfoodfacts" || item.sourceType == "label" {
@@ -1927,130 +1868,127 @@ private struct FoodEditor<QualityAction: View>: View {
                     Text("Full amount").font(.caption.bold()).frame(minHeight: 28)
                 }.accessibilityIdentifier("food.full")
             }.ritmActionStyle()
-            if draft.original.resolvedPiecesPerServing != nil || !draft.gramsPerServing.isEmpty || !draft.millilitresPerServing.isEmpty {
-                let size = [draft.original.resolvedPiecesPerServing.map { PortionUnit.piece.display(Double($0)) } ?? "",
-                            draft.gramsPerServing.isEmpty ? "" : draft.gramsPerServing + " g",
-                            draft.millilitresPerServing.isEmpty ? "" : draft.millilitresPerServing + " mL"]
-                    .filter { !$0.isEmpty }.joined(separator: " · ")
-                Text("1 serving = " + size).font(.footnote).foregroundStyle(theme.muted)
+            fieldLayout {
+                Text("1 serving =").fixedSize()
                     .accessibilityIdentifier("food.referenceSize")
+                if let pieces = draft.original.resolvedPiecesPerServing {
+                    Text(PortionUnit.piece.display(Double(pieces))).fixedSize(horizontal: false, vertical: true)
+                }
+                servingMeasurement("Weight per serving in grams", "servingGrams", $draft.gramsPerServing, unit: "g")
+                servingMeasurement("Volume per serving in millilitres", "servingMillilitres", $draft.millilitresPerServing, unit: "mL")
             }
-            DisclosureGroup(isExpanded: $editingMeasurements) {
-                VStack(alignment: .leading, spacing: 12) {
-                    measurementRow("Serving weight", unit: "g") {
-                        TextField("Unknown", text: $draft.gramsPerServing)
-                            .keyboardType(.decimalPad)
-                            .accessibilityLabel("Weight per serving in grams").accessibilityIdentifier("food.servingGrams")
-                    }
-                    measurementRow("Serving volume", unit: "mL") {
-                        TextField("Unknown", text: $draft.millilitresPerServing)
-                            .keyboardType(.decimalPad)
-                            .accessibilityLabel("Volume per serving in millilitres").accessibilityIdentifier("food.servingMillilitres")
-                    }
-                    Text("Enter both to convert between grams and millilitres.")
-                        .font(.footnote).foregroundStyle(theme.muted)
-                }.padding(.top, 12)
-            } label: {
-                Text("Serving weight and volume").font(.subheadline)
-                    .accessibilityIdentifier("food.measurements")
-            }
+            .font(.footnote).foregroundStyle(theme.muted)
         }
     }
 
     private var consumedNutrition: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(total(draft.kcal, field: "kcal") + " kcal")
-                .font(.system(.title, design: .rounded, weight: .bold))
-                .accessibilityIdentifier("food.consumedCalories")
-            let protein = totalMetric("Protein", draft.protein, "protein")
-            let fat = totalMetric("Fat", draft.fat, "fat")
-            let carbs = totalMetric("Carbs", draft.carbs, "carbs")
-            let fibre = totalMetric("Fibre", draft.fiber, "fiber")
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top) { protein; fat; carbs; fibre }
-                Grid(alignment: .topLeading, verticalSpacing: 10) {
-                    GridRow { protein; fat }
-                    GridRow { carbs; fibre }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                portionNutrient("Calories, kilocalories", .kcal)
+                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .frame(maxWidth: calorieWidth)
+                Text("kcal").font(.subheadline).foregroundStyle(theme.muted)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                if typeSize >= .xxLarge {
+                    GridRow(alignment: .top) {
+                        macroField("Protein", .protein)
+                        macroField("Fat", .fat)
+                    }
+                    GridRow(alignment: .top) {
+                        macroField("Carbs", .carbs)
+                        macroField("Fibre", .fiber)
+                    }
+                } else {
+                    GridRow(alignment: .top) {
+                        macroField("Protein", .protein)
+                        macroField("Fat", .fat)
+                        macroField("Carbs", .carbs)
+                        macroField("Fibre", .fiber)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 10) { protein; fat; carbs; fibre }
-            }
-            if let food = draft.food, food.sugars != nil || food.saturatedFat != nil || food.sodium != nil {
-                DisclosureGroup {
-                    VStack(spacing: 12) {
-                        ForEach(LabelNutrient.allCases, id: \.self) { nutrient in
-                            let value = food[keyPath: nutrient.field].map { $0 * food.multiplier }
-                            LabelNutrientRow(nutrient: nutrient, amount: value.map(NutrientAmount.complete) ?? .unknown)
-                                .accessibilityIdentifier("food.consumed." + nutrient.rawValue)
-                        }
-                    }.padding(.top, 10)
-                } label: {
-                    Text("More nutrients").font(.subheadline)
-                        .accessibilityIdentifier("food.moreNutrition")
-                }
-            }
-        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.bg, in: RoundedRectangle(cornerRadius: 18))
-    }
-
-    private func total(_ value: String, field: String) -> String {
-        guard let value = Double(value.replacingOccurrences(of: ",", with: ".")), value.isFinite, value >= 0,
-              let multiplier = draft.consumedMultiplier, (value * multiplier).isFinite else { return "—" }
-        let amount = draft.macroDisplay(field, multiplier: multiplier)
-            ?? (value * multiplier).formatted(.number.locale(journalLocale).grouping(.never).precision(.fractionLength(0...1)))
-        return amount
-    }
-
-    private func totalMetric(_ label: String, _ value: String, _ field: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption2).foregroundStyle(theme.muted)
-            Text(total(value, field: field) + " g").font(.caption.bold()).monospacedDigit()
-                .fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var nutritionEditor: some View {
-        VStack(spacing: 12) {
-            measurementRow("Calories", unit: "kcal", emphasized: true) {
-                numberField("Calories", "kcal", $draft.kcal).font(.title3.bold())
-            }
-            fieldLayout {
-                grams("Protein", "protein", $draft.protein)
-                grams("Fat", "fat", $draft.fat)
-            }
-            fieldLayout {
-                grams("Carbs", "carbs", $draft.carbs)
-                grams("Fibre", "fiber", $draft.fiber)
-            }
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 12) {
-                    labelField("Saturated fat", "saturatedFat", $draft.saturatedFat)
-                    labelField("Total sugars", "sugars", $draft.sugars)
-                    labelField("Free sugars", "freeSugarsG", qualityBinding(.freeSugarsG))
-                    Text("Count added sugars, honey, syrups and sugars from juice or purée. Leave unknown amounts blank. Enter 0 for none.")
-                        .font(.footnote).foregroundStyle(theme.muted)
-                    Divider()
-                    labelField("Fruit & veg", "fruitVegG", qualityBinding(.fruitVegG))
-                    labelField("Cooked pulses", "legumesG", qualityBinding(.legumesG))
-                    labelField("Juice & smoothies", "juiceMl", qualityBinding(.juiceMl), unit: "mL")
-                    Text("Exclude potatoes, pulses and juice from Fruit & veg. Enter pulses and juice separately, including 0 for none.")
-                        .font(.footnote).foregroundStyle(theme.muted)
-                    Divider()
-                    labelField("Salt", "salt", $draft.salt)
-                    labelField("Sodium", "sodium", $draft.sodium, unit: "mg")
-                    Text("Enter either salt or sodium.")
-                        .font(.footnote).foregroundStyle(theme.muted)
-                }.padding(.top, 12)
-            } label: {
-                Text("More nutrients").font(.subheadline)
-                    .accessibilityIdentifier("food.moreEditor")
             }
             if let warning = nutrientWarning {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.footnote.weight(.medium))
                     .accessibilityIdentifier("food.nutrientWarning")
             }
-            Text("Values for " + PortionUnit.serving.display(draft.original.servingCount ?? 1))
-                .font(.footnote).foregroundStyle(theme.muted)
+            additionalNutrients
+        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.bg, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func servingMeasurement(_ name: String, _ id: String, _ value: Binding<String>, unit: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            numberField(name, id, value)
+                .foregroundStyle(theme.ink)
+                .padding(.horizontal, 6).frame(minWidth: 44, maxWidth: 120, minHeight: 44)
+                .background(theme.bg, in: RoundedRectangle(cornerRadius: 8))
+            Text(unit).fixedSize()
+        }
+    }
+
+    private func macroField(_ label: String, _ field: FoodDraft.PrimaryNutrient) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label + ", g").font(.caption2).foregroundStyle(theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            portionNutrient(label + ", grams", field).font(.caption.bold())
+        }
+    }
+
+    private func portionNutrient(_ name: String, _ field: FoodDraft.PrimaryNutrient) -> some View {
+        let id = field.rawValue
+        let input = Binding(
+            get: { draft.portionNutritionText(for: field, editing: editingNutrient == id) },
+            set: { draft.setPortionNutrition($0, for: field) }
+        )
+        return numberField(name, id, input)
+            .padding(.horizontal, 6).frame(minWidth: 44, minHeight: 44)
+            .background(theme.panel, in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                if editingNutrient == id {
+                    RoundedRectangle(cornerRadius: 8).strokeBorder(theme.accent, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .disabled(draft.consumedMultiplier == nil)
+    }
+
+    private var additionalNutrients: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Values for " + PortionUnit.serving.display(draft.original.servingCount ?? 1))
+                    .font(.footnote).foregroundStyle(theme.muted)
+                labelField("Saturated fat", "saturatedFat", $draft.saturatedFat)
+                labelField("Total sugars", "sugars", $draft.sugars)
+                labelField("Free sugars", "freeSugarsG", qualityBinding(.freeSugarsG))
+                Text("Count added sugars, honey, syrups and sugars from juice or purée. Leave unknown amounts blank. Enter 0 for none.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+                Divider()
+                labelField("Fruit & veg", "fruitVegG", qualityBinding(.fruitVegG))
+                labelField("Cooked pulses", "legumesG", qualityBinding(.legumesG))
+                labelField("Juice & smoothies", "juiceMl", qualityBinding(.juiceMl), unit: "mL")
+                Text("Exclude potatoes, pulses and juice from Fruit & veg. Enter pulses and juice separately, including 0 for none.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+                Divider()
+                labelField("Salt", "salt", $draft.salt)
+                labelField("Sodium", "sodium", $draft.sodium, unit: "mg")
+                Text("Enter either salt or sodium.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+                if let food = draft.food, food.multiplier != 1,
+                   LabelNutrient.allCases.contains(where: { food[keyPath: $0.field] != nil }) {
+                    Divider()
+                    Text("For the selected quantity").font(.footnote).foregroundStyle(theme.muted)
+                    ForEach(LabelNutrient.allCases, id: \.self) { nutrient in
+                        let value = food[keyPath: nutrient.field].map { $0 * food.multiplier }
+                        LabelNutrientRow(nutrient: nutrient, amount: value.map(NutrientAmount.complete) ?? .unknown)
+                            .accessibilityIdentifier("food.consumed." + nutrient.rawValue)
+                    }
+                }
+            }.padding(.top, 12)
+        } label: {
+            Text("More nutrients").font(.subheadline)
+                .accessibilityIdentifier("food.moreEditor")
         }
     }
 
@@ -2064,25 +2002,11 @@ private struct FoodEditor<QualityAction: View>: View {
     }
 
     private func numberField(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
-        let rounded = editingNutrient == id ? nil : draft.macroDisplay(id)
-        // Keep the original binding untouched when the field switches between display and edit.
-        let input = Binding<String>(get: { rounded ?? value.wrappedValue }, set: { text in
-            if text != rounded && text != value.wrappedValue { value.wrappedValue = text }
-        })
-        return TextField("—", text: input)
+        TextField("—", text: value)
             .focused($editingNutrient, equals: id)
             .keyboardType(.decimalPad).monospacedDigit()
             .accessibilityLabel(name)
             .accessibilityIdentifier("food." + id)
-    }
-
-    private func grams(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(name + ", g").font(.caption).foregroundStyle(theme.muted)
-            numberField(name, id, value).font(.body.bold()).monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 13).padding(.vertical, 10)
-        .background(theme.bg, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func qualityBinding(_ key: MealSchema.QualityKey) -> Binding<String> {
@@ -2095,10 +2019,10 @@ private struct FoodEditor<QualityAction: View>: View {
         }
     }
 
-    private func measurementRow(_ name: String, unit: String, emphasized: Bool = false,
+    private func measurementRow(_ name: String, unit: String,
                                 @ViewBuilder input: () -> some View) -> some View {
         fieldLayout {
-            Text(name).font(emphasized ? .subheadline.bold() : .subheadline)
+            Text(name).font(.subheadline)
             HStack {
                 Spacer(minLength: 0)
                 input().multilineTextAlignment(.trailing)

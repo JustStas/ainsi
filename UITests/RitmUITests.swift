@@ -38,6 +38,14 @@ final class RitmUITests: XCTestCase {
         tap(app.tabBars.buttons[label])
     }
 
+    private func openDraft(in app: XCUIApplication, dayOffset: Int? = nil) {
+        tab("Diary", in: app)
+        if let dayOffset { tap(dayButton(dayOffset, in: app)) }
+        let draft = app.buttons.matching(identifier: "diary.draft").firstMatch
+        reveal(draft, in: app)
+        tap(draft)
+    }
+
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         if app.buttons["Done"].exists, app.buttons["Done"].isHittable {
             app.buttons["Done"].tap()
@@ -160,10 +168,90 @@ final class RitmUITests: XCTestCase {
         snapshot(app, "analyze-disabled")
     }
 
+    func testFoodDescriptionUsesLibraryWithoutPaperclip() {
+        let app = launch()
+        tab("Add", in: app)
+        let note = app.textFields["scan.note"]
+        enter("Flat white", into: note)
+
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Attach photos"].exists)
+        snapshot(app, "Food description with keyboard")
+
+        let library = app.buttons["scan.photos"]
+        reveal(library, in: app)
+        tap(library)
+        tap(app.buttons["Cancel"])
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertEqual(note.value as? String, "Flat white")
+    }
+
     func testQualityEmpty() {
         let app = launch()
         tab("Quality", in: app)
         XCTAssertTrue(app.staticTexts["No score yet"].waitForExistence(timeout: 5))
+    }
+
+    func testDiaryOpensSeparateDraftsAndCountsOnlySavedMeals() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCorrection"])
+        let energy = app.staticTexts["overview.today.energy"]
+        XCTAssertTrue(energy.waitForExistence(timeout: 8))
+        XCTAssertEqual(energy.label, "0 kcal")
+
+        let drafts = app.buttons.matching(identifier: "diary.draft")
+        let wrap = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", "ham and cheese wrap")).firstMatch
+        let breakfast = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Oatmeal at breakfast")).firstMatch
+        let saved = app.buttons.matching(identifier: "diary.food")
+        tab("Diary", in: app)
+        XCTAssertTrue(wrap.waitForExistence(timeout: 8))
+        XCTAssertTrue(wrap.label.contains("Draft"), wrap.label)
+        XCTAssertTrue(app.staticTexts["No saved entries yet"].exists)
+        XCTAssertEqual(saved.count, 0)
+
+        tab("Add", in: app)
+        let note = app.textFields["scan.note"]
+        enter("Oatmeal at breakfast", into: note)
+        if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
+        tab("Diary", in: app)
+        XCTAssertTrue(breakfast.waitForExistence(timeout: 8))
+        XCTAssertTrue(wrap.exists)
+        XCTAssertEqual(drafts.count, 2)
+        snapshot(app, "Two drafts in Diary")
+
+        app.terminate()
+        app.launch()
+        tab("Diary", in: app)
+        XCTAssertTrue(breakfast.waitForExistence(timeout: 8))
+        XCTAssertEqual(drafts.count, 2)
+        reveal(breakfast, in: app)
+        tap(breakfast)
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertEqual(note.value as? String, "Oatmeal at breakfast")
+        tap(app.buttons["scan.new"])
+        XCTAssertNotEqual(note.value as? String, "Oatmeal at breakfast")
+        tab("Diary", in: app)
+        reveal(breakfast, in: app)
+        tap(breakfast)
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertEqual(note.value as? String, "Oatmeal at breakfast")
+        tab("Diary", in: app)
+        reveal(wrap, in: app)
+        tap(wrap)
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.textFields["food.name"].value as? String, "Ham and cheese wrap")
+        XCTAssertTrue(save.label.contains("730 kcal"), save.label)
+        tap(save)
+
+        XCTAssertTrue(saved.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertTrue(saved.firstMatch.label.contains("730 kcal"))
+        XCTAssertFalse(wrap.exists)
+        XCTAssertTrue(breakfast.exists)
+        tab("Overview", in: app)
+        XCTAssertTrue(energy.waitForExistence(timeout: 8))
+        XCTAssertEqual(energy.label, "730 kcal")
     }
 
     func testFourPagesAndPortionConversionPreserveCalories() {
@@ -179,14 +267,15 @@ final class RitmUITests: XCTestCase {
         reveal(calories, in: app)
         enter("800", into: calories)
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
-        let measurement = app.buttons["food.measurements"]
-        reveal(measurement, in: app)
-        if measurement.frame.maxY + 8 >= app.buttons["food.save"].frame.minY {
+        let grams = app.textFields["food.servingGrams"]
+        reveal(grams, in: app)
+        if grams.frame.maxY + 8 >= app.buttons["food.save"].frame.minY {
             app.swipeUp(velocity: .slow)
         }
-        XCTAssertLessThan(measurement.frame.maxY, app.buttons["food.save"].frame.minY)
-        tap(measurement)
-        enter("320", into: app.textFields["food.servingGrams"])
+        XCTAssertLessThan(grams.frame.maxY, app.buttons["food.save"].frame.minY)
+        XCTAssertTrue(app.textFields["food.servingMillilitres"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["food.measurements"].exists)
+        enter("320", into: grams)
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         tap(app.buttons["food.half"])
         tap(app.buttons["food.unit.grams"])
@@ -211,7 +300,7 @@ final class RitmUITests: XCTestCase {
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         let selectedDay = app.buttons["scan.day"].label
         tab("Overview", in: app)
-        tab("Add", in: app)
+        openDraft(in: app)
         XCTAssertEqual(app.textFields["scan.note"].value as? String, "Овсянка с бананом")
         XCTAssertEqual(app.buttons["scan.day"].label, selectedDay)
         let manual = app.buttons["scan.manual"]
@@ -225,7 +314,7 @@ final class RitmUITests: XCTestCase {
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["diary.food"].label.contains("Historical meal"))
-        tab("Add", in: app)
+        openDraft(in: app)
         XCTAssertEqual(app.textFields["scan.note"].value as? String, "Овсянка с бананом")
         tab("Overview", in: app)
         XCTAssertTrue(app.staticTexts["overview.today.energy"].label.contains("300"))
@@ -302,7 +391,7 @@ final class RitmUITests: XCTestCase {
         rows.firstMatch.swipeLeft()
         tap(app.buttons["Delete"].firstMatch)
         XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["diary.add"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Add"].exists)
     }
 
     func testManualEntry() {
@@ -316,7 +405,8 @@ final class RitmUITests: XCTestCase {
         let row = app.buttons["diary.food"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("320"))
-        let incomplete = app.buttons["diary.status.incomplete"]
+        tab("Overview", in: app)
+        let incomplete = app.buttons["overview.status.incomplete." + dayKey(Date())]
         reveal(incomplete, in: app)
         tap(incomplete)
         XCTAssertTrue(incomplete.isSelected)
@@ -328,6 +418,7 @@ final class RitmUITests: XCTestCase {
         tap(app.buttons["food.save"])
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("160"))
+        tab("Overview", in: app)
         reveal(incomplete, in: app)
         XCTAssertTrue(incomplete.isSelected, "Editing food must preserve the incomplete-day exception")
         tap(incomplete)
@@ -474,9 +565,13 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(fast.isSelected)
         tab("Diary", in: app)
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["diary.status.fasting"].isSelected)
-        tap(app.buttons["diary.status.fasting"])
+        let status = app.staticTexts["diary.status.summary"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("Fasting"), status.label)
+        XCTAssertFalse(app.buttons["Fasting"].exists)
         tab("Overview", in: app)
+        reveal(fast, in: app)
+        tap(fast)
         XCTAssertEqual(energy.label, "3,338 kcal")
         XCTAssertFalse(fast.isSelected)
         XCTAssertFalse(incomplete.isSelected)
@@ -493,16 +588,16 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(energy.waitForExistence(timeout: 8))
         XCTAssertTrue(energy.label.contains("0"))
         tab("Diary", in: app)
-        XCTAssertTrue(app.buttons["diary.status.clear"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Fasting"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Clear status"].exists)
         XCTAssertFalse(app.buttons["diary.food"].exists, "Fasting is a status, not a synthetic meal")
         app.terminate()
         app.launch()
-        tab("Diary", in: app)
-        tap(app.buttons["diary.status.clear"])
-        tap(app.buttons["diary.status.notLogged"])
-        tab("Overview", in: app)
-        XCTAssertFalse(energy.label.contains("0"), "Incomplete days must not show zero calories")
+        reveal(fasting, in: app)
+        XCTAssertTrue(fasting.isSelected)
         let incomplete = app.buttons["overview.status.notLogged." + today]
+        tap(incomplete)
+        XCTAssertFalse(energy.label.contains("0"), "Incomplete days must not show zero calories")
         XCTAssertTrue(incomplete.isSelected)
         XCTAssertEqual(incomplete.label, "Incomplete")
         XCTAssertTrue(fasting.isEnabled)
@@ -1322,8 +1417,7 @@ final class RitmUITests: XCTestCase {
     func testFavoriteFromEditorSurvivesDiaryDeletionAndRelaunch() {
         continueAfterFailure = false
         let app = layoutApp(["testCorrection"])
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         let heart = app.buttons["editor.favorite"]
         reveal(heart, in: app)
         tap(heart)
@@ -1368,8 +1462,7 @@ final class RitmUITests: XCTestCase {
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         app.terminate()
         app.launch()
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app, dayOffset: -1)
         XCTAssertEqual(app.buttons["scan.day"].label, original)
         XCTAssertEqual(app.textFields["scan.note"].value as? String, "Half the order")
         #if targetEnvironment(simulator)
@@ -1462,6 +1555,47 @@ final class RitmUITests: XCTestCase {
 }
 
 extension RitmUITests {
+    func testEditNutritionForSelectedPortionFromReviewCard() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCorrection"])
+        openDraft(in: app)
+        let half = app.buttons["food.half"]
+        reveal(half, in: app)
+        tap(half)
+
+        let calories = app.textFields["food.kcal"]
+        XCTAssertTrue(calories.waitForExistence(timeout: 5))
+        XCTAssertEqual(calories.value as? String, "365")
+        for id in ["protein", "fat", "carbs", "fiber"] {
+            XCTAssertTrue(app.textFields["food." + id].exists)
+        }
+        XCTAssertFalse(app.descendants(matching: .any)["food.nutritionEditor"].exists)
+        XCTAssertTrue(app.buttons["food.moreEditor"].exists)
+        let ingredients = app.buttons["food.ingredients"]
+        XCTAssertTrue(ingredients.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["food.removeIngredients"].exists)
+        reveal(calories, in: app)
+        replace("300", in: calories)
+        XCTAssertTrue(ingredients.waitForNonExistence(timeout: 5))
+
+        let protein = app.textFields["food.protein"]
+        reveal(protein, in: app)
+        replace("12", in: protein)
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(save.label.contains("300 kcal"), save.label)
+        snapshot(app, "Editing nutrition for a half portion")
+        tap(save)
+
+        let entry = app.buttons["diary.food"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        XCTAssertTrue(entry.label.contains("300 kcal"), entry.label)
+        tap(entry)
+        XCTAssertTrue(calories.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["food.quantity"].value as? String, "0.5")
+        XCTAssertEqual(calories.value as? String, "300")
+        XCTAssertEqual(protein.value as? String, "12")
+    }
+
     func testIngredientCorrectionFlow() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1488,8 +1622,7 @@ extension RitmUITests {
             XCTAssertTrue(ingredient.label.contains("\(kcal) kcal"), ingredient.label)
         }
 
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         XCTAssertTrue(save.waitForExistence(timeout: 8))
         XCTAssertEqual(app.textFields["food.name"].value as? String, "Ham and cheese wrap")
         XCTAssertTrue(save.label.contains("730 kcal"), save.label)
@@ -1513,16 +1646,14 @@ extension RitmUITests {
 
         app.terminate()
         app.launch()
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         XCTAssertTrue(corrected.waitForExistence(timeout: 8))
         checkIngredient("High-protein tortilla", kcal: 160)
     }
 
     func testTapOutsideQuantityDismissesKeyboardWithoutChangingPortion() {
         let app = layoutApp(["testCorrection"])
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         let quantity = app.textFields["food.quantity"]
         reveal(quantity, in: app)
         tap(quantity)
@@ -1544,8 +1675,7 @@ extension RitmUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testOrder", "YES", "-testBox", "YES"]
         app.launch()
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         let initialSave = app.buttons["food.save"]
         XCTAssertTrue(initialSave.waitForExistence(timeout: 8))
         XCTAssertTrue(initialSave.isEnabled)
@@ -1583,8 +1713,7 @@ extension RitmUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testOrder", "YES"]
         app.launch()
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         let save = app.buttons["food.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 8))
         let all = app.buttons["food.selectAll"]
@@ -1618,8 +1747,7 @@ extension RitmUITests {
         XCTAssertFalse(app.buttons["diary.food"].exists)
         app.terminate()
         app.launch()
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         XCTAssertTrue(save.waitForExistence(timeout: 8))
         XCTAssertTrue(save.label.contains("2 of 3"))
         XCTAssertTrue(save.label.contains("800 kcal"))
@@ -1644,9 +1772,9 @@ extension RitmUITests {
         XCTAssertTrue(sodium.label.contains("1 of 2"))
         app.terminate()
         app.launch()
-        tab("Add", in: app)
-        XCTAssertTrue(app.buttons["scan.manual"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["scan.resume"].exists)
+        tab("Diary", in: app)
+        XCTAssertTrue(app.buttons.matching(identifier: "diary.food").firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons.matching(identifier: "diary.draft").firstMatch.exists)
     }
 
     func testManualExtraNutrientsScaleAndShowSaltEquivalent() {
@@ -1674,10 +1802,9 @@ extension RitmUITests {
         XCTAssertFalse(warning.exists)
         reveal(app.buttons["food.half"], in: app)
         tap(app.buttons["food.half"])
-        reveal(app.buttons["food.moreNutrition"], in: app)
-        tap(app.buttons["food.moreNutrition"])
         let scaled = app.descendants(matching: .any)["food.consumed.sodium"]
         XCTAssertTrue(scaled.waitForExistence(timeout: 8))
+        reveal(scaled, in: app)
         XCTAssertTrue(scaled.label.contains("400 mg"))
         XCTAssertTrue(scaled.label.contains("1 g salt"))
         tap(app.buttons["food.save"])
@@ -1829,22 +1956,20 @@ extension RitmUITests {
                 XCTAssertEqual(frame.maxY, expected.maxY, accuracy: 1, suffix)
             }
             tab("Diary", in: app)
-            let prompt = app.staticTexts["Mark day as"].firstMatch
-            XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+            let title = app.staticTexts["Food log"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
             snapshot(app, "diary-" + suffix)
             checkFrame(days.frame, against: overview)
-            let title = app.staticTexts["Food log"].firstMatch
-            let choice = app.buttons["diary.status.incomplete"]
-            let fasting = app.buttons["diary.status.fasting"]
-            XCTAssertGreaterThanOrEqual(prompt.frame.minX, 30)
-            XCTAssertEqual(title.frame.minX, prompt.frame.minX, accuracy: 1)
-            XCTAssertLessThanOrEqual(fasting.frame.maxX, app.frame.maxX - 30)
-            XCTAssertFalse(choice.frame.intersects(fasting.frame))
-            XCTAssertFalse(prompt.frame.intersects(choice.frame))
+            XCTAssertGreaterThanOrEqual(title.frame.minX, 30)
+            XCTAssertFalse(app.buttons["Incomplete"].exists)
+            XCTAssertFalse(app.buttons["Fasting"].exists)
             tap(dayButton(-1, in: app))
             snapshot(app, "empty-" + suffix)
             checkFrame(days.frame, against: overview)
             XCTAssertTrue(dayButton(-1, in: app).isSelected)
+            XCTAssertFalse(app.buttons["Add entry"].exists)
+            XCTAssertFalse(app.buttons["Incomplete"].exists)
+            XCTAssertFalse(app.buttons["Fasting"].exists)
             tab("Quality", in: app)
             snapshot(app, "quality-" + suffix)
             let period = app.descendants(matching: .any)["quality.period"]
@@ -1882,8 +2007,7 @@ extension RitmUITests {
         app.terminate()
 
         let meal = layoutApp(["testCorrection"], large: large)
-        tab("Add", in: meal)
-        tap(meal.buttons["scan.resume"])
+        openDraft(in: meal)
         snapshot(meal,"meal")
         meal.swipeUp()
         snapshot(meal,"portion")
@@ -2024,12 +2148,18 @@ extension RitmUITests {
         let food = app.buttons["diary.food"].firstMatch
         XCTAssertTrue(food.waitForExistence(timeout: 5))
         let original = food.label
-        tap(app.buttons["diary.status.fasting"])
+        tab("Overview", in: app)
+        let day = dayKey(Date())
+        let fast = app.buttons["overview.status.fasting." + day]
+        let incomplete = app.buttons["overview.status.incomplete." + day]
+        reveal(fast, in: app)
+        tap(fast)
         tap(app.buttons["Cancel"])
-        XCTAssertFalse(app.buttons["diary.status.fasting"].isSelected)
-        tap(app.buttons["diary.status.incomplete"])
+        XCTAssertFalse(fast.isSelected)
+        tap(incomplete)
         tap(app.buttons["day.undo"])
-        XCTAssertFalse(app.buttons["diary.status.incomplete"].isSelected)
+        XCTAssertFalse(incomplete.isSelected)
+        tab("Diary", in: app)
         food.swipeLeft()
         tap(app.buttons["Delete"].firstMatch)
         tap(app.buttons["diary.undo"])
@@ -2076,8 +2206,7 @@ extension RitmUITests {
         chooseCountry("United States", code: "US")
         expectCountry("United States", in: preferredCountry)
         tap(app.buttons["settings.close"])
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 8))
         XCTAssertEqual(note.value as? String, "Pending breakfast")
         let restaurant = app.buttons["scan.restaurantOptions"]
@@ -2103,11 +2232,13 @@ extension RitmUITests {
         enter("Pending breakfast", into: app.textFields["scan.note"])
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         tab("Diary", in: app)
+        let draft = app.buttons.matching(identifier: "diary.draft").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
         tap(dayButton(0, in: app))
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
         tab("Add", in: app)
         let today = app.buttons["scan.day"].label
         XCTAssertNotEqual(old,today)
-        XCTAssertTrue(app.buttons["scan.resume"].waitForExistence(timeout: 5))
         let manual = app.buttons["scan.manual"]
         reveal(manual,in:app)
         tap(manual)
@@ -2118,10 +2249,7 @@ extension RitmUITests {
         XCTAssertEqual(app.buttons["food.day"].label,today)
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
-        tab("Add", in: app)
-        let resume = app.buttons["scan.resume"]
-        reveal(resume,in:app)
-        tap(resume)
+        openDraft(in: app, dayOffset: -1)
         XCTAssertEqual(app.textFields["scan.note"].value as? String,"Pending breakfast")
         XCTAssertEqual(app.buttons["scan.day"].label,old)
     }
@@ -2151,8 +2279,7 @@ extension RitmUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testOrder", "YES", "-testBox", "YES"]
         app.launch()
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].firstMatch.waitForExistence(timeout: 8))
         tab("Add", in: app)
@@ -2180,8 +2307,7 @@ extension RitmUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testCorrection", "YES"]
         app.launch()
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         let half = app.buttons["food.half"]
         reveal(half,in:app)
         tap(half)
@@ -2308,10 +2434,8 @@ extension RitmUITests {
         XCTAssertGreaterThanOrEqual(add.frame.width, 44)
         tab("Diary", in: app)
         snapshot(app, "empty-day")
-        let entry = app.buttons["diary.add"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 4))
-        reveal(entry, in: app)
-        tap(entry)
+        XCTAssertFalse(app.buttons["Add entry"].exists)
+        tab("Add", in: app)
         let scan = app.buttons["scan.barcode"]
         reveal(scan, in: app)
         tap(scan)
@@ -2368,30 +2492,28 @@ extension RitmUITests {
         XCTAssertEqual(list.count, 5)
     }
 
-    func testQualityStartsTodayOrOffersExistingDraft() {
+    func testQualityStartsNewMealTodayAndKeepsEarlierDraft() {
         let app = launch()
         tab("Add", in: app)
         let day = app.buttons["scan.day"]
         XCTAssertTrue(day.waitForExistence(timeout: 5))
         let today = day.label
         tab("Diary", in: app)
-        tap(app.buttons["date.week.previous"])
-        tab("Quality", in: app)
-        tap(app.buttons["quality.add"])
-        XCTAssertTrue(day.waitForExistence(timeout: 5))
-        XCTAssertEqual(day.label, today)
-        tab("Diary", in: app)
-        tap(app.buttons["date.week.previous"])
+        tap(dayButton(-1, in: app))
         tab("Add", in: app)
-        enter("Lunch", into: app.textFields["scan.note"])
+        let note = app.textFields["scan.note"]
+        enter("Lunch", into: note)
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         let prior = day.label
         XCTAssertNotEqual(today, prior)
         tab("Quality", in: app)
         tap(app.buttons["quality.add"])
-        tap(app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Continue'")).firstMatch)
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertEqual(day.label, today)
+        XCTAssertNotEqual(note.value as? String, "Lunch")
+        openDraft(in: app, dayOffset: -1)
         XCTAssertEqual(day.label, prior)
-        XCTAssertEqual(app.textFields["scan.note"].value as? String, "Lunch")
+        XCTAssertEqual(note.value as? String, "Lunch")
     }
 
     func testForecastClosePreservesUnsavedChanges() {
@@ -2541,8 +2663,7 @@ extension RitmUITests {
     func testReplacePortionAndSaveWhileKeyboardIsOpen() {
         continueAfterFailure = false
         let app = layoutApp(["testCorrection"])
-        tab("Add", in: app)
-        tap(app.buttons["scan.resume"])
+        openDraft(in: app)
         let quantity = app.textFields["food.quantity"]
         reveal(quantity, in: app)
         let label = app.staticTexts["Quantity"]
@@ -2560,9 +2681,9 @@ extension RitmUITests {
         XCTAssertEqual(rows.count, 1)
         XCTAssertTrue(rows.firstMatch.label.contains("292 kcal"), rows.firstMatch.label)
         XCTAssertTrue(rows.firstMatch.label.contains("0.4 servings"), rows.firstMatch.label)
+        XCTAssertFalse(app.buttons.matching(identifier: "diary.draft").firstMatch.exists)
         tab("Add", in: app)
         XCTAssertTrue(app.textFields["scan.note"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["scan.resume"].exists)
     }
 }
 

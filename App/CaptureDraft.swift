@@ -29,8 +29,6 @@ struct CaptureSession {
         draftCountry = draft.isEmpty ? nil : draft.country
     }
 
-    mutating func followDashboard() { explicitDay = nil }
-
     func snapshot(for browsingDay: String, country: String, analysing: Bool) -> CaptureDraft {
         CaptureDraft(day: destination(for: browsingDay), note: note, restaurant: restaurant, city: city,
                      website: website, country: country, summary: summary, foods: drafts,
@@ -59,9 +57,35 @@ struct CaptureDraft: Codable, Equatable {
     // A termination between writing the diary and deleting the draft must
     // not offer those entries for a second save.
     func alreadyLogged(_ entries: [Food]) -> Bool {
-        let ids = Set(entries.map(\.id))
-        let selected = foods.selectedDrafts
-        return !selected.isEmpty && selected.allSatisfy { ids.contains($0.id) }
+        Self.alreadyLogged(selectedFoodIDs, in: entries)
+    }
+
+    fileprivate var selectedFoodIDs: Set<UUID> { Set(foods.selectedDrafts.map(\.id)) }
+
+    fileprivate static func alreadyLogged(_ selected: Set<UUID>, in entries: [Food]) -> Bool {
+        !selected.isEmpty && selected.isSubset(of: Set(entries.map(\.id)))
+    }
+}
+
+struct CaptureDraftSummary: Identifiable, Equatable {
+    let store: CaptureDraftStore
+    let day: String
+    let title: String
+    private let selectedFoodIDs: Set<UUID>
+    var id: URL { store.directory }
+
+    fileprivate init(store: CaptureDraftStore, draft: CaptureDraft) {
+        self.store = store
+        day = draft.day
+        let note = draft.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let names = draft.foods.selectedDrafts.lazy.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let fallbackTitle = draft.photoIDs.isEmpty ? "Meal draft" : "Photo draft"
+        title = names.first { !$0.isEmpty } ?? (note.isEmpty ? fallbackTitle : note)
+        selectedFoodIDs = draft.selectedFoodIDs
+    }
+
+    func alreadyLogged(_ entries: [Food]) -> Bool {
+        CaptureDraft.alreadyLogged(selectedFoodIDs, in: entries)
     }
 }
 
@@ -113,9 +137,9 @@ struct CapturePhoto: Identifiable {
     }
 }
 
-/// One private folder per diary. Photos are immutable. Publishing the small
+/// One private folder per draft. Photos are immutable. Publishing the small
 /// manifest last keeps interrupted updates from replacing a usable draft.
-struct CaptureDraftStore {
+struct CaptureDraftStore: Equatable {
     let directory: URL
     private var manifest: URL { directory.appendingPathComponent("draft.json") }
 
@@ -128,23 +152,59 @@ struct CaptureDraftStore {
 
     private var archivePrefix: String { directory.lastPathComponent + ".saved." }
 
+    /// A new meal has a stable sidecar, created only after the first save.
+    func newMeal() -> Self { savedMeal(UUID()) }
+
+    private func savedMeal(_ id: UUID) -> Self {
+        Self(directory: directory.deletingLastPathComponent()
+            .appendingPathComponent(archivePrefix + id.uuidString, isDirectory: true))
+    }
+
+    func ownsMealDirectory(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let candidate = url.standardizedFileURL
+        let current = directory.standardizedFileURL
+        return candidate.path == current.path ||
+            (candidate.deletingLastPathComponent().path == current.deletingLastPathComponent().path &&
+             isSavedMealName(candidate.lastPathComponent))
+    }
+
+    func mealSummaries() throws -> [CaptureDraftSummary] {
+        let stores = [self] + (try savedDirectories()).map { Self(directory: $0) }
+        // A failed read must leave that draft untouched and let the others appear.
+        return stores.compactMap { store -> (summary: CaptureDraftSummary, modified: Date)? in
+            guard let draft = try? store.readDraft() else { return nil }
+            let modified = (try? store.manifest.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            return (CaptureDraftSummary(store: store, draft: draft), modified ?? .distantPast)
+        }.sorted {
+            if $0.modified != $1.modified { return $0.modified > $1.modified }
+            return $0.summary.id.path < $1.summary.id.path
+        }.map(\.summary)
+    }
+
+    private func isSavedMealName(_ name: String) -> Bool {
+        name.hasPrefix(archivePrefix) && UUID(uuidString: String(name.dropFirst(archivePrefix.count))) != nil
+    }
+
+    private func savedDirectories(including keys: [URLResourceKey] = []) throws -> [URL] {
+        do {
+            let urls = try FileManager.default.contentsOfDirectory(at: directory.deletingLastPathComponent(),
+                                                                   includingPropertiesForKeys: keys)
+            return urls.filter { isSavedMealName($0.lastPathComponent) }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
+    }
+
     /// Preserve even unreadable data without decoding or copying a single photo.
     @discardableResult
     func park() throws -> Self {
-        let url = directory.deletingLastPathComponent()
-            .appendingPathComponent(archivePrefix + UUID().uuidString, isDirectory: true)
-        try FileManager.default.moveItem(at: directory, to: url)
+        let saved = newMeal()
+        try FileManager.default.moveItem(at: directory, to: saved.directory)
         notifyChange()
-        return Self(directory: url)
+        return saved
     }
 
     func parked() throws -> [Self] {
-        let urls = try FileManager.default.contentsOfDirectory(at: directory.deletingLastPathComponent(),
-                                                               includingPropertiesForKeys: [.creationDateKey])
-        return urls.filter {
-            $0.lastPathComponent.hasPrefix(archivePrefix) &&
-                UUID(uuidString: String($0.lastPathComponent.dropFirst(archivePrefix.count))) != nil
-        }.sorted {
+        try savedDirectories(including: [.creationDateKey]).sorted {
             let lhs = try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate
             let rhs = try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate
             return (lhs ?? .distantPast) > (rhs ?? .distantPast)
@@ -167,11 +227,16 @@ struct CaptureDraftStore {
     }
 
     func load() throws -> CaptureDraft? {
-        guard let data = try read(manifest) else {
+        let draft = try readDraft()
+        if draft == nil {
             // A first save may have been interrupted before publication.
             try clear()
-            return nil
         }
+        return draft
+    }
+
+    private func readDraft() throws -> CaptureDraft? {
+        guard let data = try read(manifest) else { return nil }
         let draft = try JSONDecoder().decode(CaptureDraft.self, from: data)
         try validate(draft)
         return draft
@@ -259,8 +324,7 @@ struct CaptureDraftStore {
         if key == "current" { return self }
         if key.hasPrefix("saved."), let id = UUID(uuidString: String(key.dropFirst(6))),
            key == "saved." + id.uuidString {
-            return Self(directory: directory.deletingLastPathComponent()
-                .appendingPathComponent(archivePrefix + id.uuidString, isDirectory: true))
+            return savedMeal(id)
         }
         let code = String(key.dropFirst(6))
         guard key.hasPrefix("label."), BarcodeCode.validated(code) == code else {
@@ -303,7 +367,8 @@ struct CaptureDraftStore {
             guard !local.photoIDs.isEmpty else { return (target, incoming, false) }
             let matchingFood = !Set(local.foods.map(\.id)).isDisjoint(with: incoming.foods.map(\.id))
             let matchingText = !local.note.isEmpty && local.note == incoming.note && local.day == incoming.day
-            if matchingFood || matchingText {
+            // An explicit saved UUID identifies the meal even after a peer changes its title or day.
+            if key.hasPrefix("saved.") || matchingFood || matchingText {
                 incoming.photoIDs = local.photoIDs
                 return (target, incoming, false)
             }
@@ -312,8 +377,7 @@ struct CaptureDraftStore {
         for (target, draft, parkLocal) in updates {
             if parkLocal {
                 // An unrelated remote draft cannot borrow or destroy these photos.
-                let saved = directory.deletingLastPathComponent().appendingPathComponent(archivePrefix + UUID().uuidString, isDirectory: true)
-                try FileManager.default.moveItem(at: target.directory, to: saved)
+                try FileManager.default.moveItem(at: target.directory, to: newMeal().directory)
                 notifyChange()
             }
             if draft.photoIDs.isEmpty {
