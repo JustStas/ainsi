@@ -89,6 +89,19 @@ struct CaptureDraftSummary: Identifiable, Equatable {
     }
 }
 
+extension Notification.Name {
+    static let ritmMealDraftRemoved = Self("RitmMealDraftRemoved")
+}
+
+struct CaptureDraftRemoval: Identifiable, Equatable {
+    let id = UUID()
+    let meal: CaptureDraftStore
+
+    fileprivate init(meal: CaptureDraftStore) {
+        self.meal = meal
+    }
+}
+
 struct CapturePhoto: Identifiable {
     let id: UUID
     let image: UIImage
@@ -151,6 +164,7 @@ struct CaptureDraftStore: Equatable {
     private init(directory: URL) { self.directory = directory }
 
     private var archivePrefix: String { directory.lastPathComponent + ".saved." }
+    private var removalPrefix: String { directory.lastPathComponent + ".removed." }
 
     /// A new meal has a stable sidecar, created only after the first save.
     func newMeal() -> Self { savedMeal(UUID()) }
@@ -167,6 +181,52 @@ struct CaptureDraftStore: Equatable {
         return candidate.path == current.path ||
             (candidate.deletingLastPathComponent().path == current.deletingLastPathComponent().path &&
              isSavedMealName(candidate.lastPathComponent))
+    }
+
+    func stageMealRemoval(_ meal: Self) throws -> CaptureDraftRemoval {
+        let removal = CaptureDraftRemoval(meal: meal)
+        let staged = try removalDirectory(removal)
+        // A same-directory move preserves the manifest, photographs and file protection.
+        try FileManager.default.moveItem(at: meal.directory, to: staged)
+        NotificationCenter.default.post(name: .ritmMealDraftRemoved, object: meal.directory)
+        meal.notifyChange()
+        return removal
+    }
+
+    func undoMealRemoval(_ removal: CaptureDraftRemoval) throws {
+        let staged = try removalDirectory(removal)
+        // Do not overwrite a draft created by another device during the Undo window.
+        try FileManager.default.moveItem(at: staged, to: removal.meal.directory)
+        removal.meal.notifyChange()
+    }
+
+    func finishMealRemoval(_ removal: CaptureDraftRemoval) throws {
+        try removeStagedMeal(at: removalDirectory(removal))
+    }
+
+    func clearInterruptedMealRemovals(except active: CaptureDraftRemoval? = nil) throws {
+        let parent = directory.deletingLastPathComponent()
+        let files: [URL]
+        do { files = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: []) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return }
+        for file in files {
+            let name = file.lastPathComponent
+            guard name.hasPrefix(removalPrefix),
+                  let id = UUID(uuidString: String(name.dropFirst(removalPrefix.count))),
+                  name == removalPrefix + id.uuidString, id != active?.id else { continue }
+            try removeStagedMeal(at: file)
+        }
+    }
+
+    private func removalDirectory(_ removal: CaptureDraftRemoval) throws -> URL {
+        guard ownsMealDirectory(removal.meal.directory) else { throw CocoaError(.fileWriteInvalidFileName) }
+        return directory.deletingLastPathComponent()
+            .appendingPathComponent(removalPrefix + removal.id.uuidString, isDirectory: true)
+    }
+
+    private func removeStagedMeal(at path: URL) throws {
+        do { try FileManager.default.removeItem(at: path) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
     }
 
     func mealSummaries() throws -> [CaptureDraftSummary] {
@@ -233,6 +293,10 @@ struct CaptureDraftStore: Equatable {
             try clear()
         }
         return draft
+    }
+
+    func hasDraftManifest() throws -> Bool {
+        try read(manifest) != nil
     }
 
     private func readDraft() throws -> CaptureDraft? {

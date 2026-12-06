@@ -118,6 +118,74 @@ final class CaptureDraftTests: XCTestCase {
         XCTAssertEqual(try local.cloudEntries(), try remote.cloudEntries())
     }
 
+    func testUndoRestoresTheSameMealManifestAndLocalPhoto() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CaptureDraftStore(diaryURL: root.appendingPathComponent("diary"))
+        let meal = store.newMeal()
+        let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in })
+        let draft = CaptureDraft(day: "2026-12-01", note: "Breakfast", photoIDs: [photo.id])
+        let manifest = meal.directory.appendingPathComponent("draft.json")
+        XCTAssertFalse(try meal.hasDraftManifest())
+        try meal.save(draft, photos: [photo])
+        let originalManifest = try Data(contentsOf: manifest)
+        let cloud = try store.cloudEntries()
+
+        let removal = try store.stageMealRemoval(meal)
+        XCTAssertFalse(try meal.hasDraftManifest())
+        XCTAssertTrue(try store.mealSummaries().isEmpty)
+        XCTAssertTrue(try store.cloudEntries().isEmpty)
+
+        try store.clearInterruptedMealRemovals(except: removal)
+        try store.undoMealRemoval(removal)
+        XCTAssertTrue(try meal.hasDraftManifest())
+        XCTAssertEqual(try Data(contentsOf: manifest), originalManifest)
+        XCTAssertEqual(try store.mealSummaries().map(\.id), [meal.directory])
+        XCTAssertEqual(try meal.photos(for: draft).first?.jpeg, photo.jpeg)
+        XCTAssertEqual(try store.cloudEntries(), cloud)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [meal.directory.lastPathComponent])
+    }
+
+    func testUndoCannotOverwriteAnotherDraftAndFailedUndoCanBeFinished() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CaptureDraftStore(diaryURL: root.appendingPathComponent("diary"))
+        // The old, unnumbered active sidecar is also eligible for removal.
+        let initial = CaptureDraft(day: "2026-12-01", note: "Breakfast")
+        try store.save(initial, photos: [])
+        let removal = try store.stageMealRemoval(store)
+        let incoming = CaptureDraft(day: "2026-12-02", note: "Lunch")
+        try store.save(incoming, photos: [])
+        XCTAssertThrowsError(try store.undoMealRemoval(removal))
+        XCTAssertEqual(try store.load(), incoming)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+
+        try store.finishMealRemoval(removal)
+        try store.finishMealRemoval(removal)
+        XCTAssertEqual(try store.load(), incoming)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [store.directory.lastPathComponent])
+    }
+
+    func testClearingInterruptedRemovalsAffectsOnlyThisDiarysStagedMeals() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CaptureDraftStore(diaryURL: root.appendingPathComponent("diary"))
+        let otherStore = CaptureDraftStore(diaryURL: root.appendingPathComponent("other"))
+        let meal = store.newMeal()
+        let otherMeal = otherStore.newMeal()
+        let draft = CaptureDraft(day: "2026-12-01", note: "Breakfast")
+        try meal.save(draft, photos: [])
+        try otherMeal.save(draft, photos: [])
+        XCTAssertThrowsError(try store.stageMealRemoval(otherMeal))
+        let interrupted = try store.stageMealRemoval(meal)
+        let otherRemoval = try otherStore.stageMealRemoval(otherMeal)
+        try store.clearInterruptedMealRemovals()
+        XCTAssertThrowsError(try store.undoMealRemoval(interrupted))
+        try otherStore.undoMealRemoval(otherRemoval)
+        XCTAssertEqual(try otherMeal.load(), draft)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [otherMeal.directory.lastPathComponent])
+    }
+
     func testSessionDatesProtectEnteredContentAndFollowUnpinnedDay() {
         var session = CaptureSession()
         XCTAssertEqual(session.destination(for: "2026-12-01"), "2026-12-01")

@@ -500,9 +500,9 @@ struct Home: View {
                 }
             } else {
                 tabs.safeAreaInset(edge: .top, spacing: 0) {
-                    if let removed = store.deletedEntry {
+                    if let removed = store.deletionNotice {
                         HStack {
-                            Text("Entry deleted").font(.subheadline.weight(.semibold))
+                            Text(removed.title).font(.subheadline.weight(.semibold))
                             Spacer()
                             Button("Undo") { store.undoDeletion() }
                                 .accessibilityIdentifier("diary.undo")
@@ -513,10 +513,10 @@ struct Home: View {
                         }
                         .padding(.horizontal).background(.regularMaterial)
                         .task(id: removed.id) {
-                            UIAccessibility.post(notification: .announcement, argument: "Entry deleted. Undo available.")
+                            UIAccessibility.post(notification: .announcement, argument: removed.title + ". Undo available.")
                             do { try await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 30 : 10)) }
                             catch { return }
-                            if store.deletedEntry?.id == removed.id { store.forgetDeletion() }
+                            if store.deletionNotice?.id == removed.id { store.forgetDeletion() }
                         }
                     }
                 }
@@ -526,6 +526,10 @@ struct Home: View {
             guard !store.readFailed else { return }
             store.preparePlan(today: Day.key(today))
             store.publishWidget()
+        }
+        .task(id: store.readFailed) { store.discardInterruptedDraftRemovals() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            store.discardInterruptedDraftRemovals()
         }
         .sheet(item: $screen) { sheet in
             switch sheet {
@@ -1039,6 +1043,11 @@ struct DiaryScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Draft, " + draft.title)
                         .accessibilityIdentifier("diary.draft")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button("Delete", systemImage: "trash", role: .destructive) {
+                                store.deleteDraft(draft.store)
+                            }.tint(.red)
+                        }
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)

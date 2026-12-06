@@ -243,8 +243,25 @@ enum DayLogStatus: String, Codable {
     private let url: URL
     private let widgetPublisher: ((RitmDaySnapshot) -> Void)?
     @Published private(set) var readFailed = false
-    @Published private(set) var deletedEntry: Food?
-    private var deletion: (day: String, index: Int, decision: HealthDayDecision?, status: DayLogStatus?)?
+    private enum Deletion {
+        case entry(Food, day: String, index: Int, decision: HealthDayDecision?, status: DayLogStatus?)
+        case draft(CaptureDraftRemoval)
+    }
+
+    @Published private var deletion: Deletion?
+
+    var deletedEntry: Food? {
+        if case .entry(let food, _, _, _, _) = deletion { return food }
+        return nil
+    }
+
+    var deletionNotice: (id: UUID, title: String)? {
+        switch deletion {
+        case .entry(let food, _, _, _, _): return (food.id, "Entry deleted")
+        case .draft(let removal): return (removal.id, "Draft deleted")
+        case nil: return nil
+        }
+    }
 
     private var stateRevision: UInt64 = 0
     @Published private var state = State() {
@@ -525,35 +542,62 @@ enum DayLogStatus: String, Codable {
     func delete(_ item: Food, day: String) {
         guard let entries = state.meals[day], let index = entries.firstIndex(where: { $0.id == item.id }) else { return }
         let saved = entries[index]
-        let previous = (day, index, state.dayDecisions?[day], state.dayExceptions?[day])
+        let previous = Deletion.entry(saved, day: day, index: index, decision: state.dayDecisions?[day],
+                                      status: state.dayExceptions?[day])
         guard update({ next in
             next.meals[day]?.remove(at: index)
             next.health?.recordFood(saved, day: day, deleted: true)
         }) else { return }
+        forgetDeletion()
         deletion = previous
-        deletedEntry = saved
+    }
+
+    func deleteDraft(_ draft: CaptureDraftStore) {
+        do {
+            let removal = try captureDraftStore.stageMealRemoval(draft)
+            forgetDeletion()
+            deletion = .draft(removal)
+        } catch {
+            self.error = "The draft couldn’t be deleted. Try again."
+        }
+    }
+
+    func discardInterruptedDraftRemovals() {
+        guard !readFailed else { return }
+        let active: CaptureDraftRemoval?
+        if case .draft(let removal) = deletion { active = removal }
+        else { active = nil }
+        try? captureDraftStore.clearInterruptedMealRemovals(except: active)
     }
 
     func forgetDeletion() {
+        if case .draft(let removal) = deletion { try? captureDraftStore.finishMealRemoval(removal) }
         deletion = nil
-        deletedEntry = nil
     }
 
     func undoDeletion() {
-        guard let deletedEntry, let deletion else { return }
-        guard !state.meals.values.contains(where: { $0.contains(where: { $0.id == deletedEntry.id }) }) else {
+        if case .draft(let removal) = deletion {
+            do {
+                try captureDraftStore.undoMealRemoval(removal)
+                deletion = nil
+            } catch {
+                self.error = "The draft couldn’t be restored. Try again."
+            }
+            return
+        }
+        guard case .entry(let food, let day, let index, let decision, let status) = deletion else { return }
+        guard !state.meals.values.contains(where: { $0.contains(where: { $0.id == food.id }) }) else {
             forgetDeletion()
             return
         }
-        let day = deletion.day
         if update({ next in
-            let index = min(deletion.index, next.meals[day]?.count ?? 0)
-            next.meals[day, default: []].insert(deletedEntry, at: index)
+            let destination = min(index, next.meals[day]?.count ?? 0)
+            next.meals[day, default: []].insert(food, at: destination)
             // Never roll back a day decision made after deletion.
-            if next.dayDecisions?[day] == deletion.decision {
-                next.setException(deletion.status, day: day)
+            if next.dayDecisions?[day] == decision {
+                next.setException(status, day: day)
             }
-            next.health?.recordFood(deletedEntry, day: day, decision: next.dayDecisions?[day])
+            next.health?.recordFood(food, day: day, decision: next.dayDecisions?[day])
         }) { forgetDeletion() }
     }
 

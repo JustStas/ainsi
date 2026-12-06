@@ -366,6 +366,9 @@ struct Capture: View {
             guard notification.object as? URL == store.captureDraftStore.directory else { return }
             refreshCloudDraft()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .ritmMealDraftRemoved)) { notification in
+            if let directory = notification.object as? URL { invalidateRemovedMeal(at: directory) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             if draftWriteFailed { checkpoint() }
         }
@@ -1128,6 +1131,18 @@ struct Capture: View {
         analysisInterruption = nil
     }
 
+    private func invalidateRemovedMeal(at directory: URL) {
+        guard embedded else { return }
+        if queuedMeal?.store.directory == directory { queuedMeal = nil }
+        guard mealStore?.directory == directory else { return }
+        clearEditor()
+        mealStore = store.captureDraftStore.newMeal()
+        lastStored = nil
+        recovery = .ready
+        draftWriteFailed = false
+        onDatePinned?(false)
+    }
+
     private func resetDraft() {
         clearEditor()
         do {
@@ -1496,6 +1511,11 @@ private extension Capture {
         let draft = snapshot
         guard draft != lastStored || draftWriteFailed else { return }
         do {
+            // The editor may be offscreen when the diary removes its draft.
+            if embedded, lastStored != nil, let mealStore, try !mealStore.hasDraftManifest() {
+                invalidateRemovedMeal(at: mealStore.directory)
+                return
+            }
             if draft.isEmpty {
                 if lastStored != nil || draftWriteFailed { try draftStore?.clear() }
                 lastStored = nil

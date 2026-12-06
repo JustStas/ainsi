@@ -394,6 +394,44 @@ final class RitmUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Add"].exists)
     }
 
+    func testDiarySwipeDeletesAndRestoresOnlySelectedDraft() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCorrection"])
+        tab("Add", in: app)
+        let note = app.textFields["scan.note"]
+        let description = "Oatmeal with berries"
+        enter(description, into: note)
+        if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
+        tab("Diary", in: app)
+
+        let drafts = app.buttons.matching(identifier: "diary.draft")
+        let oatmeal = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", description)).firstMatch
+        let wrap = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", "ham and cheese wrap")).firstMatch
+        XCTAssertTrue(oatmeal.waitForExistence(timeout: 8))
+        XCTAssertTrue(wrap.exists)
+        reveal(oatmeal, in: app)
+        oatmeal.swipeLeft()
+        let delete = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        tap(delete)
+        XCTAssertTrue(oatmeal.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(wrap.exists)
+
+        app.tabBars.buttons["Add"].tap()
+        XCTAssertTrue(note.exists)
+        XCTAssertNotEqual(note.value as? String, description)
+        app.tabBars.buttons["Diary"].tap()
+        XCTAssertFalse(oatmeal.exists)
+
+        app.buttons["diary.undo"].tap()
+        XCTAssertTrue(oatmeal.waitForExistence(timeout: 6))
+        XCTAssertEqual(drafts.count, 2)
+        reveal(oatmeal, in: app)
+        tap(oatmeal)
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertEqual(note.value as? String, description)
+    }
+
     func testManualEntry() {
         let app = launch()
         manualEntry(in: app)
