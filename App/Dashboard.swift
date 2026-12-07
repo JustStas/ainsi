@@ -141,6 +141,7 @@ struct QuantityEditingArea: UIViewRepresentable {
     private let prefix = (Bundle.main.bundleIdentifier ?? "local.ration.Ritm") + ".analysis."
     private var registeredID: String?
     private var active: Run?
+    private var concurrent: [UUID: Run] = [:]
 
     private final class Run {
         let id: UUID
@@ -174,13 +175,18 @@ struct QuantityEditingArea: UIViewRepresentable {
 
     func begin(id: UUID, message: String, total: Int = 5,
                onExpiration: @escaping () -> Void, onFallback: @escaping () -> Void) {
-        if let previous = active { finish(id: previous.id, success: false) }
         let run = Run(id: id, message: message, total: total, onExpiration: onExpiration)
-        active = run
         run.assertion = UIApplication.shared.beginBackgroundTask(withName: title) {
             // Release the grant without cancelling the user's request.
             self.releaseAssertion(run)
         }
+        // One continued-processing slot and Live Activity. Keep the first request's
+        // grant intact while a simultaneous edit uses its own short assertion.
+        guard active == nil else {
+            concurrent[id] = run
+            return
+        }
+        active = run
         guard #available(iOS 26, *), let identifier = registeredID else {
             onFallback()
             return
@@ -246,6 +252,10 @@ struct QuantityEditingArea: UIViewRepresentable {
     }
 
     func finish(id: UUID, success: Bool) {
+        if let run = concurrent.removeValue(forKey: id) {
+            releaseAssertion(run)
+            return
+        }
         guard let run = active, run.id == id else { return }
         active = nil
         if #available(iOS 26, *), let task = run.task as? BGContinuedProcessingTask {
@@ -470,19 +480,59 @@ struct Home: View {
     @State private var today = Day.calendar.startOfDay(for: Date())
     @State private var date = Day.calendar.startOfDay(for: Date())
     @State private var screen: Sheet?
+    @State private var minimized: [SavedEdit] = []
+
+    private struct SavedEdit: Identifiable {
+        let food: Food
+        let day: String
+        let work: CaptureWork
+        var id: UUID { food.id }
+    }
+
+    private func resumeEdit(_ edit: SavedEdit) {
+        minimized.removeAll { $0.id == edit.id }
+        screen = .edit(edit.food, day: edit.day, work: edit.work)
+    }
+
+    private func editFood(_ food: Food) {
+        if let edit = minimized.first(where: { $0.id == food.id }) {
+            resumeEdit(edit)
+        } else {
+            screen = .edit(food, day: Day.key(date))
+        }
+    }
+
+    private func correctionBanner(_ edit: SavedEdit) -> some View {
+        let work = edit.work
+        let status = work.updating ? "Updating food" : (work.failure == nil ? "Review changes" : "Update failed")
+        return Button { resumeEdit(edit) } label: {
+            HStack(spacing: 12) {
+                if work.updating { ProgressView() }
+                else { Image(systemName: work.failure == nil ? "checkmark.circle" : "exclamationmark.circle") }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(status).font(.subheadline.bold())
+                    Text(verbatim: edit.food.name).font(.caption).foregroundStyle(theme.muted).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.up")
+            }
+            .padding(.horizontal).padding(.vertical, 6).frame(minHeight: 44)
+            .background(.regularMaterial).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("correction.resume")
+    }
 
     private enum HomeTab: Hashable {
         case overview, diary, quality, add
     }
 
     private enum Sheet: Identifiable {
-        case settings, copy(Food), edit(Food, day: String), repeatFood(Food, day: String)
+        case settings, copy(Food), edit(Food, day: String, work: CaptureWork? = nil), repeatFood(Food, day: String)
 
         var id: String {
             switch self {
             case .copy(let food): return "copy-" + food.id.uuidString
             case .settings: return "settings"
-            case .edit(let food, _): return food.id.uuidString
+            case .edit(let food, _, _): return food.id.uuidString
             case .repeatFood(let food, _): return "repeat-" + food.id.uuidString
             }
         }
@@ -500,6 +550,23 @@ struct Home: View {
                 }
             } else {
                 tabs.safeAreaInset(edge: .top, spacing: 0) {
+                    if minimized.count == 1, let edit = minimized.first {
+                        correctionBanner(edit)
+                    } else if !minimized.isEmpty {
+                        Menu {
+                            ForEach(minimized) { edit in
+                                Button(edit.food.name, systemImage: edit.work.updating ? "clock" :
+                                        (edit.work.failure == nil ? "checkmark.circle" : "exclamationmark.circle")) {
+                                    resumeEdit(edit)
+                                }
+                            }
+                        } label: {
+                            Label("Food updates (\(minimized.count))", systemImage: "chevron.up")
+                                .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
+                                .background(.regularMaterial)
+                        }
+                    }
+                }.safeAreaInset(edge: .top, spacing: 0) {
                     if let removed = store.deletionNotice {
                         HStack {
                             Text(removed.title).font(.subheadline.weight(.semibold))
@@ -535,8 +602,11 @@ struct Home: View {
             switch sheet {
             case .copy(let food):
                 CopyEntry(food: food, today: today) { date = Day.date($0) }
-            case .edit(let food, let day):
-                Capture(day: day, manual: true, editing: food, onLoggedDay: { date = Day.date($0) })
+            case .edit(let food, let day, let work):
+                Capture(day: day, manual: true, editing: food, resumedWork: work, onMinimize: { editor in
+                    minimized.append(SavedEdit(food: food, day: day, work: editor))
+                    screen = nil
+                }, onLoggedDay: { date = Day.date($0); tab = .diary })
             case .repeatFood(let food, let day):
                 Capture(day: day, manual: false, reusing: food, onLoggedDay: { date = Day.date($0) })
             case .settings:
@@ -549,7 +619,10 @@ struct Home: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateToday() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in updateToday() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { updateToday() }
+            if phase == .active {
+                updateToday()
+                for edit in minimized { edit.work.resume() }
+            }
         }
     }
 
@@ -612,7 +685,7 @@ struct Home: View {
     private var diaryPage: some View {
         NavigationStack {
             DiaryScreen(date: $date, today: today,
-                        onEdit: { screen = .edit($0, day: Day.key(date)) },
+                        onEdit: editFood,
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) },
                         onOpenDraft: openMeal)
                 .navigationTitle("Diary")
@@ -637,7 +710,7 @@ struct Home: View {
 
     private var addPage: some View {
         Capture(day: Day.key(date), manual: false, embedded: true, mealRequest: mealRequest,
-                onDatePinned: { addPinned = $0 },
+                onMinimize: { _ in tab = .diary }, onDatePinned: { addPinned = $0 },
                 onLoggedDay: { date = Day.date($0) }, onSaved: { tab = .diary })
     }
 

@@ -26,6 +26,123 @@ struct CaptureMealRequest: Equatable {
     let restoresDraft: Bool
 }
 
+@MainActor private func reportAnalysisProgress(_ stage: String, count: Int, nutritionProgress: Int, id: UUID) {
+    let message = count > 0 ? "\(count) \(count == 1 ? "food" : "foods") · \(stage)" : stage
+    let step: Int
+    if stage.hasPrefix("Checking") { step = 95 }
+    else if stage.hasPrefix("Calculating") { step = 40 + nutritionProgress * 54 / 100 }
+    else if count > 0 { step = 35 }
+    else if stage.hasPrefix("Reading nutrition") { step = 25 }
+    else if stage.hasPrefix("Searching") { step = 15 }
+    else { step = 8 }
+    AnalysisBackground.shared.update(id: id, message: message, step: step, total: 100)
+    AnalysisLive.update(id: id, stage: stage, count: count)
+}
+
+// The correction belongs to the editor, not the short-lived comment sheet.
+// Home retains this same editor when a saved entry is minimized.
+@MainActor @Observable final class CaptureWork {
+    var session: CaptureSession
+    var previous: (before: FoodDraft, after: FoodDraft, summary: String)?
+    private(set) var request: FoodCorrection?
+    private(set) var failure: String?
+    private(set) var stage = ""
+    private(set) var name = ""
+    private var runID: UUID?
+    private var task: Task<Void, Never>?
+    private let pause = AnalysisPause()
+    var updating: Bool { runID != nil }
+
+    init(_ session: CaptureSession) { self.session = session }
+
+    func start(_ correction: FoodCorrection, saved: Bool, country: String, checkpoint: @escaping () -> Void) {
+        guard !updating else { return }
+        let id = UUID()
+        runID = id
+        request = correction
+        failure = nil
+        stage = "Updating the food…"
+        name = correction.current.name
+        task = Task {
+            do {
+                let result = try await AnalysisPause.$current.withValue(pause) {
+                    let result = try await analyze(correction, saved: saved, country: country, id: id)
+                    try await AnalysisPause.checkpoint()
+                    return result
+                }
+                guard runID == id else { return }
+                try apply(result, to: correction)
+                finish(success: true)
+                checkpoint()
+                if UIApplication.shared.applicationState == .active {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
+                }
+            } catch {
+                guard runID == id else { return }
+                failure = error.localizedDescription
+                finish(success: false)
+            }
+        }
+        AnalysisBackground.shared.begin(id: id, message: stage, total: 100, onExpiration: {
+            if self.runID == id, UIApplication.shared.applicationState != .active { self.pause.pause() }
+        }, onFallback: {
+            if self.runID == id { AnalysisLive.start(id: id) }
+        })
+    }
+
+    func resume() { pause.resume() }
+
+    func cancel() {
+        task?.cancel()
+        finish(success: false)
+    }
+
+    private func finish(success: Bool) {
+        if let id = runID {
+            AnalysisLive.end(id: id, success: success)
+            AnalysisBackground.shared.finish(id: id, success: success)
+        }
+        runID = nil
+        task = nil
+        pause.resume()
+        if success { request = nil }
+    }
+
+    private func analyze(_ correction: FoodCorrection, saved: Bool, country: String, id: UUID) async throws -> Analysis {
+        #if DEBUG
+        if CorrectionFixture.enabled {
+            if UserDefaults.standard.bool(forKey: "testSlowCorrection") {
+                try await Task.sleep(for: .seconds(11))
+            }
+            return Analysis(items: [CorrectionFixture.wrap(corrected: true)], summary: "Updated the tortilla.")
+        }
+        #endif
+        return try await Analyzer.analyze(images: session.photos.map(\.jpeg),
+            note: saved ? correction.current.name : session.note,
+            restaurant: saved ? correction.current.restaurant : session.restaurant,
+            country: country, city: session.city, website: session.website, correction: correction,
+            preview: { names in
+                guard self.runID == id, let name = names.first, !name.isEmpty else { return }
+                self.name = name
+            }, progress: { stage, percent in
+                guard self.runID == id else { return }
+                self.stage = stage
+                reportAnalysisProgress(stage, count: 1, nutritionProgress: percent, id: id)
+            })
+    }
+
+    private func apply(_ result: Analysis, to request: FoodCorrection) throws {
+        guard let index = session.drafts.firstIndex(where: { $0.id == request.current.id }),
+              result.items.count == 1, let item = result.items.first,
+              let updated = session.drafts[index].corrected(with: item, request: request, quantityChanged: result.quantityChanged) else {
+            throw CorrectionError()
+        }
+        previous = (session.drafts[index], updated, session.summary)
+        session.drafts[index] = updated
+        session.summary = session.drafts.count == 1 ? result.summary : ""
+    }
+}
+
 struct Capture: View {
     @Environment(\.ritmTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -93,14 +210,20 @@ struct Capture: View {
     private enum Recovery { case unchecked, ready, offered, unreadable }
     @State private var recovery = Recovery.unchecked
     @State private var lastStored: CaptureDraft?
-    @State private var session: CaptureSession
+    @State private var work: CaptureWork
+    private var session: CaptureSession {
+        get { work.session }
+        nonmutating set { work.session = newValue }
+    }
+    private let onMinimize: ((CaptureWork) -> Void)?
     @State private var mealStore: CaptureDraftStore?
+    // A new Add tab request must not cancel a correction in a different draft.
+    @State private var parkedUpdates: [URL: (work: CaptureWork, original: CaptureDraft)] = [:]
     @State private var queuedMeal: CaptureMealRequest?
     @State private var showingLibrary = false
     @State private var cameraDenied = false
     @State private var manualPlace = false
     @State private var canRetryLookup = false
-    @State private var previousCorrection: (before: FoodDraft, after: FoodDraft, summary: String)?
     @FocusState private var restaurantFocused: Bool
     @AccessibilityFocusState private var analyzeFocused: Bool
     @AppStorage("barcodeAutoFill") private var autoFill: Bool?
@@ -114,6 +237,7 @@ struct Capture: View {
 
     init(day: String, manual: Bool, editing: Food? = nil, reusing: Food? = nil, repeating: [Food] = [], embedded: Bool = false, barcode: String? = nil,
          mealRequest: CaptureMealRequest? = nil,
+         resumedWork: CaptureWork? = nil, onMinimize: ((CaptureWork) -> Void)? = nil,
          initialName: String = "", onAddToSelection: (([Food]) -> Void)? = nil,
          onDatePinned: ((Bool) -> Void)? = nil, onLoggedDay: ((String) -> Void)? = nil, onSaved: (() -> Void)? = nil) {
         self.day = day
@@ -134,18 +258,19 @@ struct Capture: View {
         else if manual { initial.drafts = [FoodDraft(Food(name: initialName))] }
         else { initial.drafts = RecentFoods.repeatDrafts(reusing.map { [$0] } ?? repeating) }
         _initialDrafts = State(initialValue: initial.drafts)
-        _session = State(initialValue: initial)
+        _work = State(initialValue: resumedWork ?? CaptureWork(initial))
+        self.onMinimize = onMinimize
     }
 
     private var reviewing: Bool { !session.drafts.isEmpty }
     // The expanded budget and validation message can exceed the height left by the keyboard.
-    private var scrollReviewActions: Bool { task == nil && typeSize.isAccessibilitySize && (reviewing || keyboardVisible) }
+    private var scrollReviewActions: Bool { !work.updating && task == nil && typeSize.isAccessibilitySize && (reviewing || keyboardVisible) }
     private var orderReview: Bool { (embedded || reusing != nil) && session.drafts.usesOrderReview }
     private var reviewAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.22) }
     private var loggingDay: String { session.destination(for: day) }
     private var country: String { session.draftCountry ?? preferredCountry }
     private var hasSheetChanges: Bool {
-        !embedded && (loggingDay != day || session.drafts != initialDrafts || !session.photos.isEmpty || !session.note.isEmpty || loadingPhotos || !selected.isEmpty || cameraImage != nil || task != nil)
+        !embedded && (work.updating || loggingDay != day || session.drafts != initialDrafts || !session.photos.isEmpty || !session.note.isEmpty || loadingPhotos || !selected.isEmpty || cameraImage != nil || task != nil)
     }
     @State private var initialDrafts: [FoodDraft]
     private var needsRecovery: Bool { (embedded || barcode != nil) && recovery != .ready }
@@ -156,6 +281,7 @@ struct Capture: View {
     private var hasInput: Bool { !session.photos.isEmpty || (barcode == nil && !session.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
 
     private var title: String {
+        if work.updating { return "Correct food" }
         if task != nil { return barcode == nil ? "Review foods" : "Review product" }
         if barcode != nil { return reviewing ? "Review product" : readingLabel ? "Nutrition label" : "Barcode" }
         if editing != nil { return "Edit food" }
@@ -194,7 +320,13 @@ struct Capture: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if embedded {
+                    if work.updating, let onMinimize {
+                        Button {
+                            onMinimize(work)
+                        } label: {
+                            Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44)
+                        }.accessibilityLabel("Minimize").accessibilityIdentifier("correction.minimize")
+                    } else if embedded {
                         if !needsRecovery && !snapshot.isEmpty {
                             Button("New meal", systemImage: "plus", action: startNew)
                                 .accessibilityIdentifier("scan.new")
@@ -213,7 +345,7 @@ struct Capture: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     if keyboardVisible {
                         Button("Done") { hideKeyboard(); checkpoint() }
-                    } else if task == nil && embedded && !needsRecovery && !snapshot.isEmpty {
+                    } else if !work.updating && task == nil && embedded && !needsRecovery && !snapshot.isEmpty {
                         Button("Clear") { confirmingDiscard = true }
                             .accessibilityIdentifier("scan.clear")
                             .confirmationDialog("Discard the entire draft?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
@@ -283,8 +415,11 @@ struct Capture: View {
                 }, favoritesOnly: list == .favorites)
             }
             .sheet(item: $correcting) { draft in
-                CorrectionSheet(draft: draft, summary: session.summary, savedEntry: editing != nil) { request in
-                    try await correct(request)
+                CorrectionSheet(draft: draft, summary: session.summary, savedEntry: editing != nil,
+                                comment: work.request?.current.id == draft.id ? work.request?.comment ?? "" : "") { request in
+                    qualityRequest = nil
+                    correcting = nil
+                    startCorrection(request)
                 }
             }
             .sheet(item: $previewPhoto) { AnalysisPhotoPreview(photo: $0) }
@@ -373,7 +508,11 @@ struct Capture: View {
             if draftWriteFailed { checkpoint() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { analysisPause.resume() }
+            if phase == .active {
+                analysisPause.resume()
+                work.resume()
+                for update in parkedUpdates.values { update.work.resume() }
+            }
             #if DEBUG && targetEnvironment(simulator)
             if phase == .background && isTestDiary && UserDefaults.standard.bool(forKey: "ritmExpireOnBackground") {
                 AnalysisBackground.shared.expire(id: analysisID)
@@ -391,9 +530,10 @@ struct Capture: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(spacing: MainTabLayout.gap) {
-                    if !needsRecovery || recovery == .offered { dateField }
+                    if !work.updating && (!needsRecovery || recovery == .offered) { dateField }
                     if needsRecovery { recoveryPanel }
-                    else if task != nil { pendingReview }
+                    else if work.updating { pendingReview(work.stage, names: [work.name]) }
+                    else if task != nil { pendingReview(analysisProgress, names: previewNames) }
                     else if reviewing { review }
                     else if let barcode, !readingLabel { barcodeFallback(barcode) }
                     else { choosePhoto }
@@ -401,13 +541,13 @@ struct Capture: View {
                 .padding(.vertical, MainTabLayout.top)
                 if !needsRecovery && scrollReviewActions { footer }
             }
-            .id(reviewing || task != nil)
+            .id(work.updating ? 2 : (reviewing || task != nil ? 1 : 0))
             .onChange(of: session.drafts.count) { previous, count in
                 if !orderReview, previous > 0, count > previous, let id = session.drafts.last?.id {
                     reader.scrollTo(id, anchor: .top)
                 }
             }
-            .onChange(of: previousCorrection?.after) { _, change in
+            .onChange(of: work.previous?.after) { _, change in
                 if change != nil { withAnimation(reviewAnimation) { reader.scrollTo("correctionDelta", anchor: .top) } }
             }
             .onChange(of: expandedFood) { _, id in
@@ -440,7 +580,7 @@ struct Capture: View {
         if barcode == nil {
             VStack(alignment: .leading, spacing: 8) {
                 Label("What did you eat?", systemImage: "text.bubble").font(.headline)
-                TextField(typeSize.isAccessibilitySize ? "Eggs and toast" : "Two eggs, toast and coffee with milk", text: $session.note, axis: .vertical)
+                TextField(typeSize.isAccessibilitySize ? "Eggs and toast" : "Two eggs, toast and coffee with milk", text: $work.session.note, axis: .vertical)
                     .lineLimit(2...7).accessibilityIdentifier("scan.note")
             }.panel()
         }
@@ -448,7 +588,7 @@ struct Capture: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Include the nutrition table and product name.")
                     .font(.subheadline)
-                TextField("Product name or portion (optional)", text: $session.note, axis: .vertical)
+                TextField("Product name or portion (optional)", text: $work.session.note, axis: .vertical)
                     .accessibilityIdentifier("scan.note")
             }.panel()
         }
@@ -601,9 +741,9 @@ struct Capture: View {
                         Image(systemName: "chevron.down").font(.caption.bold())
                     }.font(.subheadline)
                 }.accessibilityIdentifier("scan.country")
-                TextField("Restaurant name", text: placeField($session.restaurant)).focused($restaurantFocused)
+                TextField("Restaurant name", text: placeField($work.session.restaurant)).focused($restaurantFocused)
                     .accessibilityIdentifier("scan.restaurant")
-                TextField("City", text: placeField($session.city)).accessibilityIdentifier("scan.city")
+                TextField("City", text: placeField($work.session.city)).accessibilityIdentifier("scan.city")
                 if let host = URL(string: session.website)?.host {
                     Label(host, systemImage: "link").font(.caption).foregroundStyle(theme.muted)
                 }
@@ -751,6 +891,12 @@ struct Capture: View {
     }
 
     @ViewBuilder private var review: some View {
+        if let failure = work.failure, let draft = correctionTarget {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(failure).font(.subheadline).accessibilityIdentifier("correction.error")
+                Button("Review correction") { correcting = draft }.frame(minHeight: 44)
+            }.frame(maxWidth: .infinity, alignment: .leading).panel()
+        }
         if let barcode {
             CardPair {
                 Label(barcode, systemImage: "barcode").font(.footnote.monospacedDigit())
@@ -761,7 +907,7 @@ struct Capture: View {
         if orderReview {
             orderHeader
         }
-        if let change = previousCorrection, let index = session.drafts.firstIndex(of: change.after) {
+        if let change = work.previous, let index = session.drafts.firstIndex(of: change.after) {
             CardPair {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(correctionDelta(change.before, change.after)).font(.subheadline.bold())
@@ -776,7 +922,7 @@ struct Capture: View {
                 Button("Undo") {
                     session.drafts[index] = change.before
                     session.summary = change.summary
-                    previousCorrection = nil
+                    work.previous = nil
                     checkpoint()
                 }.frame(minHeight: 44).accessibilityIdentifier("food.undoCorrection")
             }.panel().id("correctionDelta")
@@ -792,7 +938,7 @@ struct Capture: View {
             }.font(.subheadline).accessibilityIdentifier("food.summary")
         }
         ForEach(session.drafts) { draft in
-            reviewRow($session.drafts.editor(for: draft)).id(draft.id)
+            reviewRow($work.session.drafts.editor(for: draft)).id(draft.id)
         }
         if editing == nil && barcode == nil {
             Button {
@@ -810,6 +956,7 @@ struct Capture: View {
                 .accessibilityIdentifier("food.delete")
                 .confirmationDialog("Delete this food?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                     Button("Delete", role: .destructive) {
+                        guard validateEntry() else { return }
                         store.delete(editing, day: day)
                         finishWrite()
                     }.accessibilityIdentifier("food.confirmDelete")
@@ -906,7 +1053,15 @@ struct Capture: View {
                 Text("Your latest changes may be lost if the app closes. Check your available storage.")
                     .font(.footnote).foregroundStyle(theme.ink)
             }
-            if reviewing {
+            if work.updating {
+                Button {
+                    work.cancel()
+                    correcting = correctionTarget
+                } label: {
+                    Label("Stop update", systemImage: "stop.circle")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+                }.ritmActionStyle().accessibilityIdentifier("correction.stop")
+            } else if reviewing {
                 let selected = session.drafts.selectedDrafts
                 let foods = selected.compactMap(\.food)
                 if let qualityRequest {
@@ -956,6 +1111,7 @@ struct Capture: View {
                         return
                     }
                     checkpoint()
+                    guard validateEntry() else { return }
                     store.save(foods, day: loggingDay, movingFrom: moving ? day : nil)
                     if store.error == nil, let barcode, let food = foods.first {
                         try? store.barcodeStore.save(food, code: barcode)
@@ -980,7 +1136,38 @@ struct Capture: View {
         .padding(.vertical, 10)
     }
 
-    private var pendingReview: some View {
+    private func startCorrection(_ request: FoodCorrection) {
+        checkpoint()
+        let target = mealStore
+        work.start(request, saved: editing != nil, country: country) { [work] in
+            guard let target else { return }
+            if self.work === work {
+                checkpoint()
+            } else if let parked = parkedUpdates[target.directory], parked.work === work {
+                // A removed or cloud-replaced sidecar cannot be recreated by a late response.
+                do {
+                    guard try target.load() == parked.original else { return }
+                    let result = work.session.snapshot(for: parked.original.day, country: parked.original.country, analysing: false)
+                    try target.save(result, photos: work.session.photos)
+                    parkedUpdates[target.directory] = nil
+                } catch {
+                    self.error = "Couldn’t save the correction. Reopen the draft after unlocking your iPhone."
+                }
+            }
+        }
+    }
+
+    private var correctionTarget: FoodDraft? {
+        session.drafts.first { $0.id == work.request?.current.id }
+    }
+
+    private func validateEntry() -> Bool {
+        guard let editing, !store.foods(day).contains(editing) else { return true }
+        error = "This entry changed or was deleted. Close the editor and check your diary."
+        return false
+    }
+
+    private func pendingReview(_ analysisProgress: String, names previewNames: [String]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 ProgressView().tint(theme.accent)
@@ -1022,16 +1209,7 @@ struct Capture: View {
         analysisProgress = stage
         if let names { previewNames = names }
         let count = previewNames.count
-        let message = count > 0 ? "\(count) \(count == 1 ? "food" : "foods") · \(stage)" : stage
-        let step: Int
-        if stage.hasPrefix("Checking") { step = 95 }
-        else if stage.hasPrefix("Calculating") { step = 40 + nutritionProgress * 54 / 100 }
-        else if count > 0 { step = 35 }
-        else if stage.hasPrefix("Reading nutrition") { step = 25 }
-        else if stage.hasPrefix("Searching") { step = 15 }
-        else { step = 8 }
-        AnalysisBackground.shared.update(id: id, message: message, step: step, total: 100)
-        AnalysisLive.update(id: id, stage: stage, count: count)
+        reportAnalysisProgress(stage, count: count, nutritionProgress: nutritionProgress, id: id)
     }
 
     private func finishProgress(_ id: UUID, success: Bool) {
@@ -1115,7 +1293,7 @@ struct Capture: View {
         previewNames = []
     }
 
-    private func clearEditor() {
+    private func clearEditor(keepingUpdate: Bool = false) {
         stopAnalysis()
         pendingWrite?.cancel()
         pendingWrite = nil
@@ -1123,16 +1301,17 @@ struct Capture: View {
         loadingPhotos = false
         selected = []
         removedPhoto = nil
-        session = CaptureSession()
+        if !keepingUpdate { work.cancel() }
+        work = CaptureWork(CaptureSession())
         expandedFood = nil
         correcting = nil
-        previousCorrection = nil
         showingRestaurant = false
         analysisInterruption = nil
     }
 
     private func invalidateRemovedMeal(at directory: URL) {
         guard embedded else { return }
+        parkedUpdates.removeValue(forKey: directory)?.work.cancel()
         if queuedMeal?.store.directory == directory { queuedMeal = nil }
         guard mealStore?.directory == directory else { return }
         clearEditor()
@@ -1187,32 +1366,6 @@ struct Capture: View {
         if failed { error = "Some photos could not be opened. The others are ready. Try adding the missing photos again." }
     }
 
-    @MainActor private func correct(_ request: FoodCorrection) async throws {
-        let result: Analysis
-        #if DEBUG
-        if CorrectionFixture.enabled {
-            result = Analysis(items: [CorrectionFixture.wrap(corrected: true)], summary: "Updated the tortilla.")
-        } else {
-            result = try await correctedAnalysis(request)
-        }
-        #else
-        result = try await correctedAnalysis(request)
-        #endif
-        try Task.checkCancellation()
-        guard correcting?.id == request.current.id,
-              let index = session.drafts.firstIndex(where: { $0.id == request.current.id }),
-              result.items.count == 1, let item = result.items.first,
-              let updated = session.drafts[index].corrected(with: item, request: request, quantityChanged: result.quantityChanged) else {
-            throw CorrectionError()
-        }
-        previousCorrection = (session.drafts[index], updated, session.summary)
-        session.drafts[index] = updated
-        // A one-item response cannot summarise the other items in a shared order.
-        session.summary = session.drafts.count == 1 ? result.summary : ""
-        checkpoint()
-        correcting = nil
-    }
-
     private func correctionDelta(_ before: FoodDraft, _ after: FoodDraft) -> String {
         func amount(_ item: FoodDraft) -> String {
             guard let food = item.food, let kcal = food.kcal else { return "Unknown" }
@@ -1225,12 +1378,6 @@ struct Capture: View {
             return label + " " + (old ?? "Unknown") + " → " + new + " g"
         }
         return ([amount(before) + " → " + amount(after) + " kcal"] + changes).joined(separator: " · ")
-    }
-
-    private func correctedAnalysis(_ request: FoodCorrection) async throws -> Analysis {
-        try await Analyzer.analyze(images: session.photos.map(\.jpeg), note: editing == nil ? session.note : request.current.name,
-                                   restaurant: editing == nil ? session.restaurant : request.current.restaurant,
-                                   country: country, city: session.city, website: session.website, correction: request)
     }
 
     private func analyze(id: UUID) async {
@@ -1376,15 +1523,28 @@ private extension Capture {
             return
         }
         hideKeyboard()
-        clearEditor()
+        if work.updating, let mealStore, let lastStored {
+            parkedUpdates[mealStore.directory] = (work, lastStored)
+            clearEditor(keepingUpdate: true)
+        } else {
+            clearEditor()
+        }
         mealStore = request.store
         lastStored = nil
         recovery = .ready
         onDatePinned?(false)
         if request.restoresDraft {
             checkForDraft()
-            if recovery == .offered, let lastStored { resume(lastStored) }
-            else if recovery == .ready {
+            if recovery == .offered, let lastStored {
+                if let parked = parkedUpdates.removeValue(forKey: request.store.directory), parked.original == lastStored {
+                    work = parked.work
+                    recovery = .ready
+                    onLoggedDay?(lastStored.day)
+                    checkpoint()
+                } else {
+                    resume(lastStored)
+                }
+            } else if recovery == .ready {
                 mealStore = store.captureDraftStore.newMeal()
                 error = "This draft is no longer available."
             }
@@ -1434,7 +1594,7 @@ private extension Capture {
     }
 
     func refreshCloudDraft() {
-        guard draftStore != nil, task == nil, !loadingPhotos, !draftWriteFailed, pendingWrite == nil,
+        guard draftStore != nil, !work.updating, task == nil, !loadingPhotos, !draftWriteFailed, pendingWrite == nil,
               snapshot.isEmpty, !showingCamera, !showingLibrary, !showingManual, !readingLabel else { return }
         checkForDraft()
         if embedded, recovery == .offered, let lastStored { resume(lastStored) }
@@ -1599,13 +1759,11 @@ private struct CorrectionSheet: View {
     let draft: FoodDraft
     let summary: String
     let savedEntry: Bool
-    let update: @MainActor (FoodCorrection) async throws -> Void
+    @State var comment: String
+    let update: @MainActor (FoodCorrection) -> Void
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var auth = Auth.shared
     @State private var showingLogin = false
-    @State private var comment = ""
-    @State private var error: String?
-    @State private var task: Task<Void, Never>?
     @FocusState private var focused: Bool
 
     private var canAnalyse: Bool {
@@ -1622,37 +1780,21 @@ private struct CorrectionSheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(draft.name).font(.headline).fixedSize(horizontal: false, vertical: true)
                         TextField("What should change?", text: $comment, axis: .vertical)
-                            .lineLimit(3...7).focused($focused).disabled(task != nil)
+                            .lineLimit(3...7).focused($focused)
                             .accessibilityIdentifier("correction.comment")
                     }.panel()
-                    if let error {
-                        Text(error).font(.subheadline).foregroundStyle(.red)
-                            .accessibilityIdentifier("correction.error")
+                    Button {
+                        focused = false
+                        guard canAnalyse else { showingLogin = true; return }
+                        guard let request = draft.correction(comment, summary: summary) else { return }
+                        update(request)
+                    } label: {
+                        Text(canAnalyse ? "Update food" : "Sign in with ChatGPT")
+                            .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
                     }
-                    if task != nil {
-                        HStack {
-                            ProgressView()
-                            Text("Updating…")
-                        }.frame(maxWidth: .infinity)
-                    } else {
-                        Button {
-                            focused = false
-                            guard canAnalyse else { showingLogin = true; return }
-                            guard let request = draft.correction(comment, summary: summary) else { return }
-                            error = nil
-                            task = Task { @MainActor in
-                                defer { task = nil }
-                                do { try await update(request) }
-                                catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-                            }
-                        } label: {
-                            Text(canAnalyse ? "Update food" : "Sign in with ChatGPT")
-                                .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
-                        }
-                        .ritmActionStyle(prominent: true).controlSize(.large)
-                        .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("correction.submit")
-                    }
+                    .ritmActionStyle(prominent: true).controlSize(.large)
+                    .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("correction.submit")
                     Text(savedEntry ? "OpenAI receives this saved food, its available ingredients and your comments. Original photos are not stored with diary entries." : "OpenAI receives this food, your comments, the original description, restaurant details and any photos available on this device. This uses your ChatGPT plan.")
                         .font(.footnote).foregroundStyle(theme.muted)
                 }.padding(.vertical, MainTabLayout.top)
@@ -1661,13 +1803,11 @@ private struct CorrectionSheet: View {
             .navigationTitle("Correct food").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { task?.cancel(); dismiss() }
+                    Button("Cancel") { dismiss() }
                 }
             }
             .sheet(isPresented: $showingLogin) { LoginScreen() }
             .onAppear { focused = true }
-            .onDisappear { task?.cancel() }
-            .interactiveDismissDisabled(task != nil)
         }.tint(theme.accent)
     }
 }

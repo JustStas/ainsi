@@ -1634,6 +1634,117 @@ extension RitmUITests {
         XCTAssertEqual(protein.value as? String, "12")
     }
 
+    private func startSlowCorrection(saved: Bool) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = layoutApp(["testCorrection", "testSlowCorrection"])
+        openDraft(in: app)
+        if saved {
+            tap(app.buttons["food.save"])
+            tap(app.buttons["diary.food"])
+        }
+        let correct = app.buttons["food.correct"]
+        reveal(correct, in: app)
+        tap(correct)
+        enter("High-protein tortilla", into: app.descendants(matching: .any)["correction.comment"])
+        tap(app.buttons["correction.submit"])
+
+        return app
+    }
+
+    func testSavedFoodCorrectionCanMinimizeAndResumeBeforeSaving() {
+        let app = startSlowCorrection(saved: true)
+        let save = app.buttons["food.save"]
+        let entry = app.buttons["diary.food"]
+        let minimize = app.buttons["correction.minimize"]
+        XCTAssertTrue(minimize.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.descendants(matching: .any)["correction.comment"].waitForNonExistence(timeout: 2))
+        snapshot(app, "Saved food correction in progress")
+        minimize.tap()
+        let resume = app.buttons["correction.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 4))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        tab("Overview", in: app)
+        tab("Diary", in: app)
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.label.contains("730 kcal"), entry.label)
+        snapshot(app, "Minimized correction in Diary")
+        tap(resume)
+        XCTAssertTrue(app.buttons["food.undoCorrection"].waitForExistence(timeout: 10))
+        XCTAssertTrue(save.label.contains("690 kcal"), save.label)
+        snapshot(app, "Saved food correction ready to review")
+        tap(save)
+
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertTrue(entry.label.contains("690 kcal"), entry.label)
+        XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 1)
+        XCTAssertFalse(resume.exists)
+    }
+
+    func testMinimizedCorrectionCannotRecreateDeletedEntry() {
+        let app = startSlowCorrection(saved: true)
+        tap(app.buttons["correction.minimize"])
+        let entry = app.buttons["diary.food"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.swipeLeft()
+        tap(app.buttons["Delete"].firstMatch)
+        XCTAssertTrue(entry.waitForNonExistence(timeout: 4))
+        tap(app.buttons["correction.resume"])
+        XCTAssertTrue(app.buttons["food.undoCorrection"].waitForExistence(timeout: 15))
+        tap(app.buttons["food.save"])
+        XCTAssertTrue(app.alerts["Unable to continue"].waitForExistence(timeout: 4))
+        tap(app.alerts.buttons["Close"])
+        tap(app.buttons["food.close"])
+        tap(app.buttons["Discard changes"])
+        XCTAssertTrue(app.staticTexts["No entries yet"].waitForExistence(timeout: 5))
+        XCTAssertFalse(entry.exists)
+    }
+
+    func testMinimizedCorrectionFollowsDraftAcrossNewMeal() {
+        let app = startSlowCorrection(saved: false)
+        tap(app.buttons["correction.minimize"])
+        tab("Add", in: app)
+        let note = app.textFields["scan.note"]
+        enter("Oatmeal", into: note)
+        if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
+        tab("Diary", in: app)
+        let drafts = app.buttons.matching(identifier: "diary.draft")
+        let wrap = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", "ham and cheese wrap")).firstMatch
+        XCTAssertTrue(drafts.matching(NSPredicate(format: "label CONTAINS %@", "Oatmeal")).firstMatch.waitForExistence(timeout: 5))
+        tap(wrap)
+        let corrected = app.buttons.matching(identifier: "food.save")
+            .matching(NSPredicate(format: "label CONTAINS %@", "690 kcal")).firstMatch
+        XCTAssertTrue(corrected.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["diary.food"].exists)
+    }
+
+    func testStopDraftCorrectionRestoresCommentAndAllowsRetry() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCorrection", "testSlowCorrection"])
+        openDraft(in: app)
+        let correct = app.buttons["food.correct"]
+        reveal(correct, in: app)
+        tap(correct)
+        let comment = app.descendants(matching: .any)["correction.comment"]
+        let submit = app.buttons["correction.submit"]
+        let text = "High protein tortilla"
+        enter(text, into: comment)
+        tap(submit)
+        XCTAssertTrue(comment.waitForNonExistence(timeout: 3))
+        tap(app.buttons["correction.stop"])
+        XCTAssertTrue(comment.waitForExistence(timeout: 5))
+        XCTAssertEqual(comment.value as? String, text)
+        tap(submit)
+
+        let undo = app.buttons["food.undoCorrection"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 15))
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(save.label.contains("690 kcal"), save.label)
+        reveal(undo, in: app)
+        tap(undo)
+        XCTAssertTrue(save.label.contains("730 kcal"), save.label)
+    }
+
     func testIngredientCorrectionFlow() {
         continueAfterFailure = false
         let app = XCUIApplication()
