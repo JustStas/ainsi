@@ -4,8 +4,8 @@ import Charts
 extension QualityRow {
     func colour(in theme: Theme) -> Color {
         switch status {
-        case .met, .within: Color("AinsiAccent")
-        case .high, .low, .limit: Color("Fat")
+        case .met, .within: theme.positive
+        case .high, .low, .limit: theme.warning
         default: theme.muted
         }
     }
@@ -257,8 +257,9 @@ struct QualityScreen: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(theme.heroInk).padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [theme.hero, theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 26))
+        .background(LinearGradient(colors: theme.qualityGradient, startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: Theme.panelShape)
+        .overlay { Theme.panelShape.strokeBorder(theme.cardOutline).allowsHitTesting(false) }
     }
 
     private func chart(_ report: QualityReport, start: Date, selected: Date?) -> some View {

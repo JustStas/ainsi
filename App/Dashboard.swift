@@ -287,7 +287,7 @@ struct QuantityEditingArea: UIViewRepresentable {
     @StateObject private var health = HealthService()
     @StateObject private var cloud = CloudSync(transport: AppleCloudTransport())
     @AppStorage("foodRegion") private var foodRegion = "GB"
-    @AppStorage(AinsiTheme.storageKey, store: Ainsi.themeDefaults) private var themeSelection = AinsiTheme.defaultTheme
+    @State private var themeSelection = ThemeSelection(defaults: Ainsi.themeDefaults, icon: .current)
     @AppStorage("initialSetup", store: Ainsi.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
 
     private enum InitialSetupState: String {
@@ -417,18 +417,23 @@ struct QuantityEditingArea: UIViewRepresentable {
                     InitialSetupScreen { initialSetup = .completed }
                         .disabled(initialSetup == .undetermined)
                 } else {
-                    Home(themeSelection: $themeSelection)
+                    Home(themeSelection: Binding(
+                        get: { themeSelection },
+                        set: { selection in
+                            selection.save(to: Self.themeDefaults)
+                            themeSelection = selection
+                        }
+                    ))
                 }
             }
                 .environmentObject(store).environmentObject(health)
-                .environment(\.ainsiTheme, themeSelection.palette)
-                .preferredColorScheme(themeSelection.appearance)
+                .modifier(ThemePresentation(selection: themeSelection))
+                .preferredColorScheme(themeSelection.mode.override)
                 .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
                 .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
                 .environment(\.locale, journalLocale)
-                .tint(themeSelection.palette.accent)
                 .alert("Diary", isPresented: Binding(get:{!store.readFailed && store.error != nil}, set:{if !$0 {store.error = nil}})) {
                     Button("OK") { store.error = nil }
                 } message: { Text(store.error ?? "") }
@@ -455,7 +460,10 @@ struct QuantityEditingArea: UIViewRepresentable {
                 }
                 .task(id: store.healthSettings) { await health.observeChanges(store) }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await health.synchronize(store) } }
+                    if phase == .active {
+                        themeSelection.icon = .current
+                        Task { await health.synchronize(store) }
+                    }
                     if phase == .background { Task { await cloud.refresh(store) } }
                 }
                 .onChange(of: store.localRevision) { _, _ in
@@ -468,12 +476,23 @@ struct QuantityEditingArea: UIViewRepresentable {
     }
 }
 
+private struct ThemePresentation: ViewModifier {
+    let selection: ThemeSelection
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let palette = selection.palette(system: scheme)
+        content.environment(\.ainsiTheme, palette)
+            .tint(palette.accent)
+    }
+}
+
 struct Home: View {
     @EnvironmentObject private var store: Diary
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var health: HealthService
-    @Binding var themeSelection: AinsiTheme
+    @Binding var themeSelection: ThemeSelection
     @State private var addPinned = false
     @State private var mealRequest: CaptureMealRequest?
     @State private var tab = HomeTab.overview
@@ -613,7 +632,7 @@ struct Home: View {
                 NavigationStack {
                     SettingsScreen(selection: $themeSelection)
                 }
-                .preferredColorScheme(themeSelection.appearance)
+                .preferredColorScheme(themeSelection.mode.override)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateToday() }
@@ -1099,7 +1118,7 @@ struct DiaryScreen: View {
                         .id(day)
                         .padding(typeSize.isAccessibilitySize ? 10 : 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.panel, in: Theme.panelShape)
+                        .background(theme.diaryPanel, in: Theme.panelShape)
                 }
                 .buttonStyle(.borderless)
                 .lineLimit(nil)
@@ -1162,14 +1181,14 @@ struct DiaryScreen: View {
                 if nutrition.foods.isEmpty {
                     Text(emptyDayTitle(nutrition.status)).font(.headline)
                 } else {
-                    Text(nutrition.energyDescription).font(.headline).monospacedDigit()
+                    Text(nutrition.energyDescription).font(.headline).monospacedDigit().foregroundStyle(theme.accent)
                 }
             } else {
                 CardPair {
                     Text("Food log").font(.title2.bold())
                 } trailing: {
                     if energy.value != nil {
-                        Text(nutrition.energyDescription).font(.subheadline.bold()).foregroundStyle(theme.muted)
+                        Text(nutrition.energyDescription).font(.subheadline.bold()).foregroundStyle(theme.accent)
                     }
                 }
             }

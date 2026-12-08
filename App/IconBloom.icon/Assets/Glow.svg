@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="mint" gradientUnits="userSpaceOnUse" cx="512" cy="363" r="207">
+      <stop offset="0%" stop-color="#FF8757" stop-opacity="0.17"/>
+      <stop offset="74%" stop-color="#FF8757" stop-opacity="0.17"/>
+      <stop offset="77.3%" stop-color="#FF8757" stop-opacity="0.1275"/>
+      <stop offset="82.6%" stop-color="#FF8757" stop-opacity="0.0612"/>
+      <stop offset="88.9%" stop-color="#FF8757" stop-opacity="0.0187"/>
+      <stop offset="95.2%" stop-color="#FF8757" stop-opacity="0.0044"/>
+      <stop offset="100%" stop-color="#FF8757" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue" gradientUnits="userSpaceOnUse" cx="340" cy="661" r="207">
+      <stop offset="0%" stop-color="#D967FF" stop-opacity="0.17"/>
+      <stop offset="74%" stop-color="#D967FF" stop-opacity="0.17"/>
+      <stop offset="77.3%" stop-color="#D967FF" stop-opacity="0.1275"/>
+      <stop offset="82.6%" stop-color="#D967FF" stop-opacity="0.0612"/>
+      <stop offset="88.9%" stop-color="#D967FF" stop-opacity="0.0187"/>
+      <stop offset="95.2%" stop-color="#D967FF" stop-opacity="0.0044"/>
+      <stop offset="100%" stop-color="#D967FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="peach" gradientUnits="userSpaceOnUse" cx="684" cy="661" r="207">
+      <stop offset="0%" stop-color="#7DE73A" stop-opacity="0.17"/>
+      <stop offset="74%" stop-color="#7DE73A" stop-opacity="0.17"/>
+      <stop offset="77.3%" stop-color="#7DE73A" stop-opacity="0.1275"/>
+      <stop offset="82.6%" stop-color="#7DE73A" stop-opacity="0.0612"/>
+      <stop offset="88.9%" stop-color="#7DE73A" stop-opacity="0.0187"/>
+      <stop offset="95.2%" stop-color="#7DE73A" stop-opacity="0.0044"/>
+      <stop offset="100%" stop-color="#7DE73A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="512" cy="363" r="207" fill="url(#mint)"/>
+  <circle cx="340" cy="661" r="207" fill="url(#blue)"/>
+  <circle cx="684" cy="661" r="207" fill="url(#peach)"/>
+</svg>

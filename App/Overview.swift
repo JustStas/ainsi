@@ -268,7 +268,7 @@ struct NutritionMetric: Identifiable {
 
     static let energy = Self(id: "kcal", name: "Calories", field: \.kcal, targetField: nil, unit: "kcal", color: \.accent)
     static let macros = [
-        Self(id: "protein", name: "Protein", field: \.protein, targetField: \.protein, unit: "g", color: \.lime),
+        Self(id: "protein", name: "Protein", field: \.protein, targetField: \.protein, unit: "g", color: \.protein),
         Self(id: "fat", name: "Fat", field: \.fat, targetField: \.fat, unit: "g", color: \.fat),
         Self(id: "carbs", name: "Carbs", field: \.carbs, targetField: \.carbs, unit: "g", color: \.carbs),
         Self(id: "fiber", name: "Fibre", field: \.fiber, targetField: \.fiber, unit: "g", color: \.fibre)
@@ -438,7 +438,7 @@ struct DayNutritionCard: View {
                         if let target {
                             let prefix = showRemaining && budget.isOver ? "over" : "of"
                             Text("\(prefix) \(target.formatted(.number.locale(journalLocale))) kcal")
-                                .font(.subheadline).foregroundStyle(theme.lime)
+                                .font(.subheadline).foregroundStyle(theme.accent)
                                 .accessibilityLabel("Calorie target")
                                 .accessibilityValue("\(String(target)) kcal")
                                 .accessibilityIdentifier("goal.target")
@@ -454,8 +454,8 @@ struct DayNutritionCard: View {
             }
             if showMacros {
                 Rectangle().fill(theme.heroInk.opacity(0.2)).frame(height: 1)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .topLeading),
-                                         count: typeSize >= .xxLarge ? 1 : 2), spacing: 14) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9, alignment: .topLeading),
+                                         count: typeSize >= .xxLarge ? 1 : 2), spacing: 9) {
                     ForEach(NutritionMetric.macros) { metric in
                         macro(metric)
                     }
@@ -527,6 +527,7 @@ struct DayNutritionCard: View {
             LinearGradient(colors: [theme.hero, theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
             in: Theme.panelShape
         )
+        .overlay { Theme.panelShape.strokeBorder(theme.cardOutline).allowsHitTesting(false) }
         .sheet(item: $review) { day in
             NavigationStack { WeeklyReview(today: day.id, intent: .macros) }
                 .tint(theme.accent)
@@ -544,8 +545,12 @@ struct DayNutritionCard: View {
         } ?? ""
         let budget = NutritionBudget(intake: amount, target: grams)
         let remaining = grams == nil ? "No target" : budget.caption(unit: metric.unit, fractionDigits: metric.fractionDigits)
+        let color = theme[keyPath: metric.color]
         return VStack(alignment: .leading, spacing: 5) {
-            Text(metric.name).font(.subheadline.weight(.medium))
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 7, height: 7).accessibilityHidden(true)
+                Text(metric.name).font(.subheadline.weight(.medium))
+            }
             Text(showRemaining ? remaining : consumed + goal)
                 .font(.system(.body, design: .rounded, weight: .semibold))
                 .monospacedDigit()
@@ -554,12 +559,14 @@ struct DayNutritionCard: View {
             if let grams, grams > 0, let value = amount.value, !showRemaining || !amount.isPartial {
                 let progress = min(1, max(0, value / grams))
                 ProgressView(value: showRemaining ? 1 - progress : progress)
-                    .tint(theme[keyPath: metric.color]).accessibilityHidden(true)
+                    .tint(color).accessibilityHidden(true)
             }
         }
+        .padding(9)
         .animation(budgetChange, value: amount)
         .animation(budgetChange, value: grams)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.macroFill(for: metric.color), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier((showRemaining ? "overview.remaining." : "overview.today.") + metric.id)
     }

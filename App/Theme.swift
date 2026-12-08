@@ -1,38 +1,68 @@
 import SwiftUI
 
-enum AinsiTheme: String, CaseIterable, Identifiable {
-    case emerald
-    case graphite
-    case sage
-    case terracotta
-    case cobalt
-    case plum
-    case honey
-    case midnight
-    case redWine
-    case cocoa
-    case tarragon
-    case forestMoss
+enum AppIconChoice: String, CaseIterable, Identifiable {
+    case classic = "Classic"
+    case garden = "Garden"
+    case coast = "Coast"
+    case bloom = "Bloom"
 
-    static let defaultTheme: Self = .emerald
+    var id: Self { self }
+    var alternateName: String? { self == .classic ? nil : "Icon" + rawValue }
+    var previewName: String { "IconPreview" + rawValue }
+
+    @MainActor static var current: Self {
+        let name = UIApplication.shared.alternateIconName
+        return allCases.first { $0.alternateName == name } ?? .classic
+    }
+}
+
+struct ThemeSelection: Equatable {
+    private static let key = "appearancePreferences"
+    var background: ThemeBackground = .neutral
+    var mode: ThemeMode = .system
+    var icon: AppIconChoice
+
+    init(defaults: UserDefaults, icon: AppIconChoice) {
+        // iOS owns the icon. Restoring its current value also restores the matching accents.
+        self.icon = icon
+        if let saved = defaults.dictionary(forKey: Self.key) as? [String: String] {
+            background = saved["background"].flatMap(ThemeBackground.init(rawValue:)) ?? .neutral
+            mode = saved["mode"].flatMap(ThemeMode.init(rawValue:)) ?? .system
+        } else if let raw = defaults.string(forKey: AinsiTheme.storageKey),
+                  let previous = AinsiTheme(rawValue: raw) {
+            background = previous.background
+            mode = previous.appearance == .dark ? .dark : .light
+        }
+    }
+
+    func save(to defaults: UserDefaults) {
+        defaults.set(["background": background.rawValue, "mode": mode.rawValue], forKey: Self.key)
+    }
+
+    func palette(system: ColorScheme) -> Theme {
+        background.palette(for: mode.override ?? system, accent: icon)
+    }
+
+    func surfaceName(system: ColorScheme) -> String {
+        (mode.override ?? system) == .dark ? background.darkName : background.lightName
+    }
+}
+
+/// The original single-theme preference is only used to migrate existing installations.
+enum AinsiTheme: String, CaseIterable {
+    case emerald, graphite, sage, terracotta, cobalt, plum, honey, midnight, redWine, cocoa, tarragon, forestMoss
+
     static let storageKey = "ritmTheme"
 
-    var id: String { rawValue }
-
-    var name: String {
+    var background: ThemeBackground {
         switch self {
-        case .emerald: "Emerald"
-        case .graphite: "Graphite"
-        case .sage: "Sage"
-        case .terracotta: "Terracotta"
-        case .cobalt: "Cobalt"
-        case .plum: "Plum"
-        case .honey: "Honey"
-        case .midnight: "Midnight"
-        case .redWine: "Red Wine"
-        case .cocoa: "Cocoa"
-        case .tarragon: "Tarragon"
-        case .forestMoss: "Forest Moss"
+        case .graphite: .neutral
+        case .sage, .emerald: .green
+        case .cobalt, .midnight: .blue
+        case .terracotta, .cocoa: .brown
+        case .plum, .redWine: .berry
+        case .tarragon, .forestMoss: .forest
+        case .honey: .honey
         }
     }
 
@@ -43,80 +73,123 @@ enum AinsiTheme: String, CaseIterable, Identifiable {
         }
     }
 
-    var palette: Theme {
+    var palette: Theme { background.palette(for: appearance, accent: .classic) }
+}
+
+enum ThemeMode: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: Self { self }
+    var name: String { rawValue.capitalized }
+    var override: ColorScheme? {
         switch self {
-        case .graphite:
-            Theme(
-                bg: 0xEEEEEE, panel: 0xFFFFFF, ink: 0x171717, muted: 0x595959, accent: 0x252525,
-                hero: 0xFFFFFF, heroEnd: 0xE9E9E9, heroInk: 0x171717, heroAppearance: .light,
-                lime: 0x313131, fat: 0x505050, carbs: 0x656565, fibre: 0x747474
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+enum ThemeBackground: String, CaseIterable, Identifiable {
+    case neutral, green, blue, brown, berry, forest, honey
+
+    var id: Self { self }
+    var name: String { rawValue.capitalized }
+    var lightName: String { surfaces.light.name }
+    var darkName: String { surfaces.dark.name }
+
+    func palette(for scheme: ColorScheme, accent: AppIconChoice) -> Theme {
+        let surface = scheme == .dark ? surfaces.dark : surfaces.light
+        return Theme(surface: surface, scheme: scheme, accent: accent)
+    }
+
+    private var surfaces: (light: ThemeSurface, dark: ThemeSurface) {
+        switch self {
+        case .neutral:
+            (
+                ThemeSurface(name: "Linen", bg: 0xF0EDE4, panel: 0xFCFAF3, ink: 0x222C24, muted: 0x536055,
+                             hero: 0xFFFDF8, heroEnd: 0xFBF7EB, diary: 0xFAF1DC),
+                ThemeSurface(name: "Charcoal", bg: 0x181818, panel: 0x262626, ink: 0xF6F6F6, muted: 0xBEC0C4,
+                             hero: 0x2A2A2A, heroEnd: 0x2E2E2E, diary: 0x282828, quality: (0x303030, 0x343434))
             )
-        case .sage:
-            Theme(
-                bg: 0xEDF2EB, panel: 0xFBFCF8, ink: 0x192A21, muted: 0x4E6055, accent: 0x24624C,
-                hero: 0x113026, heroEnd: 0x1A3F32, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xD9ED9E, fat: 0xF3C982, carbs: 0x8CDFD1, fibre: 0xE8BAD4
+        case .green:
+            (
+                ThemeSurface(name: "Sage", bg: 0xEDF2EB, panel: 0xFBFCF8, ink: 0x192A21, muted: 0x4E6055,
+                             hero: 0xFCFEF9, heroEnd: 0xE5F0E5),
+                ThemeSurface(name: "Emerald", bg: 0x0C1B19, panel: 0x152A26, ink: 0xECF9F6, muted: 0xABC5BD,
+                             hero: 0x172E25, heroEnd: 0x2B3021, diary: 0x2A2820, quality: (0x193527, 0x273823))
             )
-        case .terracotta:
-            Theme(
-                bg: 0xF8ECE1, panel: 0xFFF9F2, ink: 0x3C2620, muted: 0x6F5248, accent: 0xA13F28,
-                hero: 0x501F1A, heroEnd: 0x66281D, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xFFDBAC, fat: 0xFFC38C, carbs: 0xC4EBCA, fibre: 0xF3BAC1
+        case .blue:
+            (
+                ThemeSurface(name: "Cobalt", bg: 0xEDF2FF, panel: 0xFCFDFF, ink: 0x16244C, muted: 0x4C5B7D,
+                             hero: 0xFCFDFF, heroEnd: 0xE4EDFF),
+                ThemeSurface(name: "Midnight", bg: 0x101723, panel: 0x1A263A, ink: 0xF6F8FF, muted: 0xA9B8D4,
+                             hero: 0x1B294D, heroEnd: 0x23355E)
             )
-        case .cobalt:
-            Theme(
-                bg: 0xEDF2FF, panel: 0xFCFDFF, ink: 0x16244C, muted: 0x4C5B7D, accent: 0x2449C5,
-                hero: 0x172666, heroEnd: 0x20317C, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xD4F0FD, fat: 0xFFE09A, carbs: 0x91DCFF, fibre: 0xE4BFFC
+        case .brown:
+            (
+                ThemeSurface(name: "Terracotta", bg: 0xF8ECE1, panel: 0xFFF9F2, ink: 0x3C2620, muted: 0x6F5248,
+                             hero: 0xFFFBF7, heroEnd: 0xFAE9DC),
+                ThemeSurface(name: "Cocoa", bg: 0x231C16, panel: 0x382B20, ink: 0xFFF6E7, muted: 0xD6BEA7,
+                             hero: 0x3A2816, heroEnd: 0x4A321B)
             )
-        case .plum:
-            Theme(
-                bg: 0xF6EDF8, panel: 0xFFFAFF, ink: 0x371F42, muted: 0x6D5278, accent: 0x813769,
-                hero: 0xF7E7FC, heroEnd: 0xECD7FA, heroInk: 0x371F42, heroAppearance: .light,
-                lime: 0x632654, fat: 0x963760, carbs: 0x3C617B, fibre: 0x695295
+        case .berry:
+            (
+                ThemeSurface(name: "Plum", bg: 0xF6EDF8, panel: 0xFFFAFF, ink: 0x371F42, muted: 0x6D5278,
+                             hero: 0xFFF9FF, heroEnd: 0xF0E3F5),
+                ThemeSurface(name: "Red Wine", bg: 0x21171D, panel: 0x33252C, ink: 0xFFF3F7, muted: 0xD0B3BF,
+                             hero: 0x3C1E2D, heroEnd: 0x4A2536)
+            )
+        case .forest:
+            (
+                ThemeSurface(name: "Tarragon", bg: 0xECF4E7, panel: 0xFCFEF9, ink: 0x172B17, muted: 0x4B6049,
+                             hero: 0xFAFDF6, heroEnd: 0xE7F1DB),
+                ThemeSurface(name: "Forest Moss", bg: 0x191C12, panel: 0x262C1C, ink: 0xF9F8E9, muted: 0xC3C7A9,
+                             hero: 0x2A2E1A, heroEnd: 0x313319)
             )
         case .honey:
-            Theme(
-                bg: 0xFBF2DA, panel: 0xFFFBF0, ink: 0x302511, muted: 0x695631, accent: 0x815310,
-                hero: 0xFFF1CD, heroEnd: 0xFFE5AB, heroInk: 0x302511, heroAppearance: .light,
-                lime: 0x70430D, fat: 0x8F491F, carbs: 0x3C6472, fibre: 0x705077
+            (
+                ThemeSurface(name: "Honey", bg: 0xFBF2DA, panel: 0xFFFBF0, ink: 0x302511, muted: 0x695631,
+                             hero: 0xFFFBF0, heroEnd: 0xFFEDC0),
+                ThemeSurface(name: "Amber", bg: 0x211B12, panel: 0x352D1D, ink: 0xFFF8DF, muted: 0xD6C7A8,
+                             hero: 0x3A301B, heroEnd: 0x42371F)
             )
-        case .midnight:
-            Theme(
-                bg: 0x101723, panel: 0x1A263A, ink: 0xF6F8FF, muted: 0xA9B8D4, accent: 0x9ABDFF,
-                hero: 0x1B294D, heroEnd: 0x23355E, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xDDE7FF, fat: 0xFAD29A, carbs: 0x96DDEA, fibre: 0xDCB8F4
-            )
-        case .redWine:
-            Theme(
-                bg: 0x21171D, panel: 0x33252C, ink: 0xFFF3F7, muted: 0xD0B3BF, accent: 0xFFAEBF,
-                hero: 0x3C1E2D, heroEnd: 0x4A2536, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xFFDEBB, fat: 0xF6ACAA, carbs: 0xE2D5FF, fibre: 0xB9DDC5
-            )
-        case .cocoa:
-            Theme(
-                bg: 0x231C16, panel: 0x382B20, ink: 0xFFF6E7, muted: 0xD6BEA7, accent: 0xFFC47E,
-                hero: 0x3A2816, heroEnd: 0x4A321B, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xFFE4B7, fat: 0xF7BA8A, carbs: 0xBBE6CD, fibre: 0xE2C0E9
-            )
-        case .tarragon:
-            Theme(
-                bg: 0xECF4E7, panel: 0xFCFEF9, ink: 0x172B17, muted: 0x4B6049, accent: 0x256019,
-                hero: 0x183416, heroEnd: 0x1A3612, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xC9F267, fat: 0xF4CE91, carbs: 0x8EDBCA, fibre: 0xEBBDD1
-            )
-        case .emerald:
-            Theme(
-                bg: 0x0C1B19, panel: 0x152A26, ink: 0xECF9F6, muted: 0xABC5BD, accent: 0x7DE8C5,
-                hero: 0x09322B, heroEnd: 0x0D3C31, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xABF5DB, fat: 0xEFC7A4, carbs: 0x95DBEF, fibre: 0xD8BBF2
-            )
-        case .forestMoss:
-            Theme(
-                bg: 0x191C12, panel: 0x262C1C, ink: 0xF9F8E9, muted: 0xC3C7A9, accent: 0xD3E69A,
-                hero: 0x2A2E1A, heroEnd: 0x313319, heroInk: 0xFFFFFF, heroAppearance: .dark,
-                lime: 0xE4EBAC, fat: 0xF9C784, carbs: 0xAFD6C2, fibre: 0xE1BCD4
-            )
+        }
+    }
+}
+
+private struct ThemeSurface {
+    let name: String
+    let bg, panel, ink, muted, hero, heroEnd: UInt32
+    var diary: UInt32?
+    var quality: (UInt32, UInt32)?
+}
+
+/// Dark macro colors match the top, right and left dots in the corresponding icon.
+/// Light backgrounds keep the original hue in the fill with a darker progress line.
+private struct ThemeAccents {
+    let primary, positive, warning, protein, fat, carbs: UInt32
+}
+
+private extension AppIconChoice {
+    func colors(for scheme: ColorScheme) -> ThemeAccents {
+        switch (self, scheme) {
+        case (.classic, .dark):
+            ThemeAccents(primary: 0xFFB635, positive: 0xA8F536, warning: 0xFFB635, protein: 0xFF5C70, fat: 0xA8F536, carbs: 0xFFB635)
+        case (.classic, _):
+            ThemeAccents(primary: 0x85520B, positive: 0x446010, warning: 0x85520B, protein: 0xBD405B, fat: 0x64851C, carbs: 0x9D650A)
+        case (.garden, .dark):
+            ThemeAccents(primary: 0x54F67A, positive: 0x54F67A, warning: 0xFFC141, protein: 0x54F67A, fat: 0xFFC141, carbs: 0xAA7CFF)
+        case (.garden, _):
+            ThemeAccents(primary: 0x166437, positive: 0x166437, warning: 0x85520B, protein: 0x187644, fat: 0x9B650B, carbs: 0x7448AC)
+        case (.coast, .dark):
+            ThemeAccents(primary: 0x78BBFF, positive: 0x63EF66, warning: 0xFFD244, protein: 0x54A4FF, fat: 0x63EF66, carbs: 0xFFD244)
+        case (.coast, _):
+            ThemeAccents(primary: 0x22599C, positive: 0x246129, warning: 0x805809, protein: 0x286BB1, fat: 0x367C37, carbs: 0x936610)
+        case (.bloom, .dark):
+            ThemeAccents(primary: 0xEB9AFF, positive: 0x7DE73A, warning: 0xFF995E, protein: 0xFF8757, fat: 0x7DE73A, carbs: 0xD967FF)
+        case (.bloom, _):
+            ThemeAccents(primary: 0x803198, positive: 0x386309, warning: 0x954317, protein: 0xAF4F22, fat: 0x508020, carbs: 0x9335AA)
         }
     }
 }
@@ -133,34 +206,60 @@ struct Theme {
     let heroEnd: Color
     let heroInk: Color
     let heroAppearance: ColorScheme
-    let lime: Color
+    let positive: Color
+    let warning: Color
+    let protein: Color
     let fat: Color
     let carbs: Color
     let fibre: Color
+    let diaryPanel: Color
+    let qualityGradient: [Color]
+    private let fills: ThemeAccents
 
-    fileprivate init(
-        bg: UInt32, panel: UInt32, ink: UInt32, muted: UInt32, accent: UInt32,
-        hero: UInt32, heroEnd: UInt32, heroInk: UInt32, heroAppearance: ColorScheme,
-        lime: UInt32, fat: UInt32, carbs: UInt32, fibre: UInt32
-    ) {
-        self.bg = Color(rgb: bg)
-        self.panel = Color(rgb: panel)
-        self.ink = Color(rgb: ink)
-        self.muted = Color(rgb: muted)
-        self.accent = Color(rgb: accent)
-        self.hero = Color(rgb: hero)
-        self.heroEnd = Color(rgb: heroEnd)
-        self.heroInk = Color(rgb: heroInk)
-        self.heroAppearance = heroAppearance
-        self.lime = Color(rgb: lime)
-        self.fat = Color(rgb: fat)
-        self.carbs = Color(rgb: carbs)
-        self.fibre = Color(rgb: fibre)
+    var lime: Color { positive }
+    var cardOutline: Color { heroAppearance == .light ? ink.opacity(0.13) : Color.white.opacity(0.11) }
+
+    func macroFill(for role: KeyPath<Theme, Color>) -> Color {
+        if heroAppearance == .dark { return self[keyPath: role].opacity(0.11) }
+        let base: UInt32 = switch role {
+        case \.protein: fills.protein
+        case \.fat: fills.fat
+        case \.carbs: fills.carbs
+        case \.fibre: 0xC49CE1
+        default: fills.primary
+        }
+        return Color(rgb: base).opacity(0.19)
+    }
+
+    fileprivate init(surface: ThemeSurface, scheme: ColorScheme, accent: AppIconChoice) {
+        let colors = accent.colors(for: scheme)
+        bg = Color(rgb: surface.bg)
+        panel = Color(rgb: surface.panel)
+        ink = Color(rgb: surface.ink)
+        muted = Color(rgb: surface.muted)
+        hero = Color(rgb: surface.hero)
+        heroEnd = Color(rgb: surface.heroEnd)
+        heroInk = scheme == .dark ? .white : ink
+        heroAppearance = scheme
+        self.accent = Color(rgb: colors.primary)
+        positive = Color(rgb: colors.positive)
+        warning = Color(rgb: colors.warning)
+        protein = Color(rgb: colors.protein)
+        fat = Color(rgb: colors.fat)
+        carbs = Color(rgb: colors.carbs)
+        fibre = Color(rgb: scheme == .dark ? 0xD8BBF2 : 0x79539A)
+        fills = accent.colors(for: .dark)
+        diaryPanel = Color(rgb: surface.diary ?? surface.panel)
+        if let (start, end) = surface.quality {
+            qualityGradient = [Color(rgb: start), Color(rgb: end)]
+        } else {
+            qualityGradient = [hero, heroEnd]
+        }
     }
 }
 
 extension EnvironmentValues {
-    @Entry var ainsiTheme: Theme = AinsiTheme.defaultTheme.palette
+    @Entry var ainsiTheme: Theme = ThemeBackground.neutral.palette(for: .light, accent: .classic)
 }
 
 private extension Color {

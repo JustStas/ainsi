@@ -2,12 +2,39 @@ import XCTest
 @testable import Ainsi
 
 final class ThemeCatalogTests: XCTestCase {
-    func testThemeOrderAndDefault() {
-        XCTAssertEqual(AinsiTheme.defaultTheme, .emerald)
-        XCTAssertEqual(AinsiTheme.allCases, [
-            .emerald, .graphite, .sage, .terracotta, .cobalt, .plum, .honey,
-            .midnight, .redWine, .cocoa, .tarragon, .forestMoss
-        ])
+    func testDefaultThemeFollowsSystemAndIcon() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let selection = ThemeSelection(defaults: defaults, icon: .classic)
+        XCTAssertEqual(selection.mode, .system)
+        XCTAssertEqual(selection.background, .neutral)
+        XCTAssertEqual(selection.surfaceName(system: .light), "Linen")
+        XCTAssertEqual(selection.surfaceName(system: .dark), "Charcoal")
+        XCTAssertEqual(selection.palette(system: .light).heroAppearance, .light)
+        XCTAssertEqual(selection.palette(system: .dark).heroAppearance, .dark)
+    }
+
+    func testLegacyThemeMigrationAndIndependentIconRestoration() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for legacy in AinsiTheme.allCases {
+            defaults.set(legacy.rawValue, forKey: AinsiTheme.storageKey)
+            let selection = ThemeSelection(defaults: defaults, icon: .garden)
+            XCTAssertEqual(selection.background, legacy.background)
+            XCTAssertEqual(selection.mode.override, legacy.appearance)
+        }
+        var choice = ThemeSelection(defaults: defaults, icon: .garden)
+        choice.mode = .system
+        choice.background = .blue
+        choice.save(to: defaults)
+        let restored = ThemeSelection(defaults: defaults, icon: .coast)
+        XCTAssertEqual(restored.background, .blue)
+        XCTAssertEqual(restored.mode, .system)
+        XCTAssertEqual(restored.icon, .coast)
+        XCTAssertEqual(restored.surfaceName(system: .dark), "Midnight")
+        XCTAssertEqual(restored.surfaceName(system: .light), "Cobalt")
     }
 }
 
@@ -648,5 +675,74 @@ extension LockScreenSnapshotTests {
         attachment.name = "Lock Screen layouts"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+extension ThemeCatalogTests {
+    func testPalettesPairBothAppearancesWithEachIcon() {
+        for background in ThemeBackground.allCases {
+            let light = background.palette(for: .light, accent: .classic)
+            let dark = background.palette(for: .dark, accent: .classic)
+            XCTAssertNotEqual(background.lightName, background.darkName)
+            XCTAssertNotEqual(light.bg, dark.bg)
+            for scheme in [ColorScheme.light, .dark] {
+                let base = scheme == .dark ? dark : light
+                for icon in AppIconChoice.allCases {
+                    let palette = background.palette(for: scheme, accent: icon)
+                    XCTAssertEqual(palette.bg, base.bg)
+                    XCTAssertEqual(palette.panel, base.panel)
+                    XCTAssertEqual(palette.heroAppearance, scheme)
+                    if icon != .classic {
+                        XCTAssertNotEqual(palette.accent, base.accent)
+                        XCTAssertNotEqual(palette.protein, base.protein)
+                        XCTAssertNotEqual(palette.fat, base.fat)
+                        XCTAssertNotEqual(palette.carbs, base.carbs)
+                    }
+                }
+            }
+        }
+    }
+
+    func testTextAndMacroContrastAcrossAllPalettes() {
+        for background in ThemeBackground.allCases {
+            for scheme in [ColorScheme.light, .dark] {
+                for icon in AppIconChoice.allCases {
+                    let theme = background.palette(for: scheme, accent: icon)
+                    let name = "\(background.name) \(scheme) \(icon.rawValue)"
+                    for ink in [theme.ink, theme.muted, theme.accent, theme.positive, theme.warning] {
+                        XCTAssertGreaterThanOrEqual(contrast(ink, on: theme.panel), 4.5, name)
+                    }
+                    for surface in [theme.hero, theme.heroEnd] {
+                        for metric in NutritionMetric.macros {
+                            let fill = theme.macroFill(for: metric.color)
+                            let line = theme[keyPath: metric.color]
+                            XCTAssertGreaterThanOrEqual(contrast(theme.heroInk, on: surface, fill: fill), 4.5, name)
+                            XCTAssertGreaterThanOrEqual(contrast(line, on: surface, fill: fill), 3, name + " " + metric.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func contrast(_ foreground: Color, on background: Color, fill: Color = .clear) -> Double {
+        let environment = EnvironmentValues()
+        let overlay = fill.resolve(in: environment)
+        let base = background.resolve(in: environment)
+        let ink = foreground.resolve(in: environment)
+
+        func blend(_ channel: KeyPath<Color.Resolved, Float>) -> Float {
+            overlay[keyPath: channel] * overlay.opacity + base[keyPath: channel] * (1 - overlay.opacity)
+        }
+        func luminance(_ red: Float, _ green: Float, _ blue: Float) -> Double {
+            func linear(_ component: Float) -> Double {
+                let value = Double(component)
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        }
+        let a = luminance(ink.red, ink.green, ink.blue)
+        let b = luminance(blend(\.red), blend(\.green), blend(\.blue))
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 }

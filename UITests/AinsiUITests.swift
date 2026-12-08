@@ -755,69 +755,219 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
     }
 
-    func testThemeGalleryAppliesOnlyConfirmedSelectionAndSurvivesRelaunch() {
+    private static let appIconChoices = [("classic", "Classic"), ("garden", "Garden"),
+                                         ("coast", "Coast"), ("bloom", "Bloom")]
+
+    private func appIconChoice(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons["settings.appIcon." + name]
+    }
+
+    private func themeApp() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testThemeDefaults", UUID().uuidString]
+        if let category = ProcessInfo.processInfo.environment["AINSI_TEXT_SIZE"] {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", category]
+        }
         app.launch()
+        return app
+    }
 
-        func expectPreview(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
-            let selection = app.staticTexts["settings.theme.selection"]
-            XCTAssertTrue(selection.waitForExistence(timeout: 8), file: file, line: line)
-            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", name), object: selection)
-            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed,
-                           "Expected \(name), found \(selection.label).", file: file, line: line)
-        }
-
-        let row = app.buttons["settings.theme"]
-        let galleryBar = app.navigationBars["Theme"]
-        let apply = galleryBar.buttons["settings.theme.apply"]
-        let back = galleryBar.buttons.matching(NSPredicate(format: "identifier != %@", "settings.theme.apply")).firstMatch
-        let carousel = app.descendants(matching: .any)["settings.theme.carousel"].firstMatch
-
-        func expectAppliedTheme(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
-            XCTAssertTrue(row.waitForExistence(timeout: 8), file: file, line: line)
-            XCTAssertTrue(row.label.contains(name) || row.value as? String == name || row.staticTexts[name].exists,
-                          "Expected \(name) as the applied theme in Settings.", file: file, line: line)
-        }
-
+    private func openThemeEditor(in app: XCUIApplication) {
         tap(app.buttons["settings.open"])
-        XCTAssertTrue(app.buttons["settings.health"].exists)
-        XCTAssertTrue(app.buttons["settings.account"].exists)
-        tap(row)
-        expectPreview("Emerald")
-        XCTAssertTrue(apply.waitForExistence(timeout: 8))
-        XCTAssertFalse(apply.isEnabled)
-        XCTAssertTrue(carousel.waitForExistence(timeout: 8))
-        carousel.swipeLeft()
-        expectPreview("Graphite")
-        XCTAssertTrue(apply.isEnabled)
-        snapshot(app, "theme-graphite-preview")
-        tap(back)
-        expectAppliedTheme("Emerald")
+        tap(app.buttons["settings.theme"])
+        XCTAssertTrue(app.navigationBars["Theme"].waitForExistence(timeout: 8))
+    }
 
-        tap(row)
-        expectPreview("Emerald")
-        tap(app.buttons["settings.theme.next"])
-        expectPreview("Graphite")
+    private func leaveThemeEditor(in app: XCUIApplication) {
+        let back = app.navigationBars["Theme"].buttons.matching(
+            NSPredicate(format: "identifier != %@", "settings.theme.apply")
+        ).firstMatch
+        tap(back)
+        XCTAssertTrue(app.buttons["settings.theme"].waitForExistence(timeout: 8))
+    }
+
+    private func applyTheme(in app: XCUIApplication) {
+        let apply = app.buttons["settings.theme.apply"]
+        XCTAssertTrue(apply.isEnabled)
         tap(apply)
         let applied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == NO"), object: apply)
         XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: 8), .completed)
-        expectPreview("Graphite")
-        tap(back)
-        expectAppliedTheme("Graphite")
+    }
+
+    func testAppIconGalleryShowsAllChoices() {
+        let app = themeApp()
+        openThemeEditor(in: app)
+        snapshot(app, "settings-theme-editor")
+        var selectedNames: [String] = []
+        for (name, title) in Self.appIconChoices {
+            let option = appIconChoice(name, in: app)
+            reveal(option, in: app)
+            XCTAssertTrue(option.label.contains(title), option.label)
+            XCTAssertGreaterThanOrEqual(option.frame.height, 44)
+            if option.value as? String == "Selected" { selectedNames.append(name) }
+        }
+        XCTAssertEqual(selectedNames.count, 1)
+        guard let selected = selectedNames.first else { return }
+        snapshot(app, "settings-theme-accents")
+        let alternative = appIconChoice(selected == "bloom" ? "garden" : "bloom", in: app)
+        reveal(alternative, in: app)
+        tap(alternative)
+        XCTAssertEqual(alternative.value as? String, "Selected")
+        XCTAssertTrue(app.buttons["settings.theme.apply"].isEnabled)
+        leaveThemeEditor(in: app)
+        tap(app.buttons["settings.theme"])
+        let original = appIconChoice(selected, in: app)
+        reveal(original, in: app)
+        XCTAssertEqual(original.value as? String, "Selected")
+        XCTAssertFalse(app.buttons["settings.theme.apply"].isEnabled)
+    }
+
+    func testAppIconSelectionSurvivesRelaunchAndCanRestoreClassic() throws {
+        let app = themeApp()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func expectSelected(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+            let selection = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Selected"),
+                                                       object: appIconChoice(name, in: app))
+            XCTAssertEqual(XCTWaiter.wait(for: [selection], timeout: 8), .completed,
+                           "Expected the \(name) icon to be selected.", file: file, line: line)
+            for (other, _) in Self.appIconChoices where other != name {
+                XCTAssertNotEqual(appIconChoice(other, in: app).value as? String, "Selected", file: file, line: line)
+            }
+        }
+
+        func select(_ name: String, file: StaticString = #filePath, line: UInt = #line) throws {
+            let option = appIconChoice(name, in: app)
+            let failure = app.alerts["Couldn’t change the app icon"]
+            let busyMessage = "iOS is busy changing the icon. Try again in a moment."
+            let maxAttempts = 3
+            for attempt in 1...maxAttempts {
+                reveal(option, in: app)
+                if option.value as? String == "Selected" {
+                    expectSelected(name, file: file, line: line)
+                    return
+                }
+                tap(option, file: file, line: line)
+                expectSelected(name, file: file, line: line)
+                let apply = app.buttons["settings.theme.apply"]
+                XCTAssertTrue(apply.isEnabled, file: file, line: line)
+                tap(apply, file: file, line: line)
+                let confirmation = app.alerts.buttons["OK"].firstMatch
+                if confirmation.waitForExistence(timeout: 2) {
+                    if !failure.exists { confirmation.tap() }
+                } else {
+                    let systemConfirmation = springboard.alerts.buttons["OK"].firstMatch
+                    if systemConfirmation.waitForExistence(timeout: 2) { systemConfirmation.tap() }
+                }
+
+                guard failure.exists else {
+                    expectSelected(name, file: file, line: line)
+                    XCTAssertFalse(apply.isEnabled, file: file, line: line)
+                    return
+                }
+                let busy = failure.staticTexts[busyMessage].exists
+                let message = failure.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
+                tap(failure.buttons["OK"], file: file, line: line)
+                guard busy else {
+                    XCTFail("iOS rejected the \(name) icon. \(message)", file: file, line: line)
+                    return
+                }
+                if option.value as? String == "Selected" {
+                    expectSelected(name, file: file, line: line)
+                    return
+                }
+                guard attempt < maxAttempts else {
+                    #if targetEnvironment(simulator)
+                    let version = ProcessInfo.processInfo.operatingSystemVersion
+                    if version.majorVersion == 26 && version.minorVersion == 2 {
+                        throw XCTSkip("The iOS 26.2 simulator kept the LaunchServices icon alert token busy.")
+                    }
+                    #endif
+                    XCTFail("iOS stayed busy changing to the \(name) icon after \(maxAttempts) attempts.",
+                            file: file, line: line)
+                    return
+                }
+                // LaunchServices can briefly hold the previous icon alert token.
+                Thread.sleep(forTimeInterval: 2)
+            }
+        }
+
+        openThemeEditor(in: app)
+        try select("classic")
+        expectSelected("classic")
+        try select("garden")
+        try select("coast")
+        try select("bloom")
+        snapshot(app, "settings-app-icon-bloom")
+
+        app.terminate()
+        app.launch()
+        openThemeEditor(in: app)
+        expectSelected("bloom")
+        try select("classic")
+        snapshot(app, "settings-app-icon-classic")
+    }
+
+    func testThemeGalleryAppliesOnlyConfirmedSelectionAndSurvivesRelaunch() {
+        let app = themeApp()
+        let row = app.buttons["settings.theme"]
+        let apply = app.buttons["settings.theme.apply"]
+        let neutral = app.buttons["settings.theme.background.neutral"]
+        let blue = app.buttons["settings.theme.background.blue"]
+        let mode = app.segmentedControls["settings.theme.mode"]
+
+        func expectMode(_ name: String) {
+            XCTAssertTrue(mode.waitForExistence(timeout: 8))
+            XCTAssertTrue(mode.buttons[name].isSelected, "Expected appearance mode " + name)
+        }
+
+        func selectMode(_ name: String) {
+            let choice = mode.buttons[name]
+            reveal(choice, in: app)
+            tap(choice)
+            expectMode(name)
+        }
+
+        openThemeEditor(in: app)
+        XCTAssertTrue(neutral.waitForExistence(timeout: 8))
+        XCTAssertEqual(neutral.value as? String, "Selected")
+        XCTAssertFalse(apply.isEnabled)
+        expectMode("System")
+        reveal(blue, in: app)
+        tap(blue)
+        XCTAssertEqual(blue.value as? String, "Selected")
+        selectMode("Light")
+        XCTAssertTrue(apply.isEnabled)
+        snapshot(app, "theme-blue-light-preview")
+        leaveThemeEditor(in: app)
+
+        tap(row)
+        XCTAssertEqual(neutral.value as? String, "Selected")
+        expectMode("System")
+        XCTAssertFalse(apply.isEnabled)
+        reveal(blue, in: app)
+        tap(blue)
+        selectMode("Dark")
+        applyTheme(in: app)
+        expectMode("Dark")
+        leaveThemeEditor(in: app)
+        XCTAssertTrue(row.label.contains("Midnight") || row.value as? String == "Midnight" || row.staticTexts["Midnight"].exists)
 
         app.terminate()
         app.launch()
         tab("Diary", in: app)
-        snapshot(app, "diary-graphite")
-        tap(app.buttons["settings.open"])
+        snapshot(app, "diary-midnight")
+        openThemeEditor(in: app)
+        XCTAssertEqual(blue.value as? String, "Selected")
+        expectMode("Dark")
+        XCTAssertFalse(apply.isEnabled)
+        selectMode("System")
+        applyTheme(in: app)
+        leaveThemeEditor(in: app)
         tap(row)
-        expectPreview("Graphite")
-        carousel.swipeRight()
-        expectPreview("Emerald")
-        tap(back)
-        expectAppliedTheme("Graphite")
+        XCTAssertEqual(blue.value as? String, "Selected")
+        expectMode("System")
+        leaveThemeEditor(in: app)
         tap(app.buttons["settings.close"])
         let diary = app.tabBars.buttons["Diary"]
         XCTAssertTrue(diary.waitForExistence(timeout: 8))

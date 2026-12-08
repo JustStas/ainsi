@@ -1,7 +1,8 @@
 import SwiftUI
+import UIKit
 
 struct SettingsScreen: View {
-    @Binding var selection: AinsiTheme
+    @Binding var selection: ThemeSelection
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
@@ -10,6 +11,7 @@ struct SettingsScreen: View {
     @ObservedObject private var auth = Auth.shared
     @AppStorage("foodRegion") private var country = "GB"
     @State private var detail: Detail?
+    @Environment(\.colorScheme) private var scheme
 
     private enum Detail: String, Identifiable {
         case health, account, country
@@ -28,7 +30,7 @@ struct SettingsScreen: View {
                 NavigationLink {
                     ThemeGallery(appliedTheme: $selection)
                 } label: {
-                    row("Theme", icon: "paintpalette", value: selection.name)
+                    row("Theme", icon: "paintpalette", value: selection.surfaceName(system: scheme))
                 }
                 .accessibilityIdentifier("settings.theme")
                 .listRowBackground(theme.panel)
@@ -112,7 +114,7 @@ struct SettingsScreen: View {
                 case .country: RegionPicker { country = $0 }
                 }
             }
-            .preferredColorScheme(selection.appearance)
+            .preferredColorScheme(selection.mode.override)
         }
     }
 
@@ -137,186 +139,212 @@ struct SettingsScreen: View {
 }
 
 private struct ThemeGallery: View {
-    @Binding private var appliedTheme: AinsiTheme
-    @State private var previewTheme: AinsiTheme
-    @Environment(\.ainsiTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var appliedTheme: ThemeSelection
+    @State private var draft: ThemeSelection
+    @State private var applying = false
+    @State private var failure: String?
+    @Environment(\.colorScheme) private var scheme
 
-    private let options = AinsiTheme.allCases
-
-    init(appliedTheme: Binding<AinsiTheme>) {
+    init(appliedTheme: Binding<ThemeSelection>) {
         _appliedTheme = appliedTheme
-        _previewTheme = State(initialValue: appliedTheme.wrappedValue)
+        _draft = State(initialValue: appliedTheme.wrappedValue)
     }
 
-    private var index: Int { options.firstIndex(of: previewTheme) ?? 0 }
+    // A forced window appearance can differ from the system style being previewed.
+    private var systemScheme: ColorScheme {
+        guard appliedTheme.mode != .system,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }) else { return scheme }
+        return scene.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+    }
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10), count: 4)
+    }
 
     var body: some View {
+        let palette = draft.palette(system: systemScheme)
         ScrollView {
-            VStack(spacing: 18) {
-                HStack(spacing: 8) {
-                    navigationButton("Previous theme", icon: "chevron.backward", offset: -1,
-                                     identifier: "settings.theme.previous")
-
-                    VStack(spacing: 4) {
-                        Text(previewTheme.name)
-                            .font(.title3.bold())
-                            .accessibilityIdentifier("settings.theme.selection")
-                            .accessibilityValue(previewTheme == appliedTheme ? Text("Current theme") : Text("Preview"))
-                        Text("\(index + 1) of \(options.count)")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(theme.muted)
+            VStack(alignment: .leading, spacing: 22) {
+                ThemeSample(palette: palette)
+                VStack(alignment: .leading, spacing: 12) {
+                    CardPair {
+                        Text("Background").font(.headline)
+                    } trailing: {
+                        Text("\(draft.background.lightName) / \(draft.background.darkName)")
+                            .font(.subheadline).foregroundStyle(palette.muted)
                     }
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-
-                    navigationButton("Next theme", icon: "chevron.forward", offset: 1,
-                                     identifier: "settings.theme.next")
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(ThemeBackground.allCases) { pair in
+                            option(pair.name, selected: draft.background == pair, palette: palette) {
+                                draft.background = pair
+                            } artwork: {
+                                HStack(spacing: 0) {
+                                    pair.palette(for: .light, accent: draft.icon).bg
+                                    pair.palette(for: .dark, accent: draft.icon).bg
+                                }
+                                .frame(width: 36, height: 36)
+                                .clipShape(Circle())
+                                .overlay { Circle().strokeBorder(palette.ink.opacity(0.18)) }
+                            }
+                            .accessibilityIdentifier("settings.theme.background." + pair.rawValue)
+                        }
+                    }
                 }
-
-                // The preview determines the pager's height at the current text size.
-                ThemeSample(palette: appliedTheme.palette)
-                    .hidden()
-                    .accessibilityHidden(true)
-                    .overlay {
-                        TabView(selection: $previewTheme) {
-                            ForEach(options) { option in
-                                ThemeSample(palette: option.palette)
-                                    .environment(\.colorScheme, option.appearance)
-                                    .accessibilityHidden(true)
-                                    .tag(option)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Accents & App Icon").font(.headline)
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(AppIconChoice.allCases) { choice in
+                            option(choice.rawValue, selected: draft.icon == choice, palette: palette) {
+                                draft.icon = choice
+                            } artwork: {
+                                Image(choice.previewName).resizable().scaledToFit()
+                                    .frame(width: 44, height: 44)
                             }
-                        }
-                        .tabViewStyle(.page(indexDisplayMode: .never))
-                        .accessibilityIdentifier("settings.theme.carousel")
-                        .accessibilityLabel("Theme previews")
-                        .accessibilityValue(previewTheme.name)
-                        .accessibilityAdjustableAction { direction in
-                            switch direction {
-                            case .increment: select(offset: 1)
-                            case .decrement: select(offset: -1)
-                            @unknown default: break
-                            }
+                            .disabled(!UIApplication.shared.supportsAlternateIcons && choice != appliedTheme.icon)
+                            .accessibilityIdentifier("settings.appIcon." + choice.rawValue.lowercased())
                         }
                     }
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Appearance").font(.headline)
+                    Picker("Appearance", selection: $draft.mode) {
+                        ForEach(ThemeMode.allCases) { mode in Text(mode.name).tag(mode) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settings.theme.mode")
+                }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 18)
-            .frame(maxWidth: 500)
+            .padding(.vertical, 14)
+            .frame(maxWidth: 520)
             .frame(maxWidth: .infinity)
+            .foregroundStyle(palette.ink)
+            .environment(\.colorScheme, palette.heroAppearance)
         }
-        .foregroundStyle(theme.ink)
-        .background(theme.bg)
+        .background(palette.bg)
+        .toolbarBackground(palette.bg, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(palette.heroAppearance, for: .navigationBar)
         .navigationTitle("Theme")
         .navigationBarTitleDisplayMode(.inline)
-        .tint(theme.accent)
+        .tint(palette.accent)
+        .disabled(applying)
+        .interactiveDismissDisabled(applying)
+        .navigationBarBackButtonHidden(applying)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button {
-                    appliedTheme = previewTheme
-                } label: {
-                    Label("Apply theme", systemImage: "checkmark")
-                        .labelStyle(.iconOnly)
+                Button(action: apply) {
+                    if applying { ProgressView() }
+                    else { Image(systemName: "checkmark") }
                 }
-                .disabled(previewTheme == appliedTheme)
+                .accessibilityLabel("Apply theme")
                 .accessibilityIdentifier("settings.theme.apply")
+                .disabled(applying || draft == appliedTheme)
             }
         }
+        .alert("Couldn’t change the app icon", isPresented: Binding(
+            get: { failure != nil }, set: { if !$0 { failure = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
+        }
     }
 
-    private func navigationButton(_ title: LocalizedStringKey, icon: String, offset: Int, identifier: String) -> some View {
-        Button {
-            select(offset: offset)
-        } label: {
-            Label(title, systemImage: icon)
-                .labelStyle(.iconOnly)
-                .font(.body.weight(.semibold))
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+    private func option<Artwork: View>(_ name: String, selected: Bool, palette: Theme,
+                                       action: @escaping () -> Void, @ViewBuilder artwork: () -> Artwork) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                artwork()
+                    .overlay(alignment: .bottomTrailing) {
+                        if selected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(palette.bg, palette.accent)
+                                .background(palette.bg, in: Circle())
+                                .offset(x: 5, y: 2)
+                        }
+                    }
+                Text(name).font(.caption.weight(.medium))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(palette.panel, in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 16).strokeBorder(palette.accent, lineWidth: 2)
+                }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(theme.accent)
-        .disabled(!options.indices.contains(index + offset))
-        .accessibilityIdentifier(identifier)
+        .accessibilityLabel(Text(name))
+        .accessibilityValue(selected ? Text("Selected") : Text(""))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func select(offset: Int) {
-        let next = index + offset
-        guard options.indices.contains(next) else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-            previewTheme = options[next]
+    private func apply() {
+        guard !applying, draft != appliedTheme else { return }
+        let requested = draft
+        guard requested.icon != .current else {
+            appliedTheme = requested
+            return
+        }
+        applying = true
+        UIApplication.shared.setAlternateIconName(requested.icon.alternateName) { error in
+            Task { @MainActor in
+                // The icon can change even when iOS fails to display its confirmation.
+                let actual = AppIconChoice.current
+                if actual == requested.icon {
+                    appliedTheme = requested
+                } else {
+                    draft.icon = actual
+                    appliedTheme.icon = actual
+                    let error = error as NSError?
+                    let busy = error?.domain == NSPOSIXErrorDomain && error?.code == Int(POSIXErrorCode.EAGAIN.rawValue)
+                    failure = busy ? "iOS is busy changing the icon. Try again in a moment." : "Please try again."
+                }
+                applying = false
+            }
         }
     }
 }
 
 private struct ThemeSample: View {
     let palette: Theme
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Overview", systemImage: "chart.bar.xaxis")
-                .font(.headline)
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Calories").font(.subheadline)
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        calories
-                        goal
-                    }.fixedSize()
-                    VStack(alignment: .leading, spacing: 4) {
-                        calories
-                        goal
-                    }
-                }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading),
-                                         count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
-                    nutrient("Protein", value: 115, target: 160, color: palette.lime)
-                    nutrient("Fat", value: 73, target: 80, color: palette.fat)
-                    nutrient("Carbs", value: 151, target: 260, color: palette.carbs)
-                    nutrient("Fibre", value: 25, target: 30, color: palette.fibre)
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(1910, format: .number).font(.system(.title, design: .rounded, weight: .bold))
+                Text("of \(2400.formatted()) kcal").font(.subheadline).foregroundStyle(palette.accent)
             }
-            .foregroundStyle(palette.heroInk)
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: [palette.hero, palette.heroEnd],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 20))
-
-            Label("My goal", systemImage: "scope")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.accent)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.panel, in: RoundedRectangle(cornerRadius: 16))
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                nutrient("Protein", value: 136, target: 155, role: \.protein)
+                nutrient("Fat", value: 72, target: 85, role: \.fat)
+                nutrient("Carbs", value: 177, target: 240, role: \.carbs)
+                nutrient("Fibre", value: 27, target: 30, role: \.fibre)
+            }
         }
-        .padding(14)
-        .foregroundStyle(palette.ink)
-        .background(palette.bg, in: RoundedRectangle(cornerRadius: 26))
-        .overlay {
-            RoundedRectangle(cornerRadius: 26)
-                .strokeBorder(palette.ink.opacity(0.16))
-        }
+        .foregroundStyle(palette.heroInk)
+        .padding(16)
+        .background(LinearGradient(colors: [palette.hero, palette.heroEnd],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing), in: Theme.panelShape)
+        .overlay { Theme.panelShape.strokeBorder(palette.cardOutline) }
     }
 
-    private var calories: some View {
-        Text(1721, format: .number)
-            .font(.system(.title, design: .rounded, weight: .bold))
-            .monospacedDigit()
-    }
-
-    private var goal: some View {
-        Text("of \(2400.formatted()) kcal")
-            .font(.subheadline)
-    }
-
-    private func nutrient(_ title: LocalizedStringKey, value: Int, target: Int, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.weight(.medium))
-            Text("\(value) of \(target) g").font(.caption.monospacedDigit())
-            ProgressView(value: Double(value), total: Double(target)).tint(color)
+    private func nutrient(_ title: LocalizedStringKey, value: Int, target: Int, role: KeyPath<Theme, Color>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(title).font(.caption.weight(.medium))
+                Spacer(minLength: 0)
+                Text("\(value) / \(target) g").font(.caption.monospacedDigit())
+            }
+            ProgressView(value: Double(value), total: Double(target)).tint(palette[keyPath: role])
         }
+        .padding(9)
+        .background(palette.macroFill(for: role), in: RoundedRectangle(cornerRadius: 12))
     }
 }

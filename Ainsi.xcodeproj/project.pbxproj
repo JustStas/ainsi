@@ -64,6 +64,9 @@
 		D122A77E03B3010E1C53A6A8 /* PortionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */; };
 		D89D5D9EC3FAA3F043DDB65C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0463C6E0AD51016576CBD073 /* Assets.xcassets */; };
 		A1B76AF4FE009E30FA775382 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4CAB7EC01A6CB044B3821A05 /* AppIcon.icon */; };
+		7D69BBFACA574D0CBDFF2B12 /* IconGarden.icon in Resources */ = {isa = PBXBuildFile; fileRef = C9312454937148E79E26DFA6 /* IconGarden.icon */; };
+		ECE17D797B7D4DD4AEE7F58A /* IconCoast.icon in Resources */ = {isa = PBXBuildFile; fileRef = EDCC4C0472C0479C8B686908 /* IconCoast.icon */; };
+		2EF7D25DF2E54077AE4591BE /* IconBloom.icon in Resources */ = {isa = PBXBuildFile; fileRef = D33F95BD3F8B46F3B4420467 /* IconBloom.icon */; };
 		DD8080F83E508E7A537B7A84 /* Analyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E80124DBFD1085D40B67254 /* Analyzer.swift */; };
 		DFD2FBA3B81FAC19E241272F /* Diary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442CF2DB1790625BF0F500CB /* Diary.swift */; };
 		E00603D1EB61C0EA3D1BEEFE /* Dashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C441357FD024DB7CCDDF2B /* Dashboard.swift */; };
@@ -119,6 +122,9 @@
 /* Begin PBXFileReference section */
 		0463C6E0AD51016576CBD073 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4CAB7EC01A6CB044B3821A05 /* AppIcon.icon */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		C9312454937148E79E26DFA6 /* IconGarden.icon */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.iconcomposer.icon; path = IconGarden.icon; sourceTree = "<group>"; };
+		EDCC4C0472C0479C8B686908 /* IconCoast.icon */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.iconcomposer.icon; path = IconCoast.icon; sourceTree = "<group>"; };
+		D33F95BD3F8B46F3B4420467 /* IconBloom.icon */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.iconcomposer.icon; path = IconBloom.icon; sourceTree = "<group>"; };
 		08DB5A90A15BFECEC5D86475 /* HealthScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HealthScreen.swift; sourceTree = "<group>"; };
 		0AFF23B1863911A54DE34A2D /* Portions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Portions.swift; sourceTree = "<group>"; };
 		0E9F9F8A481BF5A28633C282 /* WeightHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeightHistoryTests.swift; sourceTree = "<group>"; };
@@ -319,6 +325,9 @@
 				C656868169C8DF1965BBC462 /* PrivacyInfo.xcprivacy */,
 				0463C6E0AD51016576CBD073 /* Assets.xcassets */,
 				4CAB7EC01A6CB044B3821A05 /* AppIcon.icon */,
+				C9312454937148E79E26DFA6 /* IconGarden.icon */,
+				EDCC4C0472C0479C8B686908 /* IconCoast.icon */,
+				D33F95BD3F8B46F3B4420467 /* IconBloom.icon */,
 				2A7BF5AEDB2D765A56B885A8 /* HealthModels.swift */,
 				35D1D4BDB161112A905281A7 /* HealthService.swift */,
 				D07FEC9C0CD9426CBE971BCF /* CloudSync.swift */,
@@ -491,6 +500,9 @@
 				84D7F948BC812671C28675FB /* PrivacyInfo.xcprivacy in Resources */,
 				D89D5D9EC3FAA3F043DDB65C /* Assets.xcassets in Resources */,
 				A1B76AF4FE009E30FA775382 /* AppIcon.icon in Resources */,
+				7D69BBFACA574D0CBDFF2B12 /* IconGarden.icon in Resources */,
+				ECE17D797B7D4DD4AEE7F58A /* IconCoast.icon in Resources */,
+				2EF7D25DF2E54077AE4591BE /* IconBloom.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -630,12 +642,17 @@
 		0265CE637257BB7AA09537E7 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
+					IconGarden,
+					IconCoast,
+					IconBloom,
+				);
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ainsi.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 77;
+				CURRENT_PROJECT_VERSION = 80;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
@@ -681,7 +698,7 @@
 				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 77;
+				CURRENT_PROJECT_VERSION = 80;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AnalysisWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ainsi;
@@ -704,7 +721,7 @@
 				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 77;
+				CURRENT_PROJECT_VERSION = 80;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AnalysisWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ainsi;
@@ -722,12 +739,17 @@
 		591D927801EB5EC3C2139176 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
+					IconGarden,
+					IconCoast,
+					IconBloom,
+				);
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/Ainsi.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 77;
+				CURRENT_PROJECT_VERSION = 80;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;

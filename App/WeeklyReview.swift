@@ -358,7 +358,7 @@ struct WeeklyReview: View {
                             }
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Additional").font(.title3.bold())
-                            nutrient(.fiber, title: "Fibre", color: theme.accent, text: $fiber)
+                            nutrient(.fiber, title: "Fibre", color: theme.fibre, text: $fiber)
                         }.panel()
                         Text("Targets apply from today.")
                             .font(.footnote).foregroundStyle(theme.muted)
@@ -925,11 +925,11 @@ struct WeeklyReview: View {
             } else {
                 Text("Set calories to use presets.").font(.footnote).foregroundStyle(theme.muted)
             }
-            nutrient(.protein, title: "Protein", color: theme.accent, text: $protein.value)
+            nutrient(.protein, title: "Protein", color: theme.protein, text: $protein.value)
             Divider()
-            nutrient(.fat, title: "Fat", color: Color("Fat"), text: $fat)
+            nutrient(.fat, title: "Fat", color: theme.fat, text: $fat)
             Divider()
-            nutrient(.carbs, title: "Carbs", color: Color("Carbs"), text: $carbs)
+            nutrient(.carbs, title: "Carbs", color: theme.carbs, text: $carbs)
             if !validMacros {
                 Text(perKg && proteinBasis == nil ? "Log a recent weight or switch to grams and enter a daily amount." : "Use 0–1,000 g or clear the field.")
                     .foregroundStyle(.red).font(.footnote)
