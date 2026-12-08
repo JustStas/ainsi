@@ -665,12 +665,32 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(incomplete.isSelected)
     }
 
-    func testFirstLaunchSetupIsOptionalAndStaysDismissed() {
+    private func firstLaunchApp() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-testDiary", UUID().uuidString, "-testOnboarding", "YES"]
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testOnboarding", "YES",
+                               "-testThemeDefaults", UUID().uuidString]
         app.launch()
+        XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 8))
+        return app
+    }
 
+    func testFirstLaunchSetupIsOptionalAndStaysDismissed() {
+        let app = firstLaunchApp()
+        let next = app.buttons["onboarding.continue"]
+        XCTAssertTrue(next.isHittable)
+        XCTAssertTrue(next.isEnabled)
+        XCTAssertFalse(app.buttons["settings.theme.apply"].exists)
+        XCTAssertFalse(app.buttons["onboarding.chatgpt"].exists)
+        XCTAssertEqual(app.buttons["settings.theme.background.neutral"].value as? String, "Selected")
+        let mode = app.segmentedControls["settings.theme.mode"]
+        XCTAssertTrue(mode.buttons["System"].isSelected)
+        XCTAssertTrue(mode.buttons["Dark"].isHittable)
+        XCTAssertLessThanOrEqual(mode.frame.maxY, next.frame.minY)
+        snapshot(app, "onboarding-theme")
+        tap(next)
+        XCTAssertTrue(app.buttons["onboarding.finish"].waitForExistence(timeout: 8))
+        snapshot(app, "onboarding-connections")
         tap(app.buttons["onboarding.chatgpt"])
         tap(app.navigationBars["Account"].buttons["Done"])
         tap(app.buttons["onboarding.health"])
@@ -693,9 +713,42 @@ final class AinsiUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
         XCTAssertFalse(finish.exists)
+        XCTAssertFalse(next.exists)
         tap(app.buttons["settings.open"])
         XCTAssertTrue(app.buttons["settings.account"].exists)
         XCTAssertTrue(app.buttons["settings.health"].exists)
+    }
+
+    func testFirstLaunchThemePersistsThroughSetupAndSettings() {
+        let app = firstLaunchApp()
+        let next = app.buttons["onboarding.continue"]
+        let blue = app.buttons["settings.theme.background.blue"]
+        let dark = app.segmentedControls["settings.theme.mode"].buttons["Dark"]
+        tap(blue)
+        if !dark.isHittable { app.swipeUp() }
+        tap(dark)
+        XCTAssertTrue(dark.isSelected)
+        XCTAssertTrue(next.isHittable)
+        for (name, _) in Self.appIconChoices {
+            XCTAssertTrue(appIconChoice(name, in: app).exists)
+        }
+        snapshot(app, "onboarding-theme-midnight")
+        tap(next)
+        XCTAssertTrue(app.buttons["onboarding.finish"].waitForExistence(timeout: 8))
+        snapshot(app, "onboarding-connections-midnight")
+
+        app.terminate()
+        app.launch()
+        tap(app.buttons["onboarding.back"])
+        XCTAssertTrue(blue.waitForExistence(timeout: 8))
+        XCTAssertEqual(blue.value as? String, "Selected")
+        XCTAssertTrue(dark.isSelected)
+        tap(next)
+        tap(app.buttons["onboarding.finish"])
+        openThemeEditor(in: app)
+        XCTAssertEqual(blue.value as? String, "Selected")
+        XCTAssertTrue(dark.isSelected)
+        XCTAssertFalse(app.buttons["settings.theme.apply"].isEnabled)
     }
 
     func testExistingDiaryOpensDirectlyWhenInitialSetupIsIntroduced() {
@@ -703,10 +756,11 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
 
         app.terminate()
-        app.launchArguments += ["-testOnboarding", "YES"]
+        app.launchArguments += ["-testOnboarding", "YES", "-testThemeDefaults", UUID().uuidString]
         app.launch()
 
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["onboarding.continue"].exists)
         XCTAssertFalse(app.buttons["onboarding.finish"].exists)
     }
 

@@ -291,7 +291,9 @@ struct QuantityEditingArea: UIViewRepresentable {
     @AppStorage("initialSetup", store: Ainsi.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
 
     private enum InitialSetupState: String {
-        case undetermined, inProgress, completed
+        case undetermined, theme, completed
+        // Installations that started the original setup resume at connections.
+        case connections = "inProgress"
     }
 
     private static var isTestRun: Bool {
@@ -320,7 +322,7 @@ struct QuantityEditingArea: UIViewRepresentable {
         guard Self.offersInitialSetup, !store.readFailed else { return false }
         switch initialSetup {
         case .undetermined: return !store.loadedExistingDiary
-        case .inProgress: return true
+        case .theme, .connections: return true
         case .completed: return false
         }
     }
@@ -410,25 +412,32 @@ struct QuantityEditingArea: UIViewRepresentable {
         #endif
         return Diary(widgetPublisher: { AinsiWidgetStore.publish($0) })
     }()
+
+    private var savedTheme: Binding<ThemeSelection> {
+        Binding(get: { themeSelection }, set: { selection in
+            selection.save(to: Self.themeDefaults)
+            themeSelection = selection
+        })
+    }
+
     var body: some Scene {
         WindowGroup {
             ZStack {
                 if showsInitialSetup {
-                    InitialSetupScreen { initialSetup = .completed }
-                        .disabled(initialSetup == .undetermined)
+                    if initialSetup == .connections {
+                        InitialSetupScreen(onBack: { initialSetup = .theme },
+                                           onFinish: { initialSetup = .completed })
+                    } else {
+                        ThemeGallery(appliedTheme: savedTheme) { initialSetup = .connections }
+                            .disabled(initialSetup == .undetermined)
+                    }
                 } else {
-                    Home(themeSelection: Binding(
-                        get: { themeSelection },
-                        set: { selection in
-                            selection.save(to: Self.themeDefaults)
-                            themeSelection = selection
-                        }
-                    ))
+                    Home(themeSelection: savedTheme)
                 }
             }
                 .environmentObject(store).environmentObject(health)
                 .modifier(ThemePresentation(selection: themeSelection))
-                .preferredColorScheme(themeSelection.mode.override)
+                .preferredColorScheme(showsInitialSetup && initialSetup == .theme ? nil : themeSelection.mode.override)
                 .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
                 .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
@@ -441,7 +450,7 @@ struct QuantityEditingArea: UIViewRepresentable {
                     guard !store.readFailed else { return }
                     if Self.offersInitialSetup, initialSetup == .undetermined {
                         // Setup can write a diary before the user chooses to open it.
-                        initialSetup = store.loadedExistingDiary ? .completed : .inProgress
+                        initialSetup = store.loadedExistingDiary ? .completed : .theme
                     }
                     guard !Self.isTestRun else { return }
                     await health.startAutomatically(store)

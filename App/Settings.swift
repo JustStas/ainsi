@@ -138,14 +138,16 @@ struct SettingsScreen: View {
     }
 }
 
-private struct ThemeGallery: View {
+struct ThemeGallery: View {
+    private let onContinue: (() -> Void)?
     @Binding var appliedTheme: ThemeSelection
     @State private var draft: ThemeSelection
     @State private var applying = false
     @State private var failure: String?
     @Environment(\.colorScheme) private var scheme
 
-    init(appliedTheme: Binding<ThemeSelection>) {
+    init(appliedTheme: Binding<ThemeSelection>, onContinue: (() -> Void)? = nil) {
+        self.onContinue = onContinue
         _appliedTheme = appliedTheme
         _draft = State(initialValue: appliedTheme.wrappedValue)
     }
@@ -164,19 +166,62 @@ private struct ThemeGallery: View {
 
     var body: some View {
         let palette = draft.palette(system: systemScheme)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                ThemeSample(palette: palette)
-                VStack(alignment: .leading, spacing: 12) {
+        if onContinue != nil {
+            GeometryReader { bounds in
+                editor(palette, compact: bounds.size.height < 670)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SetupAction(title: "Continue", busy: applying, action: apply)
+                    .accessibilityIdentifier("onboarding.continue")
+                    .disabled(applying)
+                    .environment(\.ainsiTheme, palette)
+            }
+            .preferredColorScheme(draft.mode.override)
+        } else {
+            editor(palette)
+                .toolbarBackground(palette.bg, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbarColorScheme(palette.heroAppearance, for: .navigationBar)
+                .navigationTitle("Theme")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden(applying)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(action: apply) {
+                            if applying { ProgressView() }
+                            else { Image(systemName: "checkmark") }
+                        }
+                        .accessibilityLabel("Apply theme")
+                        .accessibilityIdentifier("settings.theme.apply")
+                        .disabled(applying || draft == appliedTheme)
+                    }
+                }
+                .tint(palette.accent)
+        }
+    }
+
+    private func editor(_ palette: Theme, compact: Bool = false) -> some View {
+        let sectionSpacing: CGFloat = onContinue == nil ? 22 : (compact ? 10 : 16)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: sectionSpacing) {
+                if onContinue != nil {
+                    HStack {
+                        Text("Choose your theme").font(.title2.bold())
+                        Spacer()
+                        Text("1 of 2").font(.subheadline).foregroundStyle(palette.muted)
+                    }
+                }
+                ThemeSample(palette: palette, compact: compact)
+                VStack(alignment: .leading, spacing: compact ? 7 : 12) {
                     CardPair {
                         Text("Background").font(.headline)
                     } trailing: {
                         Text("\(draft.background.lightName) / \(draft.background.darkName)")
                             .font(.subheadline).foregroundStyle(palette.muted)
                     }
-                    LazyVGrid(columns: columns, spacing: 10) {
+                    LazyVGrid(columns: columns, spacing: compact ? 6 : 10) {
                         ForEach(ThemeBackground.allCases) { pair in
-                            option(pair.name, selected: draft.background == pair, palette: palette) {
+                            option(pair.name, selected: draft.background == pair, palette: palette, compact: compact) {
                                 draft.background = pair
                             } artwork: {
                                 HStack(spacing: 0) {
@@ -191,11 +236,11 @@ private struct ThemeGallery: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: compact ? 7 : 12) {
                     Text("Accents & App Icon").font(.headline)
-                    LazyVGrid(columns: columns, spacing: 10) {
+                    LazyVGrid(columns: columns, spacing: compact ? 6 : 10) {
                         ForEach(AppIconChoice.allCases) { choice in
-                            option(choice.rawValue, selected: draft.icon == choice, palette: palette) {
+                            option(choice.rawValue, selected: draft.icon == choice, palette: palette, compact: compact) {
                                 draft.icon = choice
                             } artwork: {
                                 Image(choice.previewName).resizable().scaledToFit()
@@ -206,7 +251,7 @@ private struct ThemeGallery: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: compact ? 6 : 10) {
                     Text("Appearance").font(.headline)
                     Picker("Appearance", selection: $draft.mode) {
                         ForEach(ThemeMode.allCases) { mode in Text(mode.name).tag(mode) }
@@ -216,33 +261,16 @@ private struct ThemeGallery: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.vertical, compact ? 6 : 14)
             .frame(maxWidth: 520)
             .frame(maxWidth: .infinity)
             .foregroundStyle(palette.ink)
             .environment(\.colorScheme, palette.heroAppearance)
         }
-        .background(palette.bg)
-        .toolbarBackground(palette.bg, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(palette.heroAppearance, for: .navigationBar)
-        .navigationTitle("Theme")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(palette.accent)
+        .clipped()
+        .background(palette.bg.ignoresSafeArea())
         .disabled(applying)
         .interactiveDismissDisabled(applying)
-        .navigationBarBackButtonHidden(applying)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(action: apply) {
-                    if applying { ProgressView() }
-                    else { Image(systemName: "checkmark") }
-                }
-                .accessibilityLabel("Apply theme")
-                .accessibilityIdentifier("settings.theme.apply")
-                .disabled(applying || draft == appliedTheme)
-            }
-        }
         .alert("Couldn’t change the app icon", isPresented: Binding(
             get: { failure != nil }, set: { if !$0 { failure = nil } }
         )) {
@@ -252,7 +280,7 @@ private struct ThemeGallery: View {
         }
     }
 
-    private func option<Artwork: View>(_ name: String, selected: Bool, palette: Theme,
+    private func option<Artwork: View>(_ name: String, selected: Bool, palette: Theme, compact: Bool,
                                        action: @escaping () -> Void, @ViewBuilder artwork: () -> Artwork) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
@@ -270,7 +298,7 @@ private struct ThemeGallery: View {
                 Text(name).font(.caption.weight(.medium))
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
+            .padding(.vertical, compact ? 5 : 9)
             .background(palette.panel, in: RoundedRectangle(cornerRadius: 16))
             .overlay {
                 if selected {
@@ -286,10 +314,11 @@ private struct ThemeGallery: View {
     }
 
     private func apply() {
-        guard !applying, draft != appliedTheme else { return }
+        guard !applying else { return }
         let requested = draft
         guard requested.icon != .current else {
             appliedTheme = requested
+            onContinue?()
             return
         }
         applying = true
@@ -299,6 +328,7 @@ private struct ThemeGallery: View {
                 let actual = AppIconChoice.current
                 if actual == requested.icon {
                     appliedTheme = requested
+                    onContinue?()
                 } else {
                     draft.icon = actual
                     appliedTheme.icon = actual
@@ -314,6 +344,7 @@ private struct ThemeGallery: View {
 
 private struct ThemeSample: View {
     let palette: Theme
+    let compact: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -329,7 +360,7 @@ private struct ThemeSample: View {
             }
         }
         .foregroundStyle(palette.heroInk)
-        .padding(16)
+        .padding(compact ? 12 : 16)
         .background(LinearGradient(colors: [palette.hero, palette.heroEnd],
                                    startPoint: .topLeading, endPoint: .bottomTrailing), in: Theme.panelShape)
         .overlay { Theme.panelShape.strokeBorder(palette.cardOutline) }

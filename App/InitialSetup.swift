@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct InitialSetupScreen: View {
+    let onBack: () -> Void
     let onFinish: () -> Void
 
     @Environment(\.ainsiTheme) private var theme
@@ -16,6 +17,16 @@ struct InitialSetupScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    Button(action: onBack) {
+                        Label("Theme", systemImage: "chevron.left")
+                            .frame(minHeight: 44)
+                    }
+                    .foregroundStyle(theme.accent)
+                    .accessibilityIdentifier("onboarding.back")
+                    Spacer()
+                    Text("2 of 2").font(.subheadline).foregroundStyle(theme.muted)
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Set up Ainsi")
                         .font(.largeTitle.bold())
@@ -38,24 +49,14 @@ struct InitialSetupScreen: View {
             }
             .frame(maxWidth: 520, alignment: .leading)
             .padding(.horizontal, 20)
-            .padding(.vertical, 24)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
-        .safeAreaInset(edge: .bottom) {
-            Button(action: onFinish) {
-                Text("Open diary")
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .ainsiActionStyle(prominent: true)
-            .accessibilityIdentifier("onboarding.finish")
-            .frame(maxWidth: 520)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(theme.bg)
+        .clipped()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SetupAction(title: "Open diary", action: onFinish)
+                .accessibilityIdentifier("onboarding.finish")
         }
         .foregroundStyle(theme.ink)
         .background(theme.bg.ignoresSafeArea())
@@ -84,5 +85,31 @@ struct InitialSetupScreen: View {
             .accessibilityIdentifier(identifier)
         }
         .panel()
+    }
+}
+
+struct SetupAction: View {
+    let title: LocalizedStringKey
+    var busy = false
+    let action: () -> Void
+    @Environment(\.ainsiTheme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .opacity(busy ? 0 : 1)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .overlay { if busy { ProgressView().tint(theme.bg) } }
+                .foregroundStyle(theme.bg)
+                .background(theme.accent, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 520)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(theme.bg.ignoresSafeArea(edges: .bottom))
     }
 }

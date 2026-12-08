@@ -10,7 +10,7 @@
 
 1. Откройте `Ainsi.xcodeproj` в Xcode.
 2. Выберите схему **Ainsi** и симулятор iPhone, затем нажмите **⌘R**.
-3. На экране **Set up Ainsi** нажмите **Open diary**. Для ручного ввода не нужны аккаунт, ключ API или отдельный сервер.
+3. На экране **Choose your theme** выберите оформление или оставьте стандартное и нажмите **Continue**. На следующем шаге можно подключить ChatGPT и Apple Health или сразу нажать **Open diary**. Для ручного ввода не нужны аккаунт, ключ API или отдельный сервер.
 
 Для запуска на своём iPhone выберите свою команду в **Signing & Capabilities** и задайте уникальные Bundle ID приложения и виджета. Настройте общую App Group для обеих целей и замените её идентификатор в [AinsiDaySnapshot.swift](App/AinsiDaySnapshot.swift). Для синхронизации настройте свой контейнер CloudKit и укажите его в [CloudTransport.swift](App/CloudTransport.swift).
 
