@@ -4,3 +4,21 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 *.xcresult/
+
+# Local credentials and Apple signing material
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+Secrets.xcconfig
+*.local.xcconfig
+
+# Personal diary files and network captures
+diary.json
+*.har
+*.trace
