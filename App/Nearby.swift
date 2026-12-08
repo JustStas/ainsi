@@ -149,7 +149,7 @@ private final class PlaceSearch: NSObject, ObservableObject, @preconcurrency CLL
 }
 
 struct Nearby: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     var enterManually: () -> Void
     var select: (Venue) -> Void
@@ -167,14 +167,14 @@ struct Nearby: View {
                             Image(systemName: "mappin.slash").font(.title).foregroundStyle(theme.accent)
                             Text(message).multilineTextAlignment(.center)
                             Button("Enter manually") { enterManually(); dismiss() }
-                                .ritmActionStyle(prominent: true).accessibilityIdentifier("nearby.manual")
+                                .ainsiActionStyle(prominent: true).accessibilityIdentifier("nearby.manual")
                             if search.recovery == .retry {
                                 Button("Try again", action: search.start)
-                                    .ritmActionStyle().accessibilityIdentifier("nearby.retry")
+                                    .ainsiActionStyle().accessibilityIdentifier("nearby.retry")
                             } else if search.recovery == .settings {
                                 Button("Open Settings") {
                                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                                }.ritmActionStyle().accessibilityIdentifier("nearby.settings")
+                                }.ainsiActionStyle().accessibilityIdentifier("nearby.settings")
                             }
                         }.frame(maxWidth: .infinity).padding(.vertical, MainTabLayout.gap)
                     }

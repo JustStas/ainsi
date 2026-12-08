@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct SettingsScreen: View {
-    @Binding var selection: RitmTheme
-    @Environment(\.ritmTheme) private var theme
+    @Binding var selection: AinsiTheme
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: Diary
     @EnvironmentObject private var health: HealthService
@@ -47,7 +47,7 @@ struct SettingsScreen: View {
                 .listRowBackground(theme.panel)
             }
 
-            Section("Food analysis") {
+            Section {
                 Button { detail = .country } label: {
                     row("Preferred country", icon: "globe", value: RegionPicker.name(country))
                 }
@@ -57,6 +57,14 @@ struct SettingsScreen: View {
                 BarcodeAnalysisPreference(showsPanel: false)
                     .foregroundStyle(theme.ink)
                     .listRowBackground(theme.panel)
+            } header: {
+                Text("Food analysis")
+            } footer: {
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                   let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                    Text(verbatim: "Ainsi \(version) (\(build))")
+                        .accessibilityIdentifier("settings.version")
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -98,14 +106,14 @@ struct SettingsScreen: View {
 }
 
 private struct ThemeGallery: View {
-    @Binding private var appliedTheme: RitmTheme
-    @State private var previewTheme: RitmTheme
-    @Environment(\.ritmTheme) private var theme
+    @Binding private var appliedTheme: AinsiTheme
+    @State private var previewTheme: AinsiTheme
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let options = RitmTheme.allCases
+    private let options = AinsiTheme.allCases
 
-    init(appliedTheme: Binding<RitmTheme>) {
+    init(appliedTheme: Binding<AinsiTheme>) {
         _appliedTheme = appliedTheme
         _previewTheme = State(initialValue: appliedTheme.wrappedValue)
     }

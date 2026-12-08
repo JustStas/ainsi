@@ -77,7 +77,7 @@ struct BarcodeStore {
         guard FoodDraft(product).food != nil else { throw CocoaError(.fileWriteUnknown) }
         try prepareDirectory()
         try JSONEncoder().encode(product).write(to: url, options: [.atomic, .completeFileProtection])
-        NotificationCenter.default.post(name: .init("RitmSidecarChanged"), object: directory)
+        NotificationCenter.default.post(name: .init("AinsiSidecarChanged"), object: directory)
     }
 
     private func prepareDirectory() throws {

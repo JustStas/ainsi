@@ -21,18 +21,18 @@ enum HealthWritePermission {
     func writePermission(for metric: HealthMetric) -> HealthWritePermission
     func changes(for metrics: Set<HealthMetric>) -> AsyncStream<Void>
     func readSamples(for metrics: Set<HealthMetric>, from start: Date, through end: Date) async throws -> [HealthSample]
-    func readRitmSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample]
+    func readAinsiSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample]
     func write(_ write: HealthWrite) async throws
 }
 
 extension HealthBackend {
-    func readRitmSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample] {
+    func readAinsiSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample] {
         try await readSamples(for: metrics, from: .distantPast, through: end)
     }
 }
 
 private extension HealthSample {
-    var hasRitmIdentity: Bool {
+    var hasAinsiIdentity: Bool {
         guard let syncID, let syncVersion, syncVersion > 0, syncVersion < Int.max,
               metric.accepts(value) else { return false }
         let parts = syncID.split(separator: ".", omittingEmptySubsequences: false)
@@ -182,7 +182,7 @@ private extension HealthSample {
                 if let base = write.remoteBaseVersion {
                     guard settings.shareDayLabels else { continue }
                     if remoteEnergy == nil {
-                        remoteEnergy = try await backend.readRitmSamples(for: [.energy], through: .now)
+                        remoteEnergy = try await backend.readAinsiSamples(for: [.energy], through: .now)
                     }
                     guard diary.healthSettings == settings, diary.isCurrentHealthWrite(write) else { continue }
                     // Never restore a deleted meal or send stale quantities just to change its label.
@@ -206,7 +206,7 @@ private extension HealthSample {
                     outbound = HealthWrite(id: write.id, metric: .energy, value: latest.value, date: latest.date,
                                            version: max(version + 1, write.version), meal: meal)
                 }
-                if !settings.syncRitm || write.metric != .energy { outbound.meal = nil }
+                if !settings.syncAinsi || write.metric != .energy { outbound.meal = nil }
                 if !settings.shareDayLabels { outbound.meal?.decision = nil }
                 try await backend.write(outbound)
                 acknowledged.append(write)
@@ -243,25 +243,25 @@ private extension HealthSample {
             } catch {
                 readFailed = true
             }
-            if diary.healthSettings.enabled && diary.healthSettings.syncRitm && !requestingPermissions {
+            if diary.healthSettings.enabled && diary.healthSettings.syncAinsi && !requestingPermissions {
                 guard readMetrics(diary.healthSettings) == metrics else {
                     needsSync = true
                     return
                 }
                 do {
-                    let history = try await backend.readRitmSamples(for: metrics, through: now)
+                    let history = try await backend.readAinsiSamples(for: metrics, through: now)
                     let current = diary.healthSettings
                     guard current.enabled, !requestingPermissions else { return }
-                    guard current.syncRitm, readMetrics(current) == metrics else {
+                    guard current.syncAinsi, readMetrics(current) == metrics else {
                         needsSync = true
                         return
                     }
                     let source = backend.ownSourceID
                     let own = history.filter {
                         $0.sourceID == source && metrics.contains($0.metric) && $0.date <= now &&
-                        $0.date.timeIntervalSinceReferenceDate.isFinite && $0.hasRitmIdentity
+                        $0.date.timeIntervalSinceReferenceDate.isFinite && $0.hasAinsiIdentity
                     }
-                    if !diary.applyRitmSnapshot(own, at: now) { cacheFailed = true }
+                    if !diary.applyAinsiSnapshot(own, at: now) { cacheFailed = true }
                 } catch {
                     readFailed = true
                 }
@@ -340,7 +340,7 @@ private extension HealthSample {
         return try await samples(for: metrics, matching: predicate, withIdentity: false)
     }
 
-    func readRitmSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample] {
+    func readAinsiSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample] {
         let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
             HKQuery.predicateForObjects(from: HKSource.default()),
             HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier),
@@ -365,7 +365,7 @@ private extension HealthSample {
                 guard withIdentity, source.bundleIdentifier == ownSourceID, let metadata = sample.metadata else { return item }
                 item.syncID = metadata[HKMetadataKeySyncIdentifier] as? String
                 item.syncVersion = metadata[HKMetadataKeySyncVersion] as? Int
-                if metric == .energy, item.hasRitmIdentity, let json = metadata[Self.mealKey] as? String,
+                if metric == .energy, item.hasAinsiIdentity, let json = metadata[Self.mealKey] as? String,
                    json.utf8.count <= HealthMeal.metadataLimit {
                     item.meal = try? JSONDecoder().decode(HealthMeal.self, from: Data(json.utf8))
                 }

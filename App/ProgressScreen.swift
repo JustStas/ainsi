@@ -18,7 +18,7 @@ private func parseWeight(_ text: String) -> Double? {
 }
 
 struct ProgressScreen: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @State private var range = WeightHistory.Range.month
     let day: String
@@ -34,7 +34,7 @@ struct ProgressScreen: View {
             } trailing: {
                 if day != today || store.weights[day] != nil {
                     Button(store.isHealthWeight(day) ? "View weight" : (store.localWeights[day] == nil ? "Log weight" : "Edit weight"), action: onEdit)
-                        .font(.subheadline.weight(.semibold)).ritmActionStyle().frame(minHeight: 44)
+                        .font(.subheadline.weight(.semibold)).ainsiActionStyle().frame(minHeight: 44)
                         .accessibilityIdentifier("weight.add")
                 }
             }
@@ -96,7 +96,7 @@ struct ProgressScreen: View {
 }
 
 private struct WeightGraph: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let history: WeightHistory
     let goalWeight: Double?
     let end: Date
@@ -201,7 +201,7 @@ private struct WeightGraph: View {
 }
 
 struct WeightEditor: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize

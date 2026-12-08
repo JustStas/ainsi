@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "6FC7D51EBE31E0BE43C9A8A9"
-               BuildableName = "Ritm.app"
-               BlueprintName = "Ritm"
-               ReferencedContainer = "container:Ritm.xcodeproj">
+               BuildableName = "Ainsi.app"
+               BlueprintName = "Ainsi"
+               ReferencedContainer = "container:Ainsi.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -31,9 +31,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "6FC7D51EBE31E0BE43C9A8A9"
-            BuildableName = "Ritm.app"
-            BlueprintName = "Ritm"
-            ReferencedContainer = "container:Ritm.xcodeproj">
+            BuildableName = "Ainsi.app"
+            BlueprintName = "Ainsi"
+            ReferencedContainer = "container:Ainsi.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -42,9 +42,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "60943E512B82BC15ACA74427"
-               BuildableName = "RitmTests.xctest"
-               BlueprintName = "RitmTests"
-               ReferencedContainer = "container:Ritm.xcodeproj">
+               BuildableName = "AinsiTests.xctest"
+               BlueprintName = "AinsiTests"
+               ReferencedContainer = "container:Ainsi.xcodeproj">
             </BuildableReference>
          </TestableReference>
          <TestableReference
@@ -52,9 +52,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "393F7F10E1B1A22D90A9CDF5"
-               BuildableName = "RitmUITests.xctest"
-               BlueprintName = "RitmUITests"
-               ReferencedContainer = "container:Ritm.xcodeproj">
+               BuildableName = "AinsiUITests.xctest"
+               BlueprintName = "AinsiUITests"
+               ReferencedContainer = "container:Ainsi.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -74,9 +74,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "6FC7D51EBE31E0BE43C9A8A9"
-            BuildableName = "Ritm.app"
-            BlueprintName = "Ritm"
-            ReferencedContainer = "container:Ritm.xcodeproj">
+            BuildableName = "Ainsi.app"
+            BlueprintName = "Ainsi"
+            ReferencedContainer = "container:Ainsi.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -91,9 +91,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "6FC7D51EBE31E0BE43C9A8A9"
-            BuildableName = "Ritm.app"
-            BlueprintName = "Ritm"
-            ReferencedContainer = "container:Ritm.xcodeproj">
+            BuildableName = "Ainsi.app"
+            BlueprintName = "Ainsi"
+            ReferencedContainer = "container:Ainsi.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

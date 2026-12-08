@@ -66,17 +66,18 @@ struct HealthSettings: Codable, Equatable {
         return sources.first { $0.id == nutritionSourceID }?.id
     }
 
+    // Keep the original Codable key for existing Health sync consent.
     private var ritmDevices: Bool?
     // Older consent explicitly kept day labels on-device.
     private var labelsOptIn: Bool?
     var shareDayLabels: Bool {
-        get { syncRitm && labelsOptIn == true }
-        set { labelsOptIn = newValue && syncRitm ? true : nil }
+        get { syncAinsi && labelsOptIn == true }
+        set { labelsOptIn = newValue && syncAinsi ? true : nil }
     }
-    var syncRitm: Bool {
+    var syncAinsi: Bool {
         get { ritmDevices == true }
         set {
-            if !newValue || !syncRitm { labelsOptIn = newValue ? true : nil }
+            if !newValue || !syncAinsi { labelsOptIn = newValue ? true : nil }
             ritmDevices = newValue ? true : nil
         }
     }
@@ -116,7 +117,7 @@ struct HealthWrite: Codable, Equatable, Identifiable {
     let date: Date
     let version: Int
     var meal: HealthMeal?
-    // Only used for a status edit on a meal authored by another Ritm phone.
+    // Only used for a status edit on a meal authored by another Ainsi phone.
     var remoteBaseVersion: Int?
     // Weight IDs are shared by date. An offline deletion must stop at the
     // version this device actually authored, even if its clock is ahead.
@@ -208,7 +209,7 @@ struct HealthState: Codable, Equatable {
     mutating func reconnect() { offlineSnapshot = nil }
 
     var deviceMeals: [String: [Food]] {
-        guard displaysData, settings.syncRitm, settings.readNutrition else { return [:] }
+        guard displaysData, settings.syncAinsi, settings.readNutrition else { return [:] }
         var byID = [UUID: [HealthMetric: HealthSample]]()
         for sample in deviceSamples ?? [] where sample.metric != .weight {
             guard let key = sample.syncID else { continue }
@@ -243,7 +244,7 @@ struct HealthState: Codable, Equatable {
     }
 
     mutating func replaceDeviceSamples(_ incoming: [HealthSample], at date: Date) {
-        guard settings.syncRitm, settings.enabled, deviceSnapshotDate.map({ $0 <= date }) ?? true else { return }
+        guard settings.syncAinsi, settings.enabled, deviceSnapshotDate.map({ $0 <= date }) ?? true else { return }
         let normalized = HealthSample.normalized(incoming)
         // Even locally authored meals can carry a newer day label from a peer.
         latestVersion = max(latestVersion, normalized.compactMap(\.syncVersion).filter { $0 < Int.max / 2 }.max() ?? 0)
@@ -291,7 +292,7 @@ struct HealthState: Codable, Equatable {
             let day = Day.key(sample.date)
             if days[day] == nil { days[day] = sample }
         }
-        if settings.syncRitm {
+        if settings.syncAinsi {
             for sample in deviceSamples ?? [] where sample.metric == .weight {
                 guard let key = sample.syncID else { continue }
                 let day = String(key.dropFirst("weight.".count))
@@ -314,7 +315,7 @@ struct HealthState: Codable, Equatable {
                 if metric.accepts(portionValue) { value = portionValue }
             }
             var meal: HealthMeal?
-            if settings.syncRitm && metric == .energy && value != nil {
+            if settings.syncAinsi && metric == .energy && value != nil {
                 meal = HealthMeal(food, day: day)
                 meal?.fieldVersions = fields
                 meal?.decision = settings.shareDayLabels ? decision : nil

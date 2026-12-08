@@ -14,14 +14,14 @@ private func reviewDecision(_ decision: WeeklyReviewDecision) -> String {
 }
 
 struct ReviewReminder: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let today: String
     @State private var reviewing = false
 
     var body: some View {
         Button("Review") { reviewing = true }
             .font(.subheadline.bold()).controlSize(.large)
-            .ritmActionStyle(prominent: true)
+            .ainsiActionStyle(prominent: true)
             .accessibilityHint("Weekly review due")
             .accessibilityIdentifier("weekly.open")
         .sheet(isPresented: $reviewing) {
@@ -33,7 +33,7 @@ struct ReviewReminder: View {
 }
 
 struct ProgrammeCard: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @State private var editing = false
     let today: String
@@ -47,7 +47,7 @@ struct ProgrammeCard: View {
             } trailing: {
                 Button("Edit") { editing = true }
                     .font(.subheadline.weight(.semibold))
-                    .ritmActionStyle()
+                    .ainsiActionStyle()
                     .accessibilityIdentifier("goal.edit")
             }
             if let calories = summary.calories {
@@ -166,7 +166,7 @@ private struct ReviewDismissalProtection: ViewModifier {
 }
 
 struct WeeklyReview: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
     @State private var proposal: WeeklyProposal?
@@ -833,12 +833,12 @@ struct WeeklyReview: View {
                 Button { finish(.keep) } label: {
                     Text("Keep current").frame(maxWidth: .infinity)
                 }
-                .ritmActionStyle()
+                .ainsiActionStyle()
                 .accessibilityIdentifier("weekly.keep")
                 Button { finish(.apply) } label: {
                     Text("Apply targets").frame(maxWidth: .infinity)
                 }
-                .ritmActionStyle(prominent: true)
+                .ainsiActionStyle(prominent: true)
                 .disabled(!validCalories || !validMacros || proposal == nil || !validSettings || !hasChanges)
                 .accessibilityIdentifier("weekly.apply")
             }
@@ -920,7 +920,7 @@ struct WeeklyReview: View {
                     editingField = nil
                     savedBasis = idea.basis
                     protein = ProteinTargetInput(grams: idea.protein)
-                }.font(.subheadline.bold()).ritmActionStyle().disabled(locked.contains(.protein))
+                }.font(.subheadline.bold()).ainsiActionStyle().disabled(locked.contains(.protein))
                 Text("Set calories to use presets.").font(.footnote).foregroundStyle(theme.muted)
             } else {
                 Text("Set calories to use presets.").font(.footnote).foregroundStyle(theme.muted)
@@ -1301,7 +1301,7 @@ struct WeeklyReview: View {
 
 /// Keep reference marks independent of target selection, editing and macro locks.
 private struct GuidedSlider: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Binding var value: Double
     let maximum: Double
     let guide: NutrientGuide

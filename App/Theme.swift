@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum RitmTheme: String, CaseIterable, Identifiable {
+enum AinsiTheme: String, CaseIterable, Identifiable {
     case emerald
     case graphite
     case sage
@@ -160,7 +160,7 @@ struct Theme {
 }
 
 extension EnvironmentValues {
-    @Entry var ritmTheme: Theme = RitmTheme.defaultTheme.palette
+    @Entry var ainsiTheme: Theme = AinsiTheme.defaultTheme.palette
 }
 
 private extension Color {

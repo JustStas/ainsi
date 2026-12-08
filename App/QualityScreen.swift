@@ -4,7 +4,7 @@ import Charts
 extension QualityRow {
     func colour(in theme: Theme) -> Color {
         switch status {
-        case .met, .within: Color("RitmAccent")
+        case .met, .within: Color("AinsiAccent")
         case .high, .low, .limit: Color("Fat")
         default: theme.muted
         }
@@ -47,7 +47,7 @@ private extension QualityReport.Contribution {
 }
 
 struct QualityFoodDetails: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let food: Food
     var body: some View {
         DisclosureGroup("Diet quality") {
@@ -67,7 +67,7 @@ struct QualityFoodDetails: View {
 }
 
 struct QualityScreen: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var scoreSize = 46
@@ -368,7 +368,7 @@ struct QualityScreen: View {
 }
 
 private struct QualityMeals: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     let title: String
     let metric: QualityMetric?

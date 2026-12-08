@@ -1,5 +1,5 @@
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 final class QualityTests: XCTestCase {
     private func meal() -> Food {
@@ -335,10 +335,10 @@ extension QualityTests {
         metadata.fieldVersions = ["fiber": 2]
         var health = HealthState()
         health.settings.enabled = true
-        health.settings.syncRitm = true
+        health.settings.syncAinsi = true
         func sample(_ metric: HealthMetric, _ value: Double, _ version: Int) -> HealthSample {
             HealthSample(id: UUID(), metric: metric, value: value, date: Day.date(key),
-                         sourceID: "ritm", sourceName: "Ritm", syncID: "food.\(food.id.uuidString).\(metric.rawValue)",
+                         sourceID: "ainsi", sourceName: "Ainsi", syncID: "food.\(food.id.uuidString).\(metric.rawValue)",
                          syncVersion: version, meal: metric == .energy ? metadata : nil)
         }
         let energy = sample(.energy, 2000, 3)

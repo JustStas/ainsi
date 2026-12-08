@@ -3,7 +3,7 @@ import SwiftUI
 struct InitialSetupScreen: View {
     let onFinish: () -> Void
 
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var health: HealthService
     @ObservedObject private var auth = Auth.shared
     @State private var connection: Connection?
@@ -49,7 +49,7 @@ struct InitialSetupScreen: View {
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .ritmActionStyle(prominent: true)
+            .ainsiActionStyle(prominent: true)
             .accessibilityIdentifier("onboarding.finish")
             .frame(maxWidth: 520)
             .padding(.horizontal, 20)
@@ -80,7 +80,7 @@ struct InitialSetupScreen: View {
                     .multilineTextAlignment(.center)
                     .frame(minHeight: 44)
             }
-            .ritmActionStyle()
+            .ainsiActionStyle()
             .accessibilityIdentifier(identifier)
         }
         .panel()

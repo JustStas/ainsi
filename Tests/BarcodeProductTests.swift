@@ -1,5 +1,5 @@
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 final class BarcodeProductTests: XCTestCase {
     private let code = "5010029000016"

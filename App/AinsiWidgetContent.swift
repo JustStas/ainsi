@@ -1,8 +1,8 @@
 import SwiftUI
 
-struct RitmWidgetContent: View {
+struct AinsiWidgetContent: View {
     enum Layout { case calories, macros, summary }
-    let day: RitmDaySnapshot
+    let day: AinsiDaySnapshot
     let layout: Layout
 
     var body: some View {

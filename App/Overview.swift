@@ -185,7 +185,7 @@ struct NutritionWeek {
 
 struct OverviewScreen: View {
     @EnvironmentObject private var store: Diary
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @State private var weightEntry: WeightEntry?
     let today: Date
     @Binding var selectedDate: Date
@@ -301,7 +301,7 @@ struct CardPair<Leading: View, Trailing: View>: View {
 
 struct MealBudgetPreview: View {
     @EnvironmentObject private var store: Diary
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let day: String
     let foods: [Food]
 
@@ -382,7 +382,7 @@ struct LabelNutrientRow: View {
 }
 
 struct DayNutritionCard: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let nutrition: DayNutrition
     let target: Int?
     let macroTargets: MacroTargets?
@@ -603,7 +603,7 @@ struct DayNutritionCard: View {
 }
 
 private struct WeekNutritionCard: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let week: NutritionWeek
     let title: String
     @Environment(\.dynamicTypeSize) private var typeSize

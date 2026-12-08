@@ -125,7 +125,7 @@ private extension Food {
 }
 
 struct FavouriteButton: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let food: Food
     var compact = false
     var identifier: String? = nil
@@ -153,7 +153,7 @@ struct FavouriteButton: View {
 // MARK: - Recent foods and favorites
 
 struct RecentFoodsSheet: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let day: String
     let onLoggedDay: ((String) -> Void)?
     let onSaved: () -> Void
@@ -220,7 +220,7 @@ struct RecentFoodsSheet: View {
                                 searching = false
                                 manual = true
                             }
-                            .ritmActionStyle().accessibilityIdentifier("recent.manual")
+                            .ainsiActionStyle().accessibilityIdentifier("recent.manual")
                             .frame(maxWidth: .infinity)
                         }
                         emptyState
@@ -253,7 +253,7 @@ struct RecentFoodsSheet: View {
                             Text(shortDate + (total.complete ? " · " + FoodDraft.format(total.value.rounded()) + " kcal" : ""))
                                 .font(.caption)
                         }.frame(maxWidth: .infinity, minHeight: 32)
-                    }.ritmActionStyle(prominent: true).controlSize(.large)
+                    }.ainsiActionStyle(prominent: true).controlSize(.large)
                         .accessibilityIdentifier("recent.review")
                         .padding().background(theme.bg)
                 }

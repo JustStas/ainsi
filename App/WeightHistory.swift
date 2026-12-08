@@ -335,7 +335,7 @@ private struct ForecastTouchSurface: UIViewRepresentable {
 }
 
 struct WeightForecastView<GoalField: View>: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let today: String
     let weight: Double?
     let maintenance: Double?

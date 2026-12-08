@@ -58,6 +58,7 @@ struct Food: Codable, Identifiable, Equatable {
     var publishedQuality: [String: Double]?
     var plantFoods: [String]?
     var productIngredients: String?
+    // Keep the original Codable key for saved diaries and synced entries.
     var fromRitmDevice: Bool?
 
     var sourceLink: URL? {
@@ -193,7 +194,7 @@ enum DayLogStatus: String, Codable {
             for item in local {
                 health?.recordFood(item, day: day, decision: change)
             }
-            // A remote-only day can carry the label on its actual Ritm energy sample.
+            // A remote-only day can carry the label on its actual Ainsi energy sample.
             if local.isEmpty { health?.recordRemoteDecision(change, day: day) }
         }
 
@@ -241,7 +242,7 @@ enum DayLogStatus: String, Codable {
     }
 
     private let url: URL
-    private let widgetPublisher: ((RitmDaySnapshot) -> Void)?
+    private let widgetPublisher: ((AinsiDaySnapshot) -> Void)?
     @Published private(set) var readFailed = false
     private enum Deletion {
         case entry(Food, day: String, index: Int, decision: HealthDayDecision?, status: DayLogStatus?)
@@ -393,7 +394,7 @@ enum DayLogStatus: String, Codable {
 
     func logStatus(_ day: String) -> DayLogStatus { state.logStatus(day, hasFood: hasFood(day)) }
 
-    func widgetSnapshot(for date: Date) -> RitmDaySnapshot {
+    func widgetSnapshot(for date: Date) -> AinsiDaySnapshot {
         let day = Day.key(date)
         let nutrition = DayNutrition(date: date, foods: effectiveFoods(day), status: logStatus(day))
         let kcal = nutrition.overviewAmount(\.kcal, isToday: true)
@@ -401,7 +402,7 @@ enum DayLogStatus: String, Codable {
         let fat = nutrition.overviewAmount(\.fat, isToday: true)
         let carbs = nutrition.overviewAmount(\.carbs, isToday: true)
         let amounts = ["kcal": kcal, "protein": protein, "fat": fat, "carbs": carbs]
-        return RitmDaySnapshot(
+        return AinsiDaySnapshot(
             day: day, kcal: kcal.value, target: targets(on: day)?.calories.map(Double.init),
             protein: protein.value, fat: fat.value, carbs: carbs.value,
             partial: Set(amounts.filter { $0.value.isPartial }.keys)
@@ -416,7 +417,7 @@ enum DayLogStatus: String, Codable {
     private(set) var loadedExistingDiary = false
 
     init(url: URL = URL.documentsDirectory.appendingPathComponent("diary.json"),
-         widgetPublisher: ((RitmDaySnapshot) -> Void)? = nil) {
+         widgetPublisher: ((AinsiDaySnapshot) -> Void)? = nil) {
         self.url = url
         self.widgetPublisher = widgetPublisher
         loadDiary(initial: true)
@@ -851,12 +852,12 @@ enum DayLogStatus: String, Codable {
             health.settings = value
             if value.enabled { health.reconnect() }
             if !value.shareDayLabels { health.forgetRemoteChanges() }
-            if !value.syncRitm {
+            if !value.syncAinsi {
                 health.deviceSamples = nil
                 health.deviceSnapshotDate = nil
             }
             let exportChanged = !oldSettings.enabled || !oldSettings.writeNutrition ||
-                oldSettings.syncRitm != value.syncRitm || oldSettings.shareDayLabels != value.shareDayLabels
+                oldSettings.syncAinsi != value.syncAinsi || oldSettings.shareDayLabels != value.shareDayLabels
             if value.enabled, value.writeNutrition, exportChanged {
                 for (day, meals) in next.meals {
                     if next.dayDecisions?[day] == nil, let status = next.dayExceptions?[day] {
@@ -877,9 +878,9 @@ enum DayLogStatus: String, Codable {
     }
 
     @discardableResult
-    func applyRitmSnapshot(_ samples: [HealthSample], at date: Date) -> Bool {
+    func applyAinsiSnapshot(_ samples: [HealthSample], at date: Date) -> Bool {
         update { next in
-            guard var health = next.health, health.settings.enabled, health.settings.syncRitm else { return }
+            guard var health = next.health, health.settings.enabled, health.settings.syncAinsi else { return }
             guard health.deviceSnapshotDate.map({ $0 <= date }) ?? true else { return }
             let priorDays = health.deviceMeals
             let local = Set(next.meals.values.joined().map { "food." + $0.id.uuidString + ".energy" })

@@ -1,5 +1,5 @@
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 final class MenuTests: XCTestCase {
     @MainActor func testStreamResumesAfterGrantEndsWithoutLosingPartialText() async throws {

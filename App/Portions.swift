@@ -94,7 +94,7 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
 }
 
 struct IngredientBreakdown: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let ingredients: [FoodIngredient]
     let multiplier: Double
 

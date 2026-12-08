@@ -4,7 +4,7 @@ import Vision
 import VisionKit
 
 struct BarcodeScannerSheet: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let onCode: (String) -> Void
 
     private enum Camera { case checking, scanning, denied, unavailable }
@@ -40,7 +40,7 @@ struct BarcodeScannerSheet: View {
                             Text("Look up product").font(.headline)
                                 .frame(maxWidth: .infinity, minHeight: 28)
                         }
-                        .ritmActionStyle(prominent: true)
+                        .ainsiActionStyle(prominent: true)
                         .controlSize(.large)
                         .disabled(BarcodeCode.validated(digits) == nil || finished)
                         .accessibilityIdentifier("barcode.lookup")
@@ -90,7 +90,7 @@ struct BarcodeScannerSheet: View {
         case .scanning:
             if enteringCode {
                 Button("Resume scanning", systemImage: "barcode.viewfinder") { enteringCode = false }
-                    .ritmActionStyle()
+                    .ainsiActionStyle()
             } else if scenePhase == .active && !finished {
                 LiveBarcodeCamera(onCode: { code in
                     guard !enteringCode, scenePhase == .active else { return }
@@ -110,7 +110,7 @@ struct BarcodeScannerSheet: View {
                         .font(.subheadline).foregroundStyle(theme.muted)
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }.ritmActionStyle()
+                    }.ainsiActionStyle()
                 }
             }
         }
@@ -180,7 +180,7 @@ private struct LiveBarcodeCamera: UIViewControllerRepresentable {
 
 
 struct BarcodeAnalysisPreference: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @AppStorage("barcodeAutoFill") private var autoFill: Bool?
     var showsPanel = true
 

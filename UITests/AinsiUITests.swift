@@ -1,6 +1,6 @@
 import XCTest
 
-final class RitmUITests: XCTestCase {
+final class AinsiUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -708,6 +708,17 @@ final class RitmUITests: XCTestCase {
 
         XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["onboarding.finish"].exists)
+    }
+
+    func testSettingsShowsAppVersionAndBuild() {
+        let app = launch()
+        tap(app.buttons["settings.open"])
+        let version = app.staticTexts["settings.version"]
+        for _ in 0..<3 where !version.isHittable { app.swipeUp() }
+        XCTAssertTrue(version.isHittable)
+        XCTAssertNotNil(version.label.range(of: #"^Ainsi [0-9]+(\.[0-9]+)+ \([0-9]+\)$"#,
+                                            options: .regularExpression))
+        snapshot(app, "settings-version")
     }
 
     func testHealthSettingsAreOptIn() {
@@ -1592,7 +1603,7 @@ final class RitmUITests: XCTestCase {
 
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testEditNutritionForSelectedPortionFromReviewCard() {
         continueAfterFailure = false
         let app = layoutApp(["testCorrection"])
@@ -1974,7 +1985,7 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testStartWithZeroAndUseWeeklySuggestion() {
         let app = launch()
         let energy = app.staticTexts["overview.today.energy"]
@@ -2067,12 +2078,12 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     // Use disposable diaries, including on the small-screen simulator.
     private func layoutApp(_ flags: [String], large: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString] + flags.flatMap { ["-" + $0, "YES"] }
-        if let category = ProcessInfo.processInfo.environment["RITM_TEXT_SIZE"] {
+        if let category = ProcessInfo.processInfo.environment["AINSI_TEXT_SIZE"] {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", category]
         } else if large {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
@@ -2132,8 +2143,8 @@ extension RitmUITests {
     }
 
     func testLayoutTour() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["RITM_LAYOUT"] == "1")
-        let large = ProcessInfo.processInfo.environment["RITM_LARGE"] == "1"
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AINSI_LAYOUT"] == "1")
+        let large = ProcessInfo.processInfo.environment["AINSI_LARGE"] == "1"
         let app = layoutApp(["testQuality"], large: large)
         tap(app.buttons["settings.open"])
         snapshot(app,"settings")
@@ -2177,7 +2188,7 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     private func assertKeyboardClearance(_ action: XCUIElement, in app: XCUIApplication) {
         let done = app.buttons["Done"].firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 5))
@@ -2202,7 +2213,7 @@ extension RitmUITests {
     }
 
     func testCompactAndAccessibleLayout() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["RITM_LAYOUT"] == "1")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AINSI_LAYOUT"] == "1")
         continueAfterFailure = false
         let app = layoutApp(["testLongMeal"])
         let strip = app.collectionViews["date.days"]
@@ -2262,7 +2273,7 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testMacroEditKeepsWeeklyReviewDue() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -2317,7 +2328,7 @@ extension RitmUITests {
         XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 1)
     }
 }
-extension RitmUITests {
+extension AinsiUITests {
     func testResumingMealKeepsItsCountryAndThePreferredCountry() {
         let app = launch()
         let preferredCountry = app.buttons["settings.country"]
@@ -2403,7 +2414,7 @@ extension RitmUITests {
         XCTAssertEqual(app.buttons["scan.day"].label,old)
     }
 }
-extension RitmUITests {
+extension AinsiUITests {
     func testLabelCloseProtectsPhotoAndOffersDiscard() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -2422,7 +2433,7 @@ extension RitmUITests {
         XCTAssertTrue(app.buttons["scan.note"].exists || app.textFields["scan.note"].waitForExistence(timeout: 5))
     }
 }
-extension RitmUITests {
+extension AinsiUITests {
     func testRepeatBreakfastTogether() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -2473,7 +2484,7 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testFirstQualityRepair() {
         let app = launch()
         tab("Quality", in: app)
@@ -2521,7 +2532,7 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testCopyYesterdayToToday() {
         continueAfterFailure = false
         let app = layoutApp(["testRecordedYesterday"])
@@ -2547,7 +2558,7 @@ extension RitmUITests {
     }
 
     func testAccessibilityReview() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["RITM_LAYOUT"] == "1")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AINSI_LAYOUT"] == "1")
         let app = layoutApp(["testForecast", "testReviewDue"])
         func audit(_ screen: String) throws {
             snapshot(app, "audit-" + screen)
@@ -2571,9 +2582,9 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testEmptyDayAndBarcodeLayout() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["RITM_LAYOUT"] == "1")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AINSI_LAYOUT"] == "1")
         continueAfterFailure = false
         let app = layoutApp(["testBarcode"])
         let add = app.buttons["overview.food"]
@@ -2604,7 +2615,7 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testRecentManualBasket() {
         continueAfterFailure = false
         let app = layoutApp(["testSummary", "testSwipe"])
@@ -2685,7 +2696,7 @@ extension RitmUITests {
     }
 
     func testLiveAnalysisInBackground() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["RITM_LIVE_BACKGROUND"] == "1",
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AINSI_LIVE_BACKGROUND"] == "1",
                           "Requires simulator sign-in and uses the ChatGPT plan.")
         continueAfterFailure = false
         let app = layoutApp([])
@@ -2723,7 +2734,7 @@ extension RitmUITests {
 
     func testRecoveredFoodWarnsBeforeSaving() {
         continueAfterFailure = false
-        let app = layoutApp(["ritmStreamFixture", "ritmPartialResult"])
+        let app = layoutApp(["ainsiStreamFixture", "ainsiPartialResult"])
         tab("Add", in: app)
         enter("Lunch", into: app.textFields["scan.note"])
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
@@ -2737,7 +2748,7 @@ extension RitmUITests {
 
     func testExpiredBackgroundGrantKeepsOriginalAnalysis() {
         continueAfterFailure = false
-        let app = layoutApp(["ritmStreamFixture", "ritmExpireOnBackground"])
+        let app = layoutApp(["ainsiStreamFixture", "ainsiExpireOnBackground"])
         tab("Add", in: app)
         let sample = app.buttons["scan.sample"]
         reveal(sample, in: app)
@@ -2756,7 +2767,7 @@ extension RitmUITests {
 
     func testProgressiveFoodReviewSurvivesBackground() {
         continueAfterFailure = false
-        let app = layoutApp(["ritmStreamFixture"])
+        let app = layoutApp(["ainsiStreamFixture"])
         tab("Add", in: app)
         enter("Lunch", into: app.textFields["scan.note"])
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
@@ -2781,7 +2792,7 @@ extension RitmUITests {
 
     func testStopEdgesAndPhotoOrder() {
         continueAfterFailure = false
-        let app = layoutApp(["ritmTestStop"])
+        let app = layoutApp(["ainsiTestStop"])
         tab("Add", in: app)
         let sample = app.buttons["scan.sample"]
         for _ in 0..<3 { reveal(sample, in: app); tap(sample) }
@@ -2808,7 +2819,7 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testReplacePortionAndSaveWhileKeyboardIsOpen() {
         continueAfterFailure = false
         let app = layoutApp(["testCorrection"])
@@ -2836,7 +2847,7 @@ extension RitmUITests {
     }
 }
 
-extension RitmUITests {
+extension AinsiUITests {
     func testDiaryHeartAddsAndRemovesFavorite() {
         continueAfterFailure = false
         let app = layoutApp(["testLongMeal"])

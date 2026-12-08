@@ -1,8 +1,8 @@
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 @MainActor final class HealthServiceTests: XCTestCase {
-    func testRitmMetadataOnlyTravelsWithOptedInEnergyWrites() async {
+    func testAinsiMetadataOnlyTravelsWithOptedInEnergyWrites() async {
         let (diary, url) = makeDiary()
         defer { try? FileManager.default.removeItem(at: url) }
         let backend = TestHealthBackend()
@@ -15,7 +15,7 @@ import XCTest
         XCTAssertTrue(backend.writes.allSatisfy { $0.meal == nil })
 
         var settings = diary.healthSettings
-        settings.syncRitm = true
+        settings.syncAinsi = true
         diary.setHealthSettings(settings)
         let count = backend.writes.count
         diary.save([Food(name: "Oats", kcal: 300, protein: 15)], day: day)
@@ -25,7 +25,7 @@ import XCTest
         XCTAssertTrue(writes.filter { $0.metric != .energy }.allSatisfy { $0.meal == nil })
     }
 
-    func testRitmHistoryIsOptInSeparateAndLimitedToValidOwnSamples() async {
+    func testAinsiHistoryIsOptInSeparateAndLimitedToValidOwnSamples() async {
         let (diary, url) = makeDiary()
         defer { try? FileManager.default.removeItem(at: url) }
         let backend = TestHealthBackend()
@@ -45,13 +45,13 @@ import XCTest
             sample(4, id: "weight.2026-02-31"), sample(5, id: "food.\(UUID().uuidString).energy"),
             sample(130),
             HealthSample(id: UUID(), metric: .energy, value: 345, date: old, sourceID: backend.ownSourceID,
-                         sourceName: "Ritm", syncID: "food.\(UUID().uuidString).energy", syncVersion: 1)
+                         sourceName: "Ainsi", syncID: "food.\(UUID().uuidString).energy", syncVersion: 1)
         ]
         await service.connect(diary)
         XCTAssertTrue(diary.localWeights.isEmpty)
         XCTAssertEqual(backend.readRequests, [[.weight]])
         settings = diary.healthSettings
-        settings.syncRitm = true
+        settings.syncAinsi = true
         diary.setHealthSettings(settings)
         await service.synchronize(diary)
         XCTAssertEqual(backend.readRequests, [[.weight], [.weight], [.weight]])
@@ -118,7 +118,7 @@ import XCTest
         let external = HealthSample(id: UUID(), metric: .weight, value: 71, date: date,
                                     sourceID: "external.scale", sourceName: "Scale")
         let own = HealthSample(id: UUID(), metric: .weight, value: 42, date: date,
-                               sourceID: backend.ownSourceID, sourceName: "Ритм")
+                               sourceID: backend.ownSourceID, sourceName: "Ainsi")
         let old = HealthSample(id: UUID(), metric: .weight, value: 68,
                                date: date.addingTimeInterval(-100 * 86400),
                                sourceID: "external.scale", sourceName: "Scale")
@@ -290,12 +290,12 @@ extension HealthServiceTests {
         let backend = TestHealthBackend()
         let service = HealthService(backend: backend)
         var settings = HealthSettings(enabled: true)
-        settings.syncRitm = true
+        settings.syncAinsi = true
         diary.setHealthSettings(settings)
         let food = Food(name: "Rice", kcal: 250)
         let day = Day.key(.now)
         backend.samples = [HealthSample(id: UUID(), metric: .energy, value: 250, date: Day.date(day),
-                                        sourceID: backend.ownSourceID, sourceName: "Ritm",
+                                        sourceID: backend.ownSourceID, sourceName: "Ainsi",
                                         syncID: "food.\(food.id.uuidString).energy", syncVersion: 1,
                                         meal: HealthMeal(food, day: day))]
         await service.synchronize(diary)
@@ -316,13 +316,13 @@ extension HealthServiceTests {
         let backend = TestHealthBackend()
         let service = HealthService(backend: backend)
         var settings = HealthSettings(enabled: true)
-        settings.syncRitm = true
+        settings.syncAinsi = true
         diary.setHealthSettings(settings)
         var food = Food(name: "Rice", kcal: 500)
         let day = Day.key(.now)
         func sample(version: Int) -> HealthSample {
             HealthSample(id: UUID(), metric: .energy, value: food.kcal! * food.multiplier, date: Day.date(day),
-                         sourceID: backend.ownSourceID, sourceName: "Ritm",
+                         sourceID: backend.ownSourceID, sourceName: "Ainsi",
                          syncID: "food.\(food.id.uuidString).energy", syncVersion: version, meal: HealthMeal(food, day: day))
         }
         backend.samples = [sample(version: 1)]
@@ -348,12 +348,12 @@ extension HealthServiceTests {
         let backend = TestHealthBackend()
         let service = HealthService(backend: backend)
         var settings = HealthSettings(enabled: true)
-        settings.syncRitm = true
+        settings.syncAinsi = true
         diary.setHealthSettings(settings)
         let food = Food(name: "Rice", kcal: 250)
         let day = Day.key(.now)
         var sample = HealthSample(id: UUID(), metric: .energy, value: 250, date: Day.date(day),
-                                  sourceID: backend.ownSourceID, sourceName: "Ritm",
+                                  sourceID: backend.ownSourceID, sourceName: "Ainsi",
                                   syncID: "food.\(food.id.uuidString).energy", syncVersion: 2,
                                   meal: HealthMeal(food, day: day))
         backend.samples = [sample]
@@ -458,13 +458,13 @@ extension HealthServiceTests {
         let food = Food(name: "Oats", kcal: 250)
         backend.samples = [
             HealthSample(id: UUID(), metric: .energy, value: 250, date: Day.date(day), sourceID: backend.ownSourceID,
-                         sourceName: "Ritm", syncID: "food.\(food.id.uuidString).energy", syncVersion: 3,
+                         sourceName: "Ainsi", syncID: "food.\(food.id.uuidString).energy", syncVersion: 3,
                          meal: HealthMeal(food, day: day)),
             HealthSample(id: UUID(), metric: .weight, value: 77, date: Day.date(day), sourceID: backend.ownSourceID,
-                         sourceName: "Ritm", syncID: "weight." + day, syncVersion: 3)
+                         sourceName: "Ainsi", syncID: "weight." + day, syncVersion: 3)
         ]
         var settings = diary.healthSettings
-        settings.syncRitm = true
+        settings.syncAinsi = true
         await service.requestPermissions(diary, applying: settings)
         XCTAssertEqual(backend.authorizationRequests.count, 1)
         XCTAssertEqual(diary.foods(day).map(\.name), ["Oats"])

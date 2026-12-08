@@ -1,5 +1,5 @@
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 final class PiecePortionTests: XCTestCase {
     private var box: Food {

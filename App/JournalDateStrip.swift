@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct JournalDateStrip: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @State private var stripMirror = DayStripMirror()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast

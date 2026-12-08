@@ -9,7 +9,7 @@ enum MainTabLayout {
 
 // Match the period picker to the date strip at every text size.
 private struct MainTabHeader: ViewModifier {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @ScaledMetric private var dayHeight: CGFloat = 60
 
     func body(content: Content) -> some View {
@@ -21,7 +21,7 @@ private struct MainTabHeader: ViewModifier {
 }
 
 private struct MainTabPage: ViewModifier {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
 
     func body(content: Content) -> some View {
         content.padding(.horizontal, MainTabLayout.margin)
@@ -31,7 +31,7 @@ private struct MainTabPage: ViewModifier {
 }
 
 private struct PanelStyle: ViewModifier {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
 
     func body(content: Content) -> some View {
         content.padding(18).frame(maxWidth: .infinity, alignment: .leading)
@@ -41,7 +41,7 @@ private struct PanelStyle: ViewModifier {
 
 private struct ProminentAction: ViewModifier {
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -68,7 +68,7 @@ extension View {
     }
 
     @ViewBuilder
-    func ritmActionStyle(prominent: Bool = false) -> some View {
+    func ainsiActionStyle(prominent: Bool = false) -> some View {
         if prominent {
             modifier(ProminentAction())
         } else if #available(iOS 26.0, *) {
@@ -276,7 +276,7 @@ struct QuantityEditingArea: UIViewRepresentable {
     }
 }
 
-@main struct Ritm: App {
+@main struct Ainsi: App {
     init() {
         _ = AnalysisBackground.shared
         AnalysisLive.cleanup()
@@ -287,8 +287,8 @@ struct QuantityEditingArea: UIViewRepresentable {
     @StateObject private var health = HealthService()
     @StateObject private var cloud = CloudSync(transport: AppleCloudTransport())
     @AppStorage("foodRegion") private var foodRegion = "GB"
-    @AppStorage(RitmTheme.storageKey, store: Ritm.themeDefaults) private var themeSelection = RitmTheme.defaultTheme
-    @AppStorage("initialSetup", store: Ritm.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
+    @AppStorage(AinsiTheme.storageKey, store: Ainsi.themeDefaults) private var themeSelection = AinsiTheme.defaultTheme
+    @AppStorage("initialSetup", store: Ainsi.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
 
     private enum InitialSetupState: String {
         case undetermined, inProgress, completed
@@ -308,7 +308,7 @@ struct QuantityEditingArea: UIViewRepresentable {
         if UserDefaults.standard.bool(forKey: "testOnboarding"),
            let id = UserDefaults.standard.string(forKey: "testDiary"),
            let uuid = UUID(uuidString: id) {
-            return UserDefaults(suiteName: "RitmSetupTests.\(uuid.uuidString)")
+            return UserDefaults(suiteName: "AinsiSetupTests.\(uuid.uuidString)")
         }
         #endif
         return nil
@@ -329,7 +329,7 @@ struct QuantityEditingArea: UIViewRepresentable {
         #if DEBUG
         if let id = UserDefaults.standard.string(forKey: "testThemeDefaults"),
            let uuid = UUID(uuidString: id),
-           let defaults = UserDefaults(suiteName: "RitmThemeTests.\(uuid)") {
+           let defaults = UserDefaults(suiteName: "AinsiThemeTests.\(uuid)") {
             return defaults
         }
         #endif
@@ -408,7 +408,7 @@ struct QuantityEditingArea: UIViewRepresentable {
         }
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return Diary() }
         #endif
-        return Diary(widgetPublisher: { RitmWidgetStore.publish($0) })
+        return Diary(widgetPublisher: { AinsiWidgetStore.publish($0) })
     }()
     var body: some Scene {
         WindowGroup {
@@ -421,7 +421,7 @@ struct QuantityEditingArea: UIViewRepresentable {
                 }
             }
                 .environmentObject(store).environmentObject(health)
-                .environment(\.ritmTheme, themeSelection.palette)
+                .environment(\.ainsiTheme, themeSelection.palette)
                 .preferredColorScheme(themeSelection.appearance)
                 .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
                 .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
@@ -450,7 +450,7 @@ struct QuantityEditingArea: UIViewRepresentable {
                 }
                 .onChange(of: store.cloudRevision) { _, _ in cloud.schedule(store) }
                 .onChange(of: foodRegion) { _, _ in cloud.schedule(store, files: true) }
-                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("RitmSidecarChanged"))) { _ in
+                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { _ in
                     cloud.schedule(store, files: true)
                 }
                 .task(id: store.healthSettings) { await health.observeChanges(store) }
@@ -471,9 +471,9 @@ struct QuantityEditingArea: UIViewRepresentable {
 struct Home: View {
     @EnvironmentObject private var store: Diary
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var health: HealthService
-    @Binding var themeSelection: RitmTheme
+    @Binding var themeSelection: AinsiTheme
     @State private var addPinned = false
     @State private var mealRequest: CaptureMealRequest?
     @State private var tab = HomeTab.overview
@@ -546,7 +546,7 @@ struct Home: View {
                 } description: {
                     Text("Unlock your phone and try again. Your diary is still on this device.")
                 } actions: {
-                    Button("Retry") { store.retryRead() }.ritmActionStyle(prominent: true)
+                    Button("Retry") { store.retryRead() }.ainsiActionStyle(prominent: true)
                 }
             } else {
                 tabs.safeAreaInset(edge: .top, spacing: 0) {
@@ -791,7 +791,7 @@ struct JournalCalendarPicker: View {
 }
 
 struct DayStatusActions: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let status: DayLogStatus
     let prefix: String
     var daySuffix = ""
@@ -865,7 +865,7 @@ struct DayStatusActions: View {
             onSelect(active ? (hasFood ? .recorded : .unresolved) : value)
         }
             .controlSize(.large)
-            .ritmActionStyle(prominent: active)
+            .ainsiActionStyle(prominent: active)
             .tint(actionTint)
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityHint(active ? "Tap again to clear this status" : "Mark this day as " + name.lowercased())
@@ -921,7 +921,7 @@ private extension Food {
 }
 
 struct DiaryFoodRow: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let food: Food
     let showsChevron: Bool
     @ScaledMetric(relativeTo: .subheadline) private var columnWidth: CGFloat = 86
@@ -976,7 +976,7 @@ struct DiaryFoodRow: View {
 }
 
 private struct DiaryDraftRow: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
 
@@ -1005,7 +1005,7 @@ private struct DiaryDraftRow: View {
 
 struct DiaryScreen: View {
     @EnvironmentObject private var store: Diary
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var date: Date
@@ -1042,12 +1042,12 @@ struct DiaryScreen: View {
         .mainTabPage()
         .onChange(of: day) { inspected = nil }
         .onAppear(perform: refreshDrafts)
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("RitmSidecarChanged"))) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { notification in
             guard let directory = notification.object as? URL,
                   store.captureDraftStore.ownsMealDirectory(directory) else { return }
             refreshDrafts()
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("RitmDraftsImported"))) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiDraftsImported"))) { notification in
             guard notification.object as? URL == store.captureDraftStore.directory else { return }
             refreshDrafts()
         }
@@ -1076,13 +1076,13 @@ struct DiaryScreen: View {
                 QualityFoodDetails(food: food)
                 if food.sourceType != "apple_health" {
                     Button("Edit entry", systemImage: "pencil") { onEdit(food) }
-                        .controlSize(.large).ritmActionStyle(prominent: true)
+                        .controlSize(.large).ainsiActionStyle(prominent: true)
                 } else {
                     Text(food.note).font(.subheadline).foregroundStyle(theme.muted)
                 }
                 if food.canRepeat {
                     Button("Copy to…", systemImage: "doc.on.doc") { onCopy(food) }
-                        .controlSize(.large).ritmActionStyle()
+                        .controlSize(.large).ainsiActionStyle()
                 }
             }.panel()
                 .padding(.bottom, MainTabLayout.gap)

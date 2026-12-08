@@ -10,8 +10,8 @@
 		0E5323F863E8DF61E87B515D /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8AF713591FA9CAF55921AAF /* Foundation.framework */; };
 		0ED1F82367E299BE865D9BB8 /* RecentFoods.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64166EDCF805C000FC660337 /* RecentFoods.swift */; };
 		125DE9A6A1B068E0A66CC246 /* AnalysisAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */; };
-		CC5DE9A6A1B068E0A66CC242 /* RitmWidgetContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F2 /* RitmWidgetContent.swift */; };
-		CC5DE9A6A1B068E0A66CC241 /* RitmDaySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F1 /* RitmDaySnapshot.swift */; };
+		CC5DE9A6A1B068E0A66CC242 /* AinsiWidgetContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F2 /* AinsiWidgetContent.swift */; };
+		CC5DE9A6A1B068E0A66CC241 /* AinsiDaySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F1 /* AinsiDaySnapshot.swift */; };
 		14173F030381FC3430B8F371 /* OverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1050F28FFED566D3675665 /* OverviewTests.swift */; };
 		1AA989C200E678D731DC3FB2 /* CaptureDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8892A05A79654675BB36E765 /* CaptureDraft.swift */; };
 		1F25246A548D63F8B0A2FC37 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8AF713591FA9CAF55921AAF /* Foundation.framework */; };
@@ -23,10 +23,10 @@
 		2EDDE3E67614DBFC6408A810 /* FoodDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB04A14F12A336144C24A547 /* FoodDraft.swift */; };
 		3500B1B59AD1C05C370BDF8B /* Auth.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23A472D080D8FC83576B3D1 /* Auth.swift */; };
 		3B00B886DB5E46103ABEFA11 /* AnalysisAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */; };
-		CC00B886DB5E46103ABEFA12 /* RitmWidgetContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F2 /* RitmWidgetContent.swift */; };
-		CC00B886DB5E46103ABEFA11 /* RitmDaySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F1 /* RitmDaySnapshot.swift */; };
+		CC00B886DB5E46103ABEFA12 /* AinsiWidgetContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F2 /* AinsiWidgetContent.swift */; };
+		CC00B886DB5E46103ABEFA11 /* AinsiDaySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F1 /* AinsiDaySnapshot.swift */; };
 		3B057184764723E0A4270050 /* AuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10484E1E2086F71D680765C4 /* AuthTests.swift */; };
-		3E5358AC234DF98325C6185D /* RitmUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1A5A1892807C3F3BFCF94B /* RitmUITests.swift */; };
+		3E5358AC234DF98325C6185D /* AinsiUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1A5A1892807C3F3BFCF94B /* AinsiUITests.swift */; };
 		3FA8A2776B7C06CA426DB90B /* HealthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35D1D4BDB161112A905281A7 /* HealthService.swift */; };
 		EF1C699EA2364C71A64A4E78 /* CloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = D07FEC9C0CD9426CBE971BCF /* CloudSync.swift */; };
 		25C070575FE44AD8A2408E79 /* CloudTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E1E8932CF744FB8D82B560 /* CloudTransport.swift */; };
@@ -84,7 +84,7 @@
 			containerPortal = 3D24AC61FCB9DC071DB88A5B /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 6FC7D51EBE31E0BE43C9A8A9;
-			remoteInfo = Ritm;
+			remoteInfo = Ainsi;
 		};
 		356E0AA0199767BD93385E4B /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -98,7 +98,7 @@
 			containerPortal = 3D24AC61FCB9DC071DB88A5B /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 6FC7D51EBE31E0BE43C9A8A9;
-			remoteInfo = Ritm;
+			remoteInfo = Ainsi;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -134,11 +134,11 @@
 		3FB9410D996540D18D6A260E /* BarcodeProduct.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BarcodeProduct.swift; sourceTree = "<group>"; };
 		442CF2DB1790625BF0F500CB /* Diary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Diary.swift; sourceTree = "<group>"; };
 		50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AnalysisAttributes.swift; sourceTree = "<group>"; };
-		DEADAAA510DE89B72375B1F2 /* RitmWidgetContent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RitmWidgetContent.swift; sourceTree = "<group>"; };
-		DEADAAA510DE89B72375B1F1 /* RitmDaySnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RitmDaySnapshot.swift; sourceTree = "<group>"; };
+		DEADAAA510DE89B72375B1F2 /* AinsiWidgetContent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AinsiWidgetContent.swift; sourceTree = "<group>"; };
+		DEADAAA510DE89B72375B1F1 /* AinsiDaySnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AinsiDaySnapshot.swift; sourceTree = "<group>"; };
 		562A430195E09ABDB57D9A21 /* MealSchema.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MealSchema.swift; sourceTree = "<group>"; };
 		64166EDCF805C000FC660337 /* RecentFoods.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecentFoods.swift; sourceTree = "<group>"; };
-		67FA5ACD0A4A6D6F1E8C6A08 /* RitmTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RitmTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		67FA5ACD0A4A6D6F1E8C6A08 /* AinsiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AinsiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7BD08BA2B40F7391259ACA5A /* HealthServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HealthServiceTests.swift; sourceTree = "<group>"; };
 		7434D3EC35E649E485F298BD /* CloudSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudSyncTests.swift; sourceTree = "<group>"; };
 		7C1050F28FFED566D3675665 /* OverviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewTests.swift; sourceTree = "<group>"; };
@@ -158,9 +158,9 @@
 		A670D6F7E77D1C364637BA16 /* AnalysisLive.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AnalysisLive.swift; sourceTree = "<group>"; };
 		A694576CFABC49FAF00A2CD9 /* AuthBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AuthBrowser.swift; sourceTree = "<group>"; };
 		A7B9EEB69CD65981A4B0ED92 /* HealthRoundTripTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HealthRoundTripTests.swift; sourceTree = "<group>"; };
-		A8A70C131517686CBDDA6FD9 /* Ritm.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ritm.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A8A70C131517686CBDDA6FD9 /* Ainsi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ainsi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		ACD7AC2D88D8485D57DE355E /* WeightHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeightHistory.swift; sourceTree = "<group>"; };
-		AF1A5A1892807C3F3BFCF94B /* RitmUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RitmUITests.swift; sourceTree = "<group>"; };
+		AF1A5A1892807C3F3BFCF94B /* AinsiUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AinsiUITests.swift; sourceTree = "<group>"; };
 		B23A472D080D8FC83576B3D1 /* Auth.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Auth.swift; sourceTree = "<group>"; };
 		BAE17C8ECDC64E6EBFF42811 /* BarcodeScanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BarcodeScanner.swift; sourceTree = "<group>"; };
 		BCA29A6EF22FB11956096280 /* WeeklyPlanTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WeeklyPlanTests.swift; sourceTree = "<group>"; };
@@ -171,7 +171,7 @@
 		D5990A3E4D6723E904090412 /* Nearby.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Nearby.swift; sourceTree = "<group>"; };
 		D7CA59B2FC0BC8C962C81E97 /* HealthTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HealthTests.swift; sourceTree = "<group>"; };
 		DA32CC0B2DA3B5751650CD4D /* Capture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
-		DA44FB92B32CE3ECD5E01E11 /* RitmUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RitmUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA44FB92B32CE3ECD5E01E11 /* AinsiUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AinsiUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		EC015F59451A56D62C92FF48 /* WeeklyPlan.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WeeklyPlan.swift; sourceTree = "<group>"; };
 		ED5164A88CCC8372D6C81F9B /* CaptureDraftTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptureDraftTests.swift; sourceTree = "<group>"; };
 		F1C441357FD024DB7CCDDF2B /* Dashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Dashboard.swift; sourceTree = "<group>"; };
@@ -251,9 +251,9 @@
 		4FAD6703924CDE204AC8D90C /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A8A70C131517686CBDDA6FD9 /* Ritm.app */,
-				67FA5ACD0A4A6D6F1E8C6A08 /* RitmTests.xctest */,
-				DA44FB92B32CE3ECD5E01E11 /* RitmUITests.xctest */,
+				A8A70C131517686CBDDA6FD9 /* Ainsi.app */,
+				67FA5ACD0A4A6D6F1E8C6A08 /* AinsiTests.xctest */,
+				DA44FB92B32CE3ECD5E01E11 /* AinsiUITests.xctest */,
 				149051F35B21034D991EEFEA /* AnalysisWidget.appex */,
 			);
 			name = Products;
@@ -262,7 +262,7 @@
 		57A6115D1EA94201E75CBC4F /* UITests */ = {
 			isa = PBXGroup;
 			children = (
-				AF1A5A1892807C3F3BFCF94B /* RitmUITests.swift */,
+				AF1A5A1892807C3F3BFCF94B /* AinsiUITests.swift */,
 			);
 			name = UITests;
 			path = UITests;
@@ -329,8 +329,8 @@
 				64166EDCF805C000FC660337 /* RecentFoods.swift */,
 				8892A05A79654675BB36E765 /* CaptureDraft.swift */,
 				50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */,
-				DEADAAA510DE89B72375B1F2 /* RitmWidgetContent.swift */,
-				DEADAAA510DE89B72375B1F1 /* RitmDaySnapshot.swift */,
+				DEADAAA510DE89B72375B1F2 /* AinsiWidgetContent.swift */,
+				DEADAAA510DE89B72375B1F1 /* AinsiDaySnapshot.swift */,
 				A670D6F7E77D1C364637BA16 /* AnalysisLive.swift */,
 			);
 			name = App;
@@ -358,9 +358,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		393F7F10E1B1A22D90A9CDF5 /* RitmUITests */ = {
+		393F7F10E1B1A22D90A9CDF5 /* AinsiUITests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 9DFD5CE064C2D2D3C80AA764 /* Build configuration list for PBXNativeTarget "RitmUITests" */;
+			buildConfigurationList = 9DFD5CE064C2D2D3C80AA764 /* Build configuration list for PBXNativeTarget "AinsiUITests" */;
 			buildPhases = (
 				779A320E11E2CA1FC71BA411 /* Sources */,
 				6CA2D2FD9DCBCE669A588746 /* Frameworks */,
@@ -371,9 +371,9 @@
 			dependencies = (
 				1E23132BD22531E6A7034F38 /* PBXTargetDependency */,
 			);
-			name = RitmUITests;
-			productName = RitmUITests;
-			productReference = DA44FB92B32CE3ECD5E01E11 /* RitmUITests.xctest */;
+			name = AinsiUITests;
+			productName = AinsiUITests;
+			productReference = DA44FB92B32CE3ECD5E01E11 /* AinsiUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 		562396232AC8BEAFD8FB1E6D /* AnalysisWidget */ = {
@@ -393,9 +393,9 @@
 			productReference = 149051F35B21034D991EEFEA /* AnalysisWidget.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
-		60943E512B82BC15ACA74427 /* RitmTests */ = {
+		60943E512B82BC15ACA74427 /* AinsiTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = D3929232D1A5D0C5BE4B7794 /* Build configuration list for PBXNativeTarget "RitmTests" */;
+			buildConfigurationList = D3929232D1A5D0C5BE4B7794 /* Build configuration list for PBXNativeTarget "AinsiTests" */;
 			buildPhases = (
 				E6B15461288D41F42AA2CFA9 /* Sources */,
 				7BD7C4BBBB6FCE06F32498AF /* Frameworks */,
@@ -406,14 +406,14 @@
 			dependencies = (
 				2E2773C177C38A228D104916 /* PBXTargetDependency */,
 			);
-			name = RitmTests;
-			productName = RitmTests;
-			productReference = 67FA5ACD0A4A6D6F1E8C6A08 /* RitmTests.xctest */;
+			name = AinsiTests;
+			productName = AinsiTests;
+			productReference = 67FA5ACD0A4A6D6F1E8C6A08 /* AinsiTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		6FC7D51EBE31E0BE43C9A8A9 /* Ritm */ = {
+		6FC7D51EBE31E0BE43C9A8A9 /* Ainsi */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 9D927BACB421C811F61FD258 /* Build configuration list for PBXNativeTarget "Ritm" */;
+			buildConfigurationList = 9D927BACB421C811F61FD258 /* Build configuration list for PBXNativeTarget "Ainsi" */;
 			buildPhases = (
 				88816875DC04DD16AD1945A3 /* Sources */,
 				5F4E75D358B6AF35772F314B /* Frameworks */,
@@ -425,9 +425,9 @@
 			dependencies = (
 				E56767DF632E81C6FD021EA1 /* PBXTargetDependency */,
 			);
-			name = Ritm;
-			productName = Ritm;
-			productReference = A8A70C131517686CBDDA6FD9 /* Ritm.app */;
+			name = Ainsi;
+			productName = Ainsi;
+			productReference = A8A70C131517686CBDDA6FD9 /* Ainsi.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -439,7 +439,7 @@
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 1600;
 			};
-			buildConfigurationList = 87EF0B147BCDDAFE766D8312 /* Build configuration list for PBXProject "Ritm" */;
+			buildConfigurationList = 87EF0B147BCDDAFE766D8312 /* Build configuration list for PBXProject "Ainsi" */;
 			compatibilityVersion = "Xcode 3.2";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -454,9 +454,9 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				6FC7D51EBE31E0BE43C9A8A9 /* Ritm */,
-				60943E512B82BC15ACA74427 /* RitmTests */,
-				393F7F10E1B1A22D90A9CDF5 /* RitmUITests */,
+				6FC7D51EBE31E0BE43C9A8A9 /* Ainsi */,
+				60943E512B82BC15ACA74427 /* AinsiTests */,
+				393F7F10E1B1A22D90A9CDF5 /* AinsiUITests */,
 				562396232AC8BEAFD8FB1E6D /* AnalysisWidget */,
 			);
 		};
@@ -501,7 +501,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				3E5358AC234DF98325C6185D /* RitmUITests.swift in Sources */,
+				3E5358AC234DF98325C6185D /* AinsiUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -544,8 +544,8 @@
 				0ED1F82367E299BE865D9BB8 /* RecentFoods.swift in Sources */,
 				1AA989C200E678D731DC3FB2 /* CaptureDraft.swift in Sources */,
 				3B00B886DB5E46103ABEFA11 /* AnalysisAttributes.swift in Sources */,
-				CC00B886DB5E46103ABEFA12 /* RitmWidgetContent.swift in Sources */,
-				CC00B886DB5E46103ABEFA11 /* RitmDaySnapshot.swift in Sources */,
+				CC00B886DB5E46103ABEFA12 /* AinsiWidgetContent.swift in Sources */,
+				CC00B886DB5E46103ABEFA11 /* AinsiDaySnapshot.swift in Sources */,
 				5E673BCEF6EE230E0EAF8159 /* AnalysisLive.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -555,8 +555,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				125DE9A6A1B068E0A66CC246 /* AnalysisAttributes.swift in Sources */,
-				CC5DE9A6A1B068E0A66CC242 /* RitmWidgetContent.swift in Sources */,
-				CC5DE9A6A1B068E0A66CC241 /* RitmDaySnapshot.swift in Sources */,
+				CC5DE9A6A1B068E0A66CC242 /* AinsiWidgetContent.swift in Sources */,
+				CC5DE9A6A1B068E0A66CC241 /* AinsiDaySnapshot.swift in Sources */,
 				F61B3D62C4AA6A334FC8EE87 /* AnalysisWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -591,14 +591,14 @@
 /* Begin PBXTargetDependency section */
 		1E23132BD22531E6A7034F38 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			name = Ritm;
-			target = 6FC7D51EBE31E0BE43C9A8A9 /* Ritm */;
+			name = Ainsi;
+			target = 6FC7D51EBE31E0BE43C9A8A9 /* Ainsi */;
 			targetProxy = 1EB39B34D32F6031E45D000C /* PBXContainerItemProxy */;
 		};
 		2E2773C177C38A228D104916 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			name = Ritm;
-			target = 6FC7D51EBE31E0BE43C9A8A9 /* Ritm */;
+			name = Ainsi;
+			target = 6FC7D51EBE31E0BE43C9A8A9 /* Ainsi */;
 			targetProxy = 5C7BB9F684FC47B72478B10E /* PBXContainerItemProxy */;
 		};
 		E56767DF632E81C6FD021EA1 /* PBXTargetDependency */ = {
@@ -619,11 +619,11 @@
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = local.ration.RitmTests;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ration.AinsiTests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ritm.app/Ritm";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ainsi.app/Ainsi";
 			};
 			name = Debug;
 		};
@@ -633,9 +633,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
+				CODE_SIGN_ENTITLEMENTS = App/Ainsi.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 75;
+				CURRENT_PROJECT_VERSION = 76;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
@@ -649,7 +649,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = local.ration.Ritm;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
@@ -666,11 +666,11 @@
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = local.ration.RitmUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ration.AinsiUITests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
-				TEST_TARGET_NAME = Ritm;
+				TEST_TARGET_NAME = Ainsi;
 			};
 			name = Debug;
 		};
@@ -681,13 +681,13 @@
 				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 75;
+				CURRENT_PROJECT_VERSION = 76;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AnalysisWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ainsi;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = local.ration.Ritm.AnalysisWidget;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -704,13 +704,13 @@
 				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 75;
+				CURRENT_PROJECT_VERSION = 76;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AnalysisWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ainsi;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = local.ration.Ritm.AnalysisWidget;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -725,9 +725,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_ENTITLEMENTS = App/Ritm.entitlements;
+				CODE_SIGN_ENTITLEMENTS = App/Ainsi.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 75;
+				CURRENT_PROJECT_VERSION = 76;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/Info.plist;
@@ -741,7 +741,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = local.ration.Ritm;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
@@ -875,11 +875,11 @@
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = local.ration.RitmTests;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ration.AinsiTests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ritm.app/Ritm";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ainsi.app/Ainsi";
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
@@ -892,11 +892,11 @@
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = local.ration.RitmUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ration.AinsiUITests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
-				TEST_TARGET_NAME = Ritm;
+				TEST_TARGET_NAME = Ainsi;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
@@ -913,7 +913,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		87EF0B147BCDDAFE766D8312 /* Build configuration list for PBXProject "Ritm" */ = {
+		87EF0B147BCDDAFE766D8312 /* Build configuration list for PBXProject "Ainsi" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				979B27812495B47543CB6753 /* Debug */,
@@ -922,7 +922,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		9D927BACB421C811F61FD258 /* Build configuration list for PBXNativeTarget "Ritm" */ = {
+		9D927BACB421C811F61FD258 /* Build configuration list for PBXNativeTarget "Ainsi" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				0265CE637257BB7AA09537E7 /* Release */,
@@ -931,7 +931,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		9DFD5CE064C2D2D3C80AA764 /* Build configuration list for PBXNativeTarget "RitmUITests" */ = {
+		9DFD5CE064C2D2D3C80AA764 /* Build configuration list for PBXNativeTarget "AinsiUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				EA7273FE2425BC296025A9DC /* Release */,
@@ -940,7 +940,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		D3929232D1A5D0C5BE4B7794 /* Build configuration list for PBXNativeTarget "RitmTests" */ = {
+		D3929232D1A5D0C5BE4B7794 /* Build configuration list for PBXNativeTarget "AinsiTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				C506D58E430E9179283D43E8 /* Release */,

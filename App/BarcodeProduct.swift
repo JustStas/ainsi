@@ -22,8 +22,8 @@ enum BarcodeProduct {
         let fields = "code,product_name,product_name_en,ingredients_text_en,ingredients_text,brands,quantity,product_quantity_unit,nutrition_data_per,serving_quantity,serving_quantity_unit,serving_size,nutriments"
         guard let url = URL(string: "https://world.openfoodfacts.org/api/v2/product/\(code).json?fields=\(fields)") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 12)
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        request.setValue("Ritm/\(version) (https://apps.apple.com/app/id6842441394)", forHTTPHeaderField: "User-Agent")
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1"
+        request.setValue("Ainsi/\(version) (https://apps.apple.com/app/id6842441394)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
             let (data, response) = try await session.data(for: request)

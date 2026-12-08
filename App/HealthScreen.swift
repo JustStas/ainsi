@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct HealthScreen: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @EnvironmentObject private var health: HealthService
     @Environment(\.dismiss) private var dismiss
@@ -66,7 +66,7 @@ struct HealthScreen: View {
                         Text("Saving these settings excludes your entire diary from device backups, even after you turn off sync.")
                             .font(.body.weight(.medium))
                             .accessibilityIdentifier("health.backupNotice")
-                        Text(draft.syncRitm && (draft.enabled || !connected)
+                        Text(draft.syncAinsi && (draft.enabled || !connected)
                              ? "Health shares meals and weight. Your Ainsi diary syncs separately through iCloud."
                              : "Health keeps only the records you share. It can’t restore your full diary, goals, notes or photos.")
                             .font(.subheadline)
@@ -146,7 +146,7 @@ struct HealthScreen: View {
             let types = [draft.writeWeight ? "weigh-ins" : nil, draft.writeNutrition ? "nutrition" : nil].compactMap { $0 }
             parts.append("Share existing and new " + types.joined(separator: " and ") + " with Health.")
         }
-        if draft.syncRitm {
+        if draft.syncAinsi {
             parts.append("Other apps with access can read meal names, portions and diet quality.")
             if draft.shareDayLabels { parts.append("This includes day labels attached to meals.") }
         }
@@ -174,25 +174,25 @@ struct HealthScreen: View {
 
     private var deviceSync: some View {
         Section {
-            Toggle(isOn: Binding(get: { draft.syncRitm }, set: { value in
+            Toggle(isOn: Binding(get: { draft.syncAinsi }, set: { value in
                 if value {
                     draft.readWeight = true
                     draft.readNutrition = true
                     draft.writeWeight = true
                     draft.writeNutrition = true
                 }
-                draft.syncRitm = value
+                draft.syncAinsi = value
             })) {
                 Label("Share meals and weight via Health", systemImage: "arrow.triangle.2.circlepath.icloud")
-            }.accessibilityIdentifier("health.syncRitm")
-            if draft.syncRitm {
+            }.accessibilityIdentifier("health.syncAinsi")
+            if draft.syncAinsi {
                 Toggle("Share day labels on Ainsi meals", isOn: $draft.shareDayLabels)
                     .accessibilityIdentifier("health.shareDayLabels")
             }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Use the same Apple Account and enable Health in iCloud on both phones. Requires all four options above.")
-                if draft.syncRitm {
+                if draft.syncAinsi {
                     Text("Ainsi shares meal names, portions and diet quality. Other apps with access can read these details.")
                     if draft.shareDayLabels {
                         Text("Day labels travel with Ainsi meals and are visible to apps with access.")
@@ -228,7 +228,7 @@ struct HealthScreen: View {
     }
 
     private func requestSave() {
-        if !connected || (draft.syncRitm && !store.healthSettings.syncRitm) ||
+        if !connected || (draft.syncAinsi && !store.healthSettings.syncAinsi) ||
             (draft.shareDayLabels && !store.healthSettings.shareDayLabels) { confirmSharing = true }
         else { apply() }
     }
@@ -252,7 +252,7 @@ struct HealthScreen: View {
     private func setting(_ path: WritableKeyPath<HealthSettings, Bool>) -> Binding<Bool> {
         Binding(get: { draft[keyPath: path] }, set: { value in
             draft[keyPath: path] = value
-            if !value { draft.syncRitm = false }
+            if !value { draft.syncAinsi = false }
         })
     }
 }

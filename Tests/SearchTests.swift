@@ -1,6 +1,6 @@
 import XCTest
 import UIKit
-@testable import Ritm
+@testable import Ainsi
 
 final class SearchTests: XCTestCase {
     func testDescriptionOnlyPayloadCanUseTextModel() throws {

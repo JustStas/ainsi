@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import Vision
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 @MainActor
 final class CaptureDraftTests: XCTestCase {
@@ -430,7 +430,7 @@ extension CaptureDraftTests {
         let entries = try source.cloudEntries()
         XCTAssertEqual(entries.count, 3)
         XCTAssertEqual(try source.cloudEntries(), entries)
-        let unexpected = expectation(forNotification: .init("RitmSidecarChanged"), object: nil)
+        let unexpected = expectation(forNotification: .init("AinsiSidecarChanged"), object: nil)
         unexpected.isInverted = true
         try target.applyCloudEntries(entries)
         var portable = draft

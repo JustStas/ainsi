@@ -35,7 +35,7 @@ private extension ActivityViewContext where Attributes == AnalysisAttributes {
 }
 
 @main
-struct RitmWidgetBundle: WidgetBundle {
+struct AinsiWidgetBundle: WidgetBundle {
     var body: some Widget {
         DailyNutritionWidget()
         DailyMacrosWidget()
@@ -45,25 +45,25 @@ struct RitmWidgetBundle: WidgetBundle {
 
 private struct DailyEntry: TimelineEntry {
     let date: Date
-    let day: RitmDaySnapshot?
+    let day: AinsiDaySnapshot?
 }
 
 private struct DailyProvider: TimelineProvider {
     func placeholder(in context: Context) -> DailyEntry {
         let now = Date()
-        return DailyEntry(date: now, day: RitmDaySnapshot(day: RitmDaySnapshot.key(now),
+        return DailyEntry(date: now, day: AinsiDaySnapshot(day: AinsiDaySnapshot.key(now),
             kcal: 1475, target: 2010, protein: 96, fat: 48, carbs: 165))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (DailyEntry) -> Void) {
         let now = Date()
         completion(context.isPreview ? placeholder(in: context) :
-            DailyEntry(date: now, day: RitmWidgetStore.load()?.forDate(now)))
+            DailyEntry(date: now, day: AinsiWidgetStore.load()?.forDate(now)))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<DailyEntry>) -> Void) {
         let now = Date()
-        let day = RitmWidgetStore.load()
+        let day = AinsiWidgetStore.load()
         let midnight = Calendar.current.dateInterval(of: .day, for: now)!.end
         let entries = [now, midnight].map { DailyEntry(date: $0, day: day?.forDate($0)) }
         completion(Timeline(entries: entries, policy: .atEnd))
@@ -77,7 +77,7 @@ private struct DailyView: View {
     var body: some View {
         Group {
             if let day = entry.day {
-                RitmWidgetContent(day: day, layout: macros ? .macros :
+                AinsiWidgetContent(day: day, layout: macros ? .macros :
                     family == .accessoryCircular ? .calories : .summary)
             } else {
                 VStack(spacing: 2) {
@@ -93,7 +93,7 @@ private struct DailyView: View {
 
 private struct DailyNutritionWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: RitmWidgetStore.energyKind, provider: DailyProvider()) {
+        StaticConfiguration(kind: AinsiWidgetStore.energyKind, provider: DailyProvider()) {
             DailyView(entry: $0)
         }
         .configurationDisplayName("Daily calories")
@@ -105,7 +105,7 @@ private struct DailyNutritionWidget: Widget {
 
 private struct DailyMacrosWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: RitmWidgetStore.macroKind, provider: DailyProvider()) {
+        StaticConfiguration(kind: AinsiWidgetStore.macroKind, provider: DailyProvider()) {
             DailyView(entry: $0, macros: true)
         }
         .configurationDisplayName("Daily macros")

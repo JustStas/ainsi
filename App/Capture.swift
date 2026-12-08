@@ -144,7 +144,7 @@ struct CaptureMealRequest: Equatable {
 }
 
 struct Capture: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .caption) private var actionWidth: CGFloat = 94
     let day: String
@@ -204,7 +204,7 @@ struct Capture: View {
     @State private var confirmingDelete = false
     @State private var error: String?
     @State private var analysisInterruption: String?
-    private static let analysisLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Ritm", category: "MealAnalysis")
+    private static let analysisLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Ainsi", category: "MealAnalysis")
     @State private var task: Task<Void, Never>?
 
     private enum Recovery { case unchecked, ready, offered, unreadable }
@@ -497,11 +497,11 @@ struct Capture: View {
         .onChange(of: session.pinned || loadingPhotos || showingManual || foodList != nil || scannedBarcode != nil || showingBarcodeScanner) { _, pinned in
             if embedded { onDatePinned?(pinned) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("RitmDraftsImported"))) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiDraftsImported"))) { notification in
             guard notification.object as? URL == store.captureDraftStore.directory else { return }
             refreshCloudDraft()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .ritmMealDraftRemoved)) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: .ainsiMealDraftRemoved)) { notification in
             if let directory = notification.object as? URL { invalidateRemovedMeal(at: directory) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
@@ -514,7 +514,7 @@ struct Capture: View {
                 for update in parkedUpdates.values { update.work.resume() }
             }
             #if DEBUG && targetEnvironment(simulator)
-            if phase == .background && isTestDiary && UserDefaults.standard.bool(forKey: "ritmExpireOnBackground") {
+            if phase == .background && isTestDiary && UserDefaults.standard.bool(forKey: "ainsiExpireOnBackground") {
                 AnalysisBackground.shared.expire(id: analysisID)
             }
             #endif
@@ -598,7 +598,7 @@ struct Capture: View {
         }
         else {
             Button("Enter manually", action: enterBarcodeManually)
-                .ritmActionStyle().accessibilityIdentifier("barcode.manual")
+                .ainsiActionStyle().accessibilityIdentifier("barcode.manual")
         }
         if task == nil {
             DisclosureGroup(isExpanded: $showingPrivacy) {
@@ -707,7 +707,7 @@ struct Capture: View {
                 }
             }
             .labelStyle(ScanLabelStyle())
-            .font(.subheadline.bold()).ritmActionStyle().controlSize(.regular)
+            .font(.subheadline.bold()).ainsiActionStyle().controlSize(.regular)
             .disabled(loadingPhotos)
             if loadingPhotos { ProgressView("Loading photos…").font(.subheadline) }
             #if DEBUG && targetEnvironment(simulator)
@@ -761,9 +761,9 @@ struct Capture: View {
                 Text(barcodeProblem).font(.subheadline).foregroundStyle(theme.muted)
                 Button(action: beginLabel) {
                     Label("Use a nutrition label", systemImage: "camera").frame(maxWidth: .infinity, minHeight: 30)
-                }.ritmActionStyle(prominent: true).accessibilityIdentifier("barcode.label")
+                }.ainsiActionStyle(prominent: true).accessibilityIdentifier("barcode.label")
                 Button("Enter manually", action: enterBarcodeManually)
-                    .ritmActionStyle().accessibilityIdentifier("barcode.manual")
+                    .ainsiActionStyle().accessibilityIdentifier("barcode.manual")
                 if canRetryLookup {
                     Button("Try again") { self.barcodeProblem = nil; barcodeAttempt += 1 }
                         .font(.subheadline.bold()).frame(minHeight: 44).accessibilityIdentifier("barcode.retry")
@@ -949,7 +949,7 @@ struct Capture: View {
             } label: {
                 Label("Add another food", systemImage: "plus")
                     .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 28)
-            }.ritmActionStyle().accessibilityIdentifier("food.addAnother")
+            }.ainsiActionStyle().accessibilityIdentifier("food.addAnother")
         }
         if let editing, loggingDay == day {
             Button("Delete entry", role: .destructive) { confirmingDelete = true }
@@ -1028,7 +1028,7 @@ struct Capture: View {
                         binding.wrappedValue.isExcluded = false
                         UISelectionFeedbackGenerator().selectionChanged()
                     }
-                    .ritmActionStyle()
+                    .ainsiActionStyle()
                     .accessibilityIdentifier("food.includeExpanded")
                 }
                 if session.drafts.count > 1 {
@@ -1060,7 +1060,7 @@ struct Capture: View {
                 } label: {
                     Label("Stop update", systemImage: "stop.circle")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
-                }.ritmActionStyle().accessibilityIdentifier("correction.stop")
+                }.ainsiActionStyle().accessibilityIdentifier("correction.stop")
             } else if reviewing {
                 let selected = session.drafts.selectedDrafts
                 let foods = selected.compactMap(\.food)
@@ -1126,7 +1126,7 @@ struct Capture: View {
                     Label("Stop analysis", systemImage: "stop.circle")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
                 }
-                .ritmActionStyle().accessibilityIdentifier("scan.stop")
+                .ainsiActionStyle().accessibilityIdentifier("scan.stop")
             } else {
                 primaryButton(hasInput && !auth.connected ? "Sign in to analyze" : "Analyze",
                               enabled: hasInput && !loadingPhotos, action: startAnalysis)
@@ -1222,7 +1222,7 @@ struct Capture: View {
         hideKeyboard()
         var testing = false
         #if DEBUG && targetEnvironment(simulator)
-        testing = isTestDiary && (UserDefaults.standard.bool(forKey: "ritmTestStop") || UserDefaults.standard.bool(forKey: "ritmStreamFixture"))
+        testing = isTestDiary && (UserDefaults.standard.bool(forKey: "ainsiTestStop") || UserDefaults.standard.bool(forKey: "ainsiStreamFixture"))
         #endif
         guard auth.connected || testing else {
             checkpoint()
@@ -1251,7 +1251,7 @@ struct Capture: View {
         Button(action: action) {
             Text(title).font(.headline).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 28)
-        }.ritmActionStyle(prominent: true).controlSize(.large).disabled(!enabled)
+        }.ainsiActionStyle(prominent: true).controlSize(.large).disabled(!enabled)
     }
 
     private func finishWrite() {
@@ -1399,15 +1399,15 @@ struct Capture: View {
             let progress: Analyzer.Progress = { message, percent in report(message, nutritionProgress: percent, id: id) }
             let preview: Analyzer.Preview = { names in report(analysisProgress, names: names, id: id) }
             #if DEBUG && targetEnvironment(simulator)
-            if isTestDiary && UserDefaults.standard.bool(forKey: "ritmTestStop") {
+            if isTestDiary && UserDefaults.standard.bool(forKey: "ainsiTestStop") {
                 try await Task.sleep(for: .seconds(120))
                 return
             }
-            if isTestDiary && UserDefaults.standard.bool(forKey: "ritmStreamFixture") {
+            if isTestDiary && UserDefaults.standard.bool(forKey: "ainsiStreamFixture") {
                 report("Identifying the food…", names: ["", "", ""], id: id)
                 try await Task.sleep(for: .seconds(1))
                 report("Calculating nutrition…", names: ["Toast", "Coffee", "Fruit"], id: id)
-                if UserDefaults.standard.bool(forKey: "ritmPartialResult") {
+                if UserDefaults.standard.bool(forKey: "ainsiPartialResult") {
                     session.summary = Analyzer.interruptedMealNotice
                     session.drafts = FoodDraft.recognized([Food(name: "Sourdough toast", kcal: 300)])
                     return
@@ -1453,7 +1453,7 @@ struct Capture: View {
 }
 
 private struct AnalysisShimmer: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     var body: some View {
         // A shared clock keeps rows in sync as streamed names animate into place.
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
@@ -1578,7 +1578,7 @@ private extension Capture {
                 }
                 if embedded {
                     Button("New for " + shortCaptureDate(day), action: startNew)
-                        .ritmActionStyle().accessibilityIdentifier("scan.new")
+                        .ainsiActionStyle().accessibilityIdentifier("scan.new")
                 }
                 Button(role: .destructive) { confirmingDiscard = true } label: {
                     Text("Discard draft").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44)
@@ -1702,7 +1702,7 @@ private struct ScanLabelStyle: LabelStyle {
 }
 
 private struct OrderFoodRow: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Binding var draft: FoodDraft
     let expanded: Bool
     let showDetails: () -> Void
@@ -1755,7 +1755,7 @@ private struct CorrectionError: LocalizedError {
 }
 
 private struct CorrectionSheet: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let draft: FoodDraft
     let summary: String
     let savedEntry: Bool
@@ -1792,7 +1792,7 @@ private struct CorrectionSheet: View {
                         Text(canAnalyse ? "Update food" : "Sign in with ChatGPT")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
                     }
-                    .ritmActionStyle(prominent: true).controlSize(.large)
+                    .ainsiActionStyle(prominent: true).controlSize(.large)
                     .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("correction.submit")
                     Text(savedEntry ? "OpenAI receives this saved food, its available ingredients and your comments. Original photos are not stored with diary entries." : "OpenAI receives this food, your comments, the original description, restaurant details and any photos available on this device. This uses your ChatGPT plan.")
@@ -1813,7 +1813,7 @@ private struct CorrectionSheet: View {
 }
 
 struct FoodSource: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let item: Food
 
     private var source: (title: String, icon: String)? {
@@ -1873,7 +1873,7 @@ struct FoodSource: View {
 }
 
 private struct FoodEditor<QualityAction: View>: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Binding var draft: FoodDraft
     let onCorrect: (() -> Void)?
     @ViewBuilder let qualityAction: () -> QualityAction
@@ -2012,7 +2012,7 @@ private struct FoodEditor<QualityAction: View>: View {
                         Text(unit.title).font(.subheadline.bold())
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, minHeight: 30)
-                    }.ritmActionStyle(prominent: draft.unit == unit)
+                    }.ainsiActionStyle(prominent: draft.unit == unit)
                         .disabled(draft.consumedMultiplier == nil)
                         .accessibilityIdentifier("food.unit." + unit.rawValue)
                         .accessibilityAddTraits(draft.unit == unit ? .isSelected : [])
@@ -2027,7 +2027,7 @@ private struct FoodEditor<QualityAction: View>: View {
                 Button { draft.percent = "100" } label: {
                     Text("Full amount").font(.caption.bold()).frame(minHeight: 28)
                 }.accessibilityIdentifier("food.full")
-            }.ritmActionStyle()
+            }.ainsiActionStyle()
             fieldLayout {
                 Text("1 serving =").fixedSize()
                     .accessibilityIdentifier("food.referenceSize")
@@ -2195,7 +2195,7 @@ private struct FoodEditor<QualityAction: View>: View {
 }
 
 struct RegionPicker: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     var select: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -2260,7 +2260,7 @@ private struct CameraView: UIViewControllerRepresentable {
 }
 
 private struct AnalysisPhotoPreview: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     let photo: CapturePhoto
     @Environment(\.dismiss) private var dismiss
     @State private var preview: Data?

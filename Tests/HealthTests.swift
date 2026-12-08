@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 @MainActor final class HealthTests: XCTestCase {
     private let day = "2026-12-01"
@@ -485,12 +485,12 @@ import XCTest
 }
 
 extension HealthTests {
-    func testTwoRitmDiariesMergeWithoutEchoAndRespectDeletion() async throws {
+    func testTwoAinsiDiariesMergeWithoutEchoAndRespectDeletion() async throws {
         let a = temporaryURL(), b = temporaryURL()
         defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
         let first = Diary(url: a), second = Diary(url: b)
         var settings = HealthSettings(enabled: true)
-        settings.syncRitm = true
+        settings.syncAinsi = true
         first.setHealthSettings(settings)
         second.setHealthSettings(settings)
         let food = Food(name: "Rice", kcal: 600, protein: 14, sodium: 200, note: "private", multiplier: 0.5,
@@ -500,11 +500,11 @@ extension HealthTests {
         let incoming = first.healthPendingWrites.compactMap { write -> HealthSample? in
             guard let amount = write.value else { return nil }
             return HealthSample(id: UUID(), metric: write.metric, value: amount, date: write.date,
-                                sourceID: "Ritm", sourceName: "Ritm", syncID: write.id, syncVersion: write.version, meal: write.meal)
+                                sourceID: "Ainsi", sourceName: "Ainsi", syncID: write.id, syncVersion: write.version, meal: write.meal)
         }
-        XCTAssertTrue(first.applyRitmSnapshot(incoming, at: syncDate))
+        XCTAssertTrue(first.applyAinsiSnapshot(incoming, at: syncDate))
         XCTAssertEqual(first.effectiveFoods(day).count, 1)
-        XCTAssertTrue(second.applyRitmSnapshot(incoming + incoming, at: syncDate))
+        XCTAssertTrue(second.applyAinsiSnapshot(incoming + incoming, at: syncDate))
         XCTAssertEqual(second.weights[day], 70)
         let remote = try XCTUnwrap(second.effectiveFoods(day).first)
         XCTAssertEqual(remote.name, "Rice")
@@ -518,10 +518,10 @@ extension HealthTests {
         second.save([Food(name: "Beans", kcal: 100)], day: day)
         XCTAssertEqual(second.dailyCalories[day], 400)
         XCTAssertEqual(Diary(url: b).effectiveFoods(day).count, 2)
-        XCTAssertTrue(second.applyRitmSnapshot([], at: syncDate.addingTimeInterval(10)))
+        XCTAssertTrue(second.applyAinsiSnapshot([], at: syncDate.addingTimeInterval(10)))
         XCTAssertEqual(second.dailyCalories[day], 100)
         XCTAssertNil(second.weights[day])
-        XCTAssertTrue(second.applyRitmSnapshot(incoming, at: syncDate))
+        XCTAssertTrue(second.applyAinsiSnapshot(incoming, at: syncDate))
         XCTAssertEqual(second.dailyCalories[day], 100)
     }
 
@@ -530,14 +530,14 @@ extension HealthTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let diary = Diary(url: url)
         var settings = HealthSettings(enabled: true)
-        settings.syncRitm = true
+        settings.syncAinsi = true
         diary.setHealthSettings(settings)
         diary.setWeight(71, day: day)
         let write = try XCTUnwrap(diary.healthPendingWrites.first)
         diary.acknowledgeHealthWrite(write)
-        let newer = HealthSample(id: UUID(), metric: .weight, value: 72, date: write.date, sourceID: "Ritm",
-                                 sourceName: "Ritm", syncID: write.id, syncVersion: write.version + 100)
-        diary.applyRitmSnapshot([newer], at: syncDate)
+        let newer = HealthSample(id: UUID(), metric: .weight, value: 72, date: write.date, sourceID: "Ainsi",
+                                 sourceName: "Ainsi", syncID: write.id, syncVersion: write.version + 100)
+        diary.applyAinsiSnapshot([newer], at: syncDate)
         XCTAssertEqual(diary.weights[day], 72)
         XCTAssertEqual(diary.localWeights[day], 71)
         diary.setWeight(73, day: day)
@@ -555,18 +555,18 @@ extension HealthTests {
         XCTAssertNil(old.meal)
         diary.acknowledgeHealthWrite(old)
         var settings = diary.healthSettings
-        settings.syncRitm = true
+        settings.syncAinsi = true
         diary.setHealthSettings(settings)
         XCTAssertEqual(diary.healthPendingWrites.first?.meal?.name, "Apple")
         XCTAssertGreaterThan(diary.healthPendingWrites.first?.version ?? 0, old.version)
-        XCTAssertFalse(try JSONDecoder().decode(HealthSettings.self, from: Data(#"{"enabled":true,"readWeight":true,"readNutrition":true,"writeWeight":true,"writeNutrition":true}"#.utf8)).syncRitm)
+        XCTAssertFalse(try JSONDecoder().decode(HealthSettings.self, from: Data(#"{"enabled":true,"readWeight":true,"readNutrition":true,"writeWeight":true,"writeNutrition":true}"#.utf8)).syncAinsi)
     }
 }
 
 extension HealthTests {
     private func devices() -> HealthSettings {
         var settings = HealthSettings(enabled: true)
-        settings.syncRitm = true
+        settings.syncAinsi = true
         return settings
     }
 
@@ -574,7 +574,7 @@ extension HealthTests {
         diary.healthPendingWrites.compactMap { write in
             guard let amount = write.value else { return nil }
             return HealthSample(id: UUID(), metric: write.metric, value: amount, date: write.date,
-                                sourceID: "Ritm", sourceName: "Ritm", syncID: write.id, syncVersion: write.version, meal: write.meal)
+                                sourceID: "Ainsi", sourceName: "Ainsi", syncID: write.id, syncVersion: write.version, meal: write.meal)
         }
     }
 
@@ -588,20 +588,20 @@ extension HealthTests {
         first.setLogStatus(.incomplete, day: day)
         let partial = samples(from: first)
         first.healthPendingWrites.forEach { first.acknowledgeHealthWrite($0) }
-        second.applyRitmSnapshot(partial, at: syncDate)
+        second.applyAinsiSnapshot(partial, at: syncDate)
         XCTAssertNil(second.dailyCalories[day])
         XCTAssertEqual(Diary(url: b).logStatus(day), .incomplete)
         second.setLogStatus(nil, day: day)
         let cleared = samples(from: second)
         XCTAssertEqual(cleared.count, 1)
-        first.applyRitmSnapshot(cleared, at: syncDate)
+        first.applyAinsiSnapshot(cleared, at: syncDate)
         XCTAssertEqual(first.dailyCalories[day], 300)
-        first.applyRitmSnapshot(partial, at: syncDate.addingTimeInterval(1))
+        first.applyAinsiSnapshot(partial, at: syncDate.addingTimeInterval(1))
         XCTAssertEqual(first.dailyCalories[day], 300)
         XCTAssertEqual(first.foods(day).count, 1)
         first.setLogStatus(.fasting, day: day, overridingFood: true)
         second.healthPendingWrites.forEach { second.acknowledgeHealthWrite($0) }
-        second.applyRitmSnapshot(samples(from: first) + partial, at: syncDate.addingTimeInterval(2))
+        second.applyAinsiSnapshot(samples(from: first) + partial, at: syncDate.addingTimeInterval(2))
         XCTAssertEqual(second.dailyCalories[day], 0)
         XCTAssertEqual(second.foods(day).first?.protein, 7)
         XCTAssertEqual(second.foods(day).count, 1)
@@ -621,11 +621,11 @@ extension HealthTests {
         first.save([food], day: day)
         let updates = samples(from: first)
         let energy = try XCTUnwrap(updates.first { $0.metric == .energy })
-        second.applyRitmSnapshot(original + [energy], at: syncDate)
+        second.applyAinsiSnapshot(original + [energy], at: syncDate)
         XCTAssertEqual(second.foods(day).first?.kcal, 250)
         XCTAssertNil(second.foods(day).first?.protein)
         XCTAssertEqual(second.foods(day).first?.fat, 0)
-        second.applyRitmSnapshot(updates + original, at: syncDate.addingTimeInterval(1))
+        second.applyAinsiSnapshot(updates + original, at: syncDate.addingTimeInterval(1))
         XCTAssertEqual(second.foods(day).first?.protein, 15)
         XCTAssertEqual(second.foods(day).count, 1)
     }
@@ -638,9 +638,9 @@ extension HealthTests {
         diary.setWeight(71, day: day)
         let write = try XCTUnwrap(diary.healthPendingWrites.first)
         diary.acknowledgeHealthWrite(write)
-        let newer = HealthSample(id: UUID(), metric: .weight, value: 72, date: write.date, sourceID: "Ritm",
-                                 sourceName: "Ritm", syncID: write.id, syncVersion: write.version + 100)
-        diary.applyRitmSnapshot([newer], at: syncDate)
+        let newer = HealthSample(id: UUID(), metric: .weight, value: 72, date: write.date, sourceID: "Ainsi",
+                                 sourceName: "Ainsi", syncID: write.id, syncVersion: write.version + 100)
+        diary.applyAinsiSnapshot([newer], at: syncDate)
         diary.setWeight(71, day: day)
         XCTAssertEqual(diary.weights[day], 72)
         diary.setWeight(diary.weights[day], day: day)
@@ -700,12 +700,12 @@ extension HealthTests {
 }
 
 extension HealthTests {
-    func testExistingRitmDeviceConsentDoesNotPublishLabelsUntilOptedIn() async throws {
+    func testExistingAinsiDeviceConsentDoesNotPublishLabelsUntilOptedIn() async throws {
         let url = temporaryURL()
         defer { try? FileManager.default.removeItem(at: url) }
         let legacy = #"{"enabled":true,"readWeight":true,"readNutrition":true,"writeWeight":true,"writeNutrition":true,"ritmDevices":true}"#
         var settings = try JSONDecoder().decode(HealthSettings.self, from: Data(legacy.utf8))
-        XCTAssertTrue(settings.syncRitm)
+        XCTAssertTrue(settings.syncAinsi)
         XCTAssertFalse(settings.shareDayLabels)
         let diary = Diary(url: url)
         diary.setHealthSettings(settings)
@@ -757,12 +757,12 @@ extension HealthTests {
             var meal = HealthMeal(item, day: day)
             meal.decision = try JSONDecoder().decode(HealthDayDecision.self, from: Data(raw.utf8))
             return HealthSample(id: UUID(), metric: .energy, value: 250, date: Day.date(day),
-                                sourceID: "Ritm", sourceName: "Ritm", syncID: "food.\(item.id.uuidString).energy",
+                                sourceID: "Ainsi", sourceName: "Ainsi", syncID: "food.\(item.id.uuidString).energy",
                                 syncVersion: 1, meal: meal)
         }
         let partial = try labelled(1, "incomplete"), fast = try labelled(2, "fasting")
-        first.applyRitmSnapshot([partial, fast], at: syncDate)
-        second.applyRitmSnapshot([fast, partial], at: syncDate)
+        first.applyAinsiSnapshot([partial, fast], at: syncDate)
+        second.applyAinsiSnapshot([fast, partial], at: syncDate)
         XCTAssertEqual(first.logStatus(day), .fasting)
         XCTAssertEqual(second.logStatus(day), .fasting)
         XCTAssertTrue(first.healthPendingWrites.isEmpty)
@@ -790,10 +790,10 @@ extension HealthTests {
     func testRemoteAcknowledgementDoesNotInventASnapshot() async throws {
         var state = HealthState()
         state.settings.enabled = true
-        state.settings.syncRitm = true
+        state.settings.syncAinsi = true
         let food = Food(name: "Rice", kcal: 250)
         let sample = HealthSample(id: UUID(), metric: .energy, value: 250, date: Day.date(day),
-                                  sourceID: "local.ration.Ritm", sourceName: "Ritm",
+                                  sourceID: "local.ration.Ritm", sourceName: "Ainsi",
                                   syncID: "food.\(food.id.uuidString).energy", syncVersion: 10,
                                   meal: HealthMeal(food, day: day))
         state.replaceDeviceSamples([sample], at: .now)

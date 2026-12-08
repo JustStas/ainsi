@@ -1,5 +1,5 @@
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 final class BarcodeStoreTests: XCTestCase {
     func testCheckDigitAndEquivalentUPC() {
@@ -69,7 +69,7 @@ extension BarcodeStoreTests {
         let target = BarcodeStore(diaryURL: root.appendingPathComponent("b"))
         XCTAssertTrue(try source.cloudEntries().isEmpty)
         let code = "4006381333931"
-        let saved = expectation(forNotification: .init("RitmSidecarChanged"), object: nil)
+        let saved = expectation(forNotification: .init("AinsiSidecarChanged"), object: nil)
         try source.save(Food(name: "Oats", kcal: 355), code: code)
         wait(for: [saved], timeout: 0.1)
         let entries = try source.cloudEntries()

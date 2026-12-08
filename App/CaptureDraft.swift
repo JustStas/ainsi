@@ -90,7 +90,7 @@ struct CaptureDraftSummary: Identifiable, Equatable {
 }
 
 extension Notification.Name {
-    static let ritmMealDraftRemoved = Self("RitmMealDraftRemoved")
+    static let ainsiMealDraftRemoved = Self("AinsiMealDraftRemoved")
 }
 
 struct CaptureDraftRemoval: Identifiable, Equatable {
@@ -188,7 +188,7 @@ struct CaptureDraftStore: Equatable {
         let staged = try removalDirectory(removal)
         // A same-directory move preserves the manifest, photographs and file protection.
         try FileManager.default.moveItem(at: meal.directory, to: staged)
-        NotificationCenter.default.post(name: .ritmMealDraftRemoved, object: meal.directory)
+        NotificationCenter.default.post(name: .ainsiMealDraftRemoved, object: meal.directory)
         meal.notifyChange()
         return removal
     }
@@ -319,7 +319,7 @@ struct CaptureDraftStore: Equatable {
     }
 
     private func notifyChange() {
-        NotificationCenter.default.post(name: .init("RitmSidecarChanged"), object: directory)
+        NotificationCenter.default.post(name: .init("AinsiSidecarChanged"), object: directory)
     }
 
     private func write(_ draft: CaptureDraft, photos: [CapturePhoto]) throws {
@@ -453,7 +453,7 @@ struct CaptureDraftStore: Equatable {
         for key in existing.keys where entries[key] == nil {
             try FileManager.default.removeItem(at: destination(key).directory)
         }
-        NotificationCenter.default.post(name: .init("RitmDraftsImported"), object: directory)
+        NotificationCenter.default.post(name: .init("AinsiDraftsImported"), object: directory)
     }
 
     private func validate(_ draft: CaptureDraft) throws {

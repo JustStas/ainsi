@@ -1,7 +1,7 @@
 #if targetEnvironment(simulator)
 import HealthKit
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 @MainActor final class HealthRoundTripTests: XCTestCase {
     func testRealHealthKitCreatesReplacesAndDeletesDiarySamples() async throws {
@@ -59,7 +59,7 @@ import XCTest
         }
 
         var settings = diary.healthSettings
-        settings.syncRitm = true
+        settings.syncAinsi = true
         diary.setHealthSettings(settings)
         let mirrorURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: mirrorURL) }

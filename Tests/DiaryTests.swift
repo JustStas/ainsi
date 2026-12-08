@@ -1,5 +1,5 @@
 import XCTest
-@testable import Ritm
+@testable import Ainsi
 
 final class DiaryStripTests: XCTestCase {
     func testFeedbackTracksOnlyDayCrossingsDuringDragAndGlide() {
@@ -425,18 +425,18 @@ final class PlanningWeightTests: XCTestCase {
 
 final class WidgetDayTests: XCTestCase {
     func testRolloverClearsYesterdayButKeepsGoal() throws {
-        let day = RitmDaySnapshot(day: "2026-12-04", kcal: 1475, target: 2010, protein: 96, fat: 48, carbs: 165)
+        let day = AinsiDaySnapshot(day: "2026-12-04", kcal: 1475, target: 2010, protein: 96, fat: 48, carbs: 165)
         XCTAssertEqual(day.balance, 535)
         let next = day.forDate(Day.date("2026-12-05"))
         XCTAssertEqual(next.day, "2026-12-05")
         XCTAssertEqual(next.balance, 2010)
         XCTAssertEqual(next.protein, 0)
         XCTAssertEqual(next.kcal, 0)
-        XCTAssertEqual(try JSONDecoder().decode(RitmDaySnapshot.self, from: JSONEncoder().encode(day)), day)
+        XCTAssertEqual(try JSONDecoder().decode(AinsiDaySnapshot.self, from: JSONEncoder().encode(day)), day)
     }
 
     func testOverBudgetPartialAndMissingNumbers() {
-        var day = RitmDaySnapshot(day: "2026-12-04", kcal: 2150, target: 2000, protein: 105.8, fat: nil, carbs: 220)
+        var day = AinsiDaySnapshot(day: "2026-12-04", kcal: 2150, target: 2000, protein: 105.8, fat: nil, carbs: 220)
         XCTAssertEqual(day.balance, -150)
         XCTAssertEqual(day.percent, 1)
         XCTAssertEqual(day.proteinText, "106")

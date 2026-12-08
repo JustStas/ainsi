@@ -1,7 +1,7 @@
 import Foundation
 import WidgetKit
 
-struct RitmDaySnapshot: Codable, Equatable {
+struct AinsiDaySnapshot: Codable, Equatable {
     var day: String
     var kcal, target, protein, fat, carbs: Double?
     var partial: Set<String> = []
@@ -46,7 +46,7 @@ struct RitmDaySnapshot: Codable, Equatable {
     }
 }
 
-enum RitmWidgetStore {
+enum AinsiWidgetStore {
     static let energyKind = "RitmDailyNutrition"
     static let macroKind = "RitmDailyMacros"
 
@@ -55,12 +55,12 @@ enum RitmWidgetStore {
             .appendingPathComponent("today.json")
     }
 
-    static func load() -> RitmDaySnapshot? {
+    static func load() -> AinsiDaySnapshot? {
         guard let url = file, let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(RitmDaySnapshot.self, from: data)
+        return try? JSONDecoder().decode(AinsiDaySnapshot.self, from: data)
     }
 
-    @MainActor static func publish(_ snapshot: RitmDaySnapshot) {
+    @MainActor static func publish(_ snapshot: AinsiDaySnapshot) {
         guard var url = file, load() != snapshot else { return }
         do {
             let data = try JSONEncoder().encode(snapshot)
@@ -71,7 +71,7 @@ enum RitmWidgetStore {
             for kind in [energyKind, macroKind] { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
         } catch {
             // A later foreground refresh retries the write. Never log nutrition data.
-            NSLog("Ritm could not update the Lock Screen snapshot (%ld)", (error as NSError).code)
+            NSLog("Ainsi could not update the Lock Screen snapshot (%ld)", (error as NSError).code)
         }
     }
 }

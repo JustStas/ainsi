@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct LoginScreen: View {
-    @Environment(\.ritmTheme) private var theme
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var auth = Auth.shared
     @State private var error: String?

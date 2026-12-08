@@ -1,6 +1,6 @@
 import XCTest
 import CloudKit
-@testable import Ritm
+@testable import Ainsi
 
 @MainActor private final class MemoryCloud: CloudTransport {
     var user = "A"
@@ -113,12 +113,12 @@ extension CloudSyncTests {
         a.save([meal], day: day)
         try await sync.exchange(a)
         var settings = HealthSettings(enabled: true)
-        settings.syncRitm = true
+        settings.syncAinsi = true
         b.setHealthSettings(settings)
         let sample = HealthSample(id: UUID(), metric: .energy, value: 81, date: Day.date(day),
-                                  sourceID: "ritm", sourceName: "Ritm", syncID: "food.\(meal.id.uuidString).energy",
+                                  sourceID: "ainsi", sourceName: "Ainsi", syncID: "food.\(meal.id.uuidString).energy",
                                   syncVersion: 1, meal: HealthMeal(meal, day: day))
-        XCTAssertTrue(b.applyRitmSnapshot([sample], at: .now))
+        XCTAssertTrue(b.applyAinsiSnapshot([sample], at: .now))
         XCTAssertEqual(b.foods(day).first?.sourceType, "apple_health")
         try await sync.exchange(b)
         XCTAssertEqual(b.foods(day), [meal])
@@ -126,7 +126,7 @@ extension CloudSyncTests {
         a.delete(meal, day: day)
         try await sync.exchange(a)
         try await sync.exchange(b)
-        XCTAssertTrue(b.applyRitmSnapshot([sample], at: .now))
+        XCTAssertTrue(b.applyAinsiSnapshot([sample], at: .now))
         XCTAssertTrue(b.foods(day).isEmpty)
     }
 
