@@ -4,6 +4,7 @@ struct SettingsScreen: View {
     @Binding var selection: AinsiTheme
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var store: Diary
     @EnvironmentObject private var health: HealthService
     @ObservedObject private var auth = Auth.shared
@@ -59,6 +60,30 @@ struct SettingsScreen: View {
                     .listRowBackground(theme.panel)
             } header: {
                 Text("Food analysis")
+            }
+
+            Section {
+                Link(destination: URL(string: "https://t.me/+2U5n1B-C5NBiZWQy")!) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) {
+                            Image("TelegramLogo")
+                                .accessibilityHidden(true)
+                            if !textSize.isAccessibilitySize { telegramTitle }
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right")
+                                .font(.subheadline)
+                                .foregroundStyle(theme.muted)
+                                .accessibilityHidden(true)
+                        }
+                        if textSize.isAccessibilitySize { telegramTitle }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("settings.telegram")
+                .listRowBackground(theme.panel)
+            } header: {
+                Text("Feedback")
             } footer: {
                 if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
@@ -89,6 +114,12 @@ struct SettingsScreen: View {
             }
             .preferredColorScheme(selection.appearance)
         }
+    }
+
+    private var telegramTitle: some View {
+        Text("Join Ainsi Beta on Telegram")
+            .foregroundStyle(theme.ink)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func row(_ title: LocalizedStringKey, icon: String, value: String) -> some View {

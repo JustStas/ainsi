@@ -710,6 +710,18 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["onboarding.finish"].exists)
     }
 
+    func testSettingsShowsTelegramFeedbackLink() {
+        continueAfterFailure = false
+        let app = layoutApp([])
+        tap(app.buttons["settings.open"])
+        let link = app.descendants(matching: .any)["settings.telegram"].firstMatch
+        for _ in 0..<3 where !link.isHittable { app.swipeUp() }
+        XCTAssertTrue(link.isHittable)
+        XCTAssertEqual(link.label, "Join Ainsi Beta on Telegram")
+        XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+        snapshot(app, "telegram-feedback")
+    }
+
     func testSettingsShowsAppVersionAndBuild() {
         let app = launch()
         tap(app.buttons["settings.open"])
