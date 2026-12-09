@@ -89,13 +89,18 @@ struct SettingsScreen: View {
             }
 
             Section {
-                externalLink("GitHub", icon: "chevron.left.forwardslash.chevron.right",
-                             destination: URL(string: "https://github.com/JustStas/ainsi")!)
-                    .accessibilityIdentifier("settings.github")
+                externalLink("GitHub", destination: URL(string: "https://github.com/JustStas/ainsi")!) {
+                    Image("GitHubLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
+                }
+                .accessibilityIdentifier("settings.github")
 
-                externalLink("Privacy Policy", icon: "hand.raised",
-                             destination: URL(string: "https://github.com/JustStas/ainsi/blob/main/PRIVACY.md")!)
-                    .accessibilityIdentifier("settings.privacyPolicy")
+                externalLink("Privacy Policy", destination: URL(string: "https://github.com/JustStas/ainsi/blob/main/PRIVACY.md")!) {
+                    Image(systemName: "hand.raised").foregroundStyle(theme.accent)
+                }
+                .accessibilityIdentifier("settings.privacyPolicy")
             } header: {
                 Text("About")
             } footer: {
@@ -136,13 +141,13 @@ struct SettingsScreen: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func externalLink(_ title: LocalizedStringKey, icon: String, destination: URL) -> some View {
+    private func externalLink<Icon: View>(_ title: LocalizedStringKey, destination: URL, @ViewBuilder icon: () -> Icon) -> some View {
         Link(destination: destination) {
             HStack {
                 Label {
                     Text(title).foregroundStyle(theme.ink)
                 } icon: {
-                    Image(systemName: icon).foregroundStyle(theme.accent)
+                    icon().accessibilityHidden(true)
                 }
                 Spacer()
                 Image(systemName: "arrow.up.right")
