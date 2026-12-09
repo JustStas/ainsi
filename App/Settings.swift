@@ -86,6 +86,18 @@ struct SettingsScreen: View {
                 .listRowBackground(theme.panel)
             } header: {
                 Text("Feedback")
+            }
+
+            Section {
+                externalLink("GitHub", icon: "chevron.left.forwardslash.chevron.right",
+                             destination: URL(string: "https://github.com/JustStas/ainsi")!)
+                    .accessibilityIdentifier("settings.github")
+
+                externalLink("Privacy Policy", icon: "hand.raised",
+                             destination: URL(string: "https://github.com/JustStas/ainsi/blob/main/PRIVACY.md")!)
+                    .accessibilityIdentifier("settings.privacyPolicy")
+            } header: {
+                Text("About")
             } footer: {
                 if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
@@ -122,6 +134,26 @@ struct SettingsScreen: View {
         Text("Join Ainsi Beta on Telegram")
             .foregroundStyle(theme.ink)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func externalLink(_ title: LocalizedStringKey, icon: String, destination: URL) -> some View {
+        Link(destination: destination) {
+            HStack {
+                Label {
+                    Text(title).foregroundStyle(theme.ink)
+                } icon: {
+                    Image(systemName: icon).foregroundStyle(theme.accent)
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .listRowBackground(theme.panel)
     }
 
     private func row(_ title: LocalizedStringKey, icon: String, value: String) -> some View {
