@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     @EnvironmentObject private var store: Diary
     @EnvironmentObject private var health: HealthService
     @ObservedObject private var auth = Auth.shared
+    @AppStorage(FoodAnalysisPreferences.modelKey) private var analysisModel = ""
     @AppStorage("foodRegion") private var country = "GB"
     @State private var detail: Detail?
     @Environment(\.colorScheme) private var scheme
@@ -55,6 +56,15 @@ struct SettingsScreen: View {
                     row("Preferred country", icon: "globe", value: RegionPicker.name(country))
                 }
                 .accessibilityIdentifier("settings.country")
+                .listRowBackground(theme.panel)
+
+                NavigationLink {
+                    FoodModelSettings()
+                } label: {
+                    row("Model settings", icon: "sparkles",
+                        value: analysisModel.isEmpty ? "Automatic" : FoodAnalysisPreferences.modelName(analysisModel))
+                }
+                .accessibilityIdentifier("settings.model")
                 .listRowBackground(theme.panel)
 
                 BarcodeAnalysisPreference(showsPanel: false)
@@ -414,5 +424,122 @@ private struct ThemeSample: View {
         }
         .padding(9)
         .background(palette.macroFill(for: role), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct FoodModelSettings: View {
+    @Environment(\.ainsiTheme) private var theme
+    @ObservedObject private var auth = Auth.shared
+    @AppStorage(FoodAnalysisPreferences.modelKey) private var model = ""
+    @AppStorage(FoodAnalysisPreferences.effortKey) private var effort = ""
+    @AppStorage(FoodAnalysisPreferences.instructionsKey) private var instructions = ""
+    @AppStorage(FoodAnalysisPreferences.searchKey) private var search = "auto"
+    @State private var catalog: [String]?
+    @State private var loading = false
+    @State private var loadFailed = false
+    @State private var refresh = 0
+
+    private var effectiveModel: String? {
+        if !model.isEmpty { return model }
+        return Analyzer.automaticModel(in: catalog ?? [])
+    }
+
+    private var efforts: [String] {
+        effectiveModel.map(FoodAnalysisPreferences.efforts(for:)) ?? []
+    }
+
+    private var effortSelection: Binding<String> {
+        Binding(get: { efforts.contains(effort) ? effort : "" }, set: { effort = $0 })
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Model", selection: $model) {
+                    Text("Automatic").tag("")
+                    if !model.isEmpty && !(catalog ?? []).contains(model) {
+                        Text(FoodAnalysisPreferences.modelName(model)).tag(model)
+                    }
+                    ForEach(catalog ?? [], id: \.self) { slug in
+                        Text(FoodAnalysisPreferences.modelName(slug)).tag(slug)
+                    }
+                }
+                .accessibilityIdentifier("modelSettings.model")
+                .listRowBackground(theme.panel)
+                if loading {
+                    ProgressView("Loading models…").listRowBackground(theme.panel)
+                } else if loadFailed {
+                    Button("Retry loading models") { refresh += 1 }.listRowBackground(theme.panel)
+                }
+                Picker("Reasoning effort", selection: effortSelection) {
+                    Text("Model default").tag("")
+                    ForEach(efforts, id: \.self) { value in
+                        Text(value == "xhigh" ? "Extra high" : value.capitalized).tag(value)
+                    }
+                }
+                .accessibilityIdentifier("modelSettings.effort")
+                .disabled(efforts.isEmpty)
+                .listRowBackground(theme.panel)
+            } footer: {
+                if !auth.connected {
+                    Text("Connect your ChatGPT account to see available models.")
+                } else if let catalog, let automatic = Analyzer.automaticModel(in: catalog) {
+                    if !model.isEmpty && !catalog.contains(model) {
+                        Text("Your selected model is unavailable. Choose another model or Automatic.")
+                    } else {
+                        Text("Automatic currently uses \(FoodAnalysisPreferences.modelName(automatic)). Higher reasoning effort can take longer.")
+                    }
+                } else if catalog?.isEmpty == true {
+                    Text("Your account has no models available for photo analysis.")
+                }
+            }
+
+            Section {
+                TextEditor(text: $instructions)
+                    .accessibilityLabel("Additional instructions")
+                    .accessibilityIdentifier("modelSettings.instructions")
+                    .frame(minHeight: 110)
+                    .scrollContentBackground(.hidden)
+                    .listRowBackground(theme.panel)
+            } header: {
+                Text("Additional instructions")
+            } footer: {
+                Text("For example, “My usual coffee is a flat white with oat milk.” Saved on this device and sent with food analyses. Notes for the current meal take priority.")
+            }
+
+            Section {
+                Picker("Web search", selection: $search) {
+                    Text("Automatic").tag("auto")
+                    Text("Always").tag("always")
+                }
+                .accessibilityIdentifier("modelSettings.search")
+                .listRowBackground(theme.panel)
+            } header: {
+                Text("Advanced")
+            } footer: {
+                Text("Automatic uses search when needed, including for recognised menus and branded products. Always searches for every analysis.")
+            }
+        }
+        .foregroundStyle(theme.ink)
+        .scrollContentBackground(.hidden)
+        .background(theme.bg)
+        .tint(theme.accent)
+        .navigationTitle("Model settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(auth.connected)-\(refresh)") {
+            catalog = nil
+            loadFailed = false
+            loading = false
+            guard auth.connected else { return }
+            loading = true
+            do {
+                let models = try await Analyzer.foodAnalysisModels()
+                try Task.checkCancellation()
+                catalog = models
+            } catch {
+                if !Task.isCancelled { loadFailed = true }
+            }
+            if !Task.isCancelled { loading = false }
+        }
     }
 }

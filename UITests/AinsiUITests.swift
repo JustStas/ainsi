@@ -764,6 +764,24 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["onboarding.finish"].exists)
     }
 
+    func testFoodModelSettingsOpensAndRetainsInstructions() {
+        continueAfterFailure = false
+        let app = launch()
+        tap(app.buttons["settings.open"])
+        let row = app.buttons["settings.model"]
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        tap(row)
+        let instructions = app.textViews["modelSettings.instructions"]
+        XCTAssertTrue(instructions.waitForExistence(timeout: 5))
+        instructions.tap()
+        instructions.typeText("My usual coffee uses oat milk.")
+        tap(app.navigationBars["Model settings"].buttons["Settings"])
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        tap(row)
+        XCTAssertTrue(instructions.waitForExistence(timeout: 5))
+        XCTAssertTrue((instructions.value as? String)?.contains("My usual coffee uses oat milk.") == true)
+    }
+
     func testSettingsShowsTelegramFeedbackLink() {
         continueAfterFailure = false
         let app = layoutApp([])
