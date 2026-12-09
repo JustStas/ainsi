@@ -1932,10 +1932,6 @@ private struct FoodEditor<QualityAction: View>: View {
                 .disabled(draft.correctionInput == nil)
                 .accessibilityIdentifier("food.correct")
             }
-            if let food = draft.food, food.quality != nil || food.publishedQuality != nil {
-                Divider()
-                QualityFoodDetails(food: food)
-            }
             qualityAction()
             if !item.note.isEmpty {
                 Divider()
@@ -2119,31 +2115,36 @@ private struct FoodEditor<QualityAction: View>: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Values for " + PortionUnit.serving.display(draft.original.servingCount ?? 1))
                     .font(.footnote).foregroundStyle(theme.muted)
-                labelField("Saturated fat", "saturatedFat", $draft.saturatedFat)
+                let food = draft.food
+                labelField("Saturated fat", "saturatedFat", $draft.saturatedFat, key: .saturatedFatG)
+                if let food, let percent = QualityReport.sum(.saturated, [food]).value {
+                    Text(percent.formatted(.number.precision(.fractionLength(0...1)).locale(journalLocale)) + "% of energy")
+                        .font(.caption).foregroundStyle(theme.muted)
+                }
                 labelField("Total sugars", "sugars", $draft.sugars)
-                labelField("Free sugars", "freeSugarsG", qualityBinding(.freeSugarsG))
-                Text("Count added sugars, honey, syrups and sugars from juice or purée. Leave unknown amounts blank. Enter 0 for none.")
+                labelField("Free sugars", "freeSugarsG", qualityBinding(.freeSugarsG), key: .freeSugarsG)
+                Text("Include added sugars, honey, syrups and sugars from juice or purée.")
                     .font(.footnote).foregroundStyle(theme.muted)
                 Divider()
-                labelField("Fruit & veg", "fruitVegG", qualityBinding(.fruitVegG))
-                labelField("Cooked pulses", "legumesG", qualityBinding(.legumesG))
-                labelField("Juice & smoothies", "juiceMl", qualityBinding(.juiceMl), unit: "mL")
-                Text("Exclude potatoes, pulses and juice from Fruit & veg. Enter pulses and juice separately, including 0 for none.")
-                    .font(.footnote).foregroundStyle(theme.muted)
+                labelField("Salt", "salt", $draft.salt, key: .sodiumMg)
+                labelField("Sodium", "sodium", $draft.sodium, unit: "mg", key: .sodiumMg)
                 Divider()
-                labelField("Salt", "salt", $draft.salt)
-                labelField("Sodium", "sodium", $draft.sodium, unit: "mg")
-                Text("Enter either salt or sodium.")
+                labelField("Fruit & veg", "fruitVegG", qualityBinding(.fruitVegG), key: .fruitVegG)
+                labelField("Cooked pulses", "legumesG", qualityBinding(.legumesG), key: .legumesG)
+                labelField("Juice & smoothies", "juiceMl", qualityBinding(.juiceMl), unit: "mL", key: .juiceMl)
+                Text("Exclude potatoes, pulses and juice from Fruit & veg. Enter 0 for none or leave unknown amounts blank.")
                     .font(.footnote).foregroundStyle(theme.muted)
-                if let food = draft.food, food.multiplier != 1,
-                   LabelNutrient.allCases.contains(where: { food[keyPath: $0.field] != nil }) {
-                    Divider()
-                    Text("For the selected quantity").font(.footnote).foregroundStyle(theme.muted)
-                    ForEach(LabelNutrient.allCases, id: \.self) { nutrient in
-                        let value = food[keyPath: nutrient.field].map { $0 * food.multiplier }
-                        LabelNutrientRow(nutrient: nutrient, amount: value.map(NutrientAmount.complete) ?? .unknown)
-                            .accessibilityIdentifier("food.consumed." + nutrient.rawValue)
+                if let food {
+                    let produce = QualityReport.sum(.produce, [food])
+                    if produce.value != nil {
+                        Text("Including eligible pulses and juice · " + produce.amount)
+                            .font(.caption).foregroundStyle(theme.muted)
                     }
+                    Divider()
+                    if food.multiplier != 1 {
+                        Text("For the selected quantity").font(.footnote.bold())
+                    }
+                    QualityFoodDetails(food: food)
                 }
             }.padding(.top, 12)
         } label: {
@@ -2161,8 +2162,8 @@ private struct FoodEditor<QualityAction: View>: View {
         return nil
     }
 
-    private func numberField(_ name: String, _ id: String, _ value: Binding<String>) -> some View {
-        TextField("—", text: value)
+    private func numberField(_ name: String, _ id: String, _ value: Binding<String>, prompt: String? = nil) -> some View {
+        TextField("—", text: value, prompt: prompt.map { Text($0).foregroundColor(theme.ink) })
             .focused($editingNutrient, equals: id)
             .keyboardType(.decimalPad).monospacedDigit()
             .accessibilityLabel(name)
@@ -2173,20 +2174,35 @@ private struct FoodEditor<QualityAction: View>: View {
         Binding(get: { draft[quality: key] }, set: { draft[quality: key] = $0 })
     }
 
-    private func labelField(_ name: String, _ id: String, _ value: Binding<String>, unit: String = "g") -> some View {
-        measurementRow(name, unit: unit) {
-            numberField(name + ", " + unit, id, value)
-        }
-    }
-
-    private func measurementRow(_ name: String, unit: String,
-                                @ViewBuilder input: () -> some View) -> some View {
-        fieldLayout {
-            Text(name).font(.subheadline)
+    private func labelField(_ name: String, _ id: String, _ value: Binding<String>, unit: String = "g",
+                            key: MealSchema.QualityKey? = nil) -> some View {
+        let reading = id == "sugars" ? item.nutrients[\.sugars] : key.flatMap { item.nutrients[$0] }
+        let prompt = reading?.isLowerBound == true ? "≥ " + FoodDraft.format(reading?.value) : nil
+        let displayValue = reading.map { id == "salt" ? $0.value / SaltEquivalent.sodiumMgPerGram : $0.value }
+        // Display estimates without writing them into the manual override on save.
+        let input = Binding<String>(
+            get: {
+                if value.wrappedValue.isEmpty && reading?.isLowerBound != true { return FoodDraft.format(displayValue) }
+                return value.wrappedValue
+            },
+            set: { value.wrappedValue = $0 }
+        )
+        return fieldLayout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.subheadline)
+                if let food = draft.food, food.multiplier != 1, let displayValue {
+                    let amount = displayValue * food.multiplier
+                    let total = reading?.isLowerBound == true ? NutrientAmount.partial(amount) : .complete(amount)
+                    Text("Selected · " + total.formatted(unit: unit, fractionDigits: 2))
+                        .font(.caption).foregroundStyle(theme.muted)
+                        .accessibilityIdentifier("food.consumed." + id)
+                }
+            }
             HStack {
                 Spacer(minLength: 0)
-                input().multilineTextAlignment(.trailing)
-                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 130)
+                numberField(name + ", " + unit, id, input, prompt: prompt)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 130, minHeight: 44)
                 Text(unit).font(.subheadline).foregroundStyle(theme.muted)
                     .fixedSize().frame(minWidth: unitWidth, alignment: .trailing)
             }

@@ -2,6 +2,87 @@ import XCTest
 @testable import Ainsi
 
 final class QualityTests: XCTestCase {
+    func testHistoricalNutrientsUseOneValuePerFood() throws {
+        let estimate = Food(name: "Plate", kcal: 600, fat: 30, quality: [
+            "saturatedFatG": 12, "sodiumMg": 800, "freeSugarsG": 3
+        ])
+        let label = Food(name: "Bowl", kcal: 400, sugars: 8, saturatedFat: 3.5, sodium: 600,
+                         quality: ["saturatedFatG": 8, "sodiumMg": 200])
+        let data = try JSONEncoder().encode([estimate, label])
+        let foods = try JSONDecoder().decode([Food].self, from: data)
+        let summary = day(foods)
+        XCTAssertEqual(summary.amount(\.saturatedFat), .complete(15.5))
+        XCTAssertEqual(summary.amount(\.sodium), .complete(1400))
+        XCTAssertEqual(summary.reportingCount(\.saturatedFat), 2)
+        XCTAssertEqual(summary.amount(\.sugars), .partial(11))
+        XCTAssertEqual(try XCTUnwrap(QualityReport.sum(.saturated, foods).value), 15.5 * 900 / 1000, accuracy: 1e-8)
+        XCTAssertEqual(try XCTUnwrap(QualityReport.sum(.salt, foods).value), 3.5, accuracy: 1e-8)
+        XCTAssertEqual(FoodDraft(estimate).food, estimate)
+    }
+
+    func testFreeSugarsProvideOnlyALowerBoundForMissingTotal() throws {
+        let brownie = Food(name: "Brownie", kcal: 300, carbs: 40, sourceType: "merchant",
+                           quality: ["freeSugarsG": 20])
+        XCTAssertEqual(day([brownie]).amount(\.sugars), .partial(20))
+        XCTAssertNil(FoodDraft(brownie).food?.sugars)
+        var half = brownie
+        half.multiplier = 0.5
+        let labelled = Food(name: "Bowl", kcal: 400, sugars: 8, quality: ["freeSugarsG": 4])
+        XCTAssertEqual(day([half, labelled]).amount(\.sugars), .partial(18))
+        XCTAssertEqual(day([Food(kcal: 180, quality: [:])]).amount(\.sugars), .unknown)
+        var edited = FoodDraft(brownie)
+        edited.sugars = "25"
+        let saved = try XCTUnwrap(edited.food)
+        XCTAssertEqual(day([saved]).amount(\.sugars), .complete(25))
+        XCTAssertEqual(QualityReport.sum(.freeSugar, [saved]).value, 20)
+    }
+
+    func testNutrientCoverageRespectsPortionsAndMissingValues() {
+        let half = Food(name: "Half", kcal: 200, multiplier: 0.5, quality: ["saturatedFatG": 8])
+        let zero = Food(name: "Zero", kcal: 100, quality: [:])
+        let rejected = Food(name: "Invalid", kcal: 100, quality: [:], rejectedQuality: ["saturatedFatG"])
+        let published = Food(name: "Published", kcal: 100, quality: ["saturatedFatG": 5],
+                             publishedQuality: ["saturatedFatG": 0])
+        let summary = day([half, zero, rejected, published, Food(name: "Unknown", kcal: 50)])
+        XCTAssertEqual(summary.amount(\.saturatedFat), .partial(4))
+        XCTAssertEqual(summary.reportingCount(\.saturatedFat), 3)
+        XCTAssertEqual(summary.reportingCount(\.sodium), 4)
+        XCTAssertEqual(day([zero]).amount(\.sodium), .complete(0))
+        XCTAssertEqual(day([rejected]).amount(\.saturatedFat), .unknown)
+    }
+
+    func testManualOverridesSurviveReopeningAndClearing() throws {
+        var draft = FoodDraft(Food(name: "Plate", kcal: 600, fat: 30, quality: [
+            "saturatedFatG": 12, "sodiumMg": 800, "freeSugarsG": 3
+        ]))
+        draft.saturatedFat = "0"
+        draft.salt = "2"
+        let saved = try XCTUnwrap(draft.food)
+        XCTAssertEqual(saved.nutrients[.saturatedFatG]?.estimated, false)
+        XCTAssertEqual(saved.quality, ["freeSugarsG": 3])
+        XCTAssertEqual(day([saved]).amount(\.sodium), .complete(800))
+        var edit = FoodDraft(saved)
+        edit.saturatedFat = ""
+        edit.sodium = ""
+        let cleared = try XCTUnwrap(edit.food)
+        XCTAssertEqual(day([cleared]).amount(\.saturatedFat), .unknown)
+        XCTAssertNil(QualityReport.sum(.salt, [cleared]).value)
+        XCTAssertEqual(QualityReport.sum(.freeSugar, [cleared]).value, 3)
+    }
+
+    func testClearingAnEstimateLeavesAnUnknownValue() throws {
+        var draft = FoodDraft(meal())
+        draft.saturatedFat = ""
+        draft.salt = ""
+        draft[quality: .freeSugarsG] = ""
+        let food = try XCTUnwrap(draft.food)
+        for key in [MealSchema.QualityKey.saturatedFatG, .sodiumMg, .freeSugarsG] {
+            XCTAssertNil(food.nutrients[key])
+        }
+        XCTAssertEqual(food.nutrients[.fishG]?.value, 40)
+        XCTAssertTrue(draft.needsQualityEstimate)
+    }
+
     private func meal() -> Food {
         Food(name: "Meals", kcal: 2000, fiber: 30, quality: [
             "fruitVegG": 240, "legumesG": 160, "juiceMl": 300, "saturatedFatG": 20,
@@ -206,6 +287,34 @@ extension QualityTests {
 }
 
 extension QualityTests {
+    func testContributorsSkipEmptyDaysAndKeepWholeDayDenominator() throws {
+        let positive = Food(name: "Plate", kcal: 200, multiplier: 0.5, quality: ["saturatedFatG": 4])
+        let zero = Food(name: "Fruit", kcal: 100, quality: [:])
+        let unknown = Food(name: "Unknown", kcal: 50)
+        let days = [day([positive, zero], offset: -2), day([zero, unknown], offset: -1), day([positive])]
+        let focus = QualityFocus(days: days, selected: nil)
+        let groups = MealMetric.quality(.saturated).sections(focus.entries)
+        XCTAssertEqual(groups.map(\.day), [days[2].id, days[0].id])
+        XCTAssertEqual(groups.map { $0.rows.map(\.entry.food.name) }, [["Plate"], ["Plate"]])
+        XCTAssertEqual(groups.last?.total, "9%")
+        XCTAssertTrue(MealMetric.quality(.fish).sections(focus.entries).isEmpty)
+        XCTAssertEqual(MealMetric.quality(.saturated).sections(
+            QualityFocus(days: days, selected: days[0].date).entries).map(\.day), [days[0].id])
+    }
+
+    func testMacroContributorsUseConsumedAmountsAndSelectedDay() throws {
+        let half = Food(name: "Half", kcal: 200, protein: 8, fat: 4, carbs: 20, fiber: 3, multiplier: 0.5)
+        let zero = Food(name: "Zero", kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0)
+        let unknown = Food(name: "Missing", kcal: 100)
+        let selected = day([half, zero, unknown], .incomplete, offset: -1)
+        for (metric, amount) in zip(NutritionMetric.macros, ["4 g", "2 g", "10 g", "1.5 g"]) {
+            let group = try XCTUnwrap(MealMetric.macro(metric).sections(selected.mealEntries).first)
+            XCTAssertEqual(group.day, selected.id)
+            XCTAssertEqual(group.rows.map(\.amount), [amount])
+            XCTAssertTrue(MealMetric.macro(metric).sections(day([half], .fasting).mealEntries).isEmpty)
+        }
+    }
+
     func testFocusKeepsChartAndFiltersMetricsMealsAndPointsToOneDay() throws {
         var low = meal()
         low.fiber = 0

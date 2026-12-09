@@ -277,6 +277,11 @@ enum Analyzer {
 
         func applyQuality(to item: inout Food) {
             item.quality = quality?.values
+            if item.saturatedFat != nil { item.quality?["saturatedFatG"] = nil }
+            if item.sodium != nil { item.quality?["sodiumMg"] = nil }
+            if let published = item.publishedQuality {
+                for key in published.keys { item.quality?[key] = nil }
+            }
             item.rejectedQuality = Set(item.rejectedQuality ?? []).union(quality?.rejected ?? []).sorted()
             item.revalidateQuality()
             if let plantFoods {

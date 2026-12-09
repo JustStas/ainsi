@@ -103,12 +103,15 @@ struct DayNutrition: Identifiable {
         self.status = status ?? (foods.isEmpty ? .unresolved : .recorded)
     }
 
+    func summary(_ field: KeyPath<Food, Double?>) -> (amount: NutrientAmount, count: Int) {
+        if status == .fasting { return (.complete(0), 0) }
+        let (total, count, complete) = foods.nutrientSummary(field)
+        guard count > 0, total.isFinite else { return (.unknown, 0) }
+        return (complete && status != .incomplete ? .complete(total) : .partial(total), count)
+    }
+
     func amount(_ field: KeyPath<Food, Double?>) -> NutrientAmount {
-        if status == .fasting { return .complete(0) }
-        guard foods.contains(where: { $0[keyPath: field] != nil }) else { return .unknown }
-        let total = foods.total(field)
-        guard total.value.isFinite else { return .unknown }
-        return total.complete && status != .incomplete ? .complete(total.value) : .partial(total.value)
+        summary(field).amount
     }
 
     // Today's running count starts at zero without recording a fast in the weekly history.
@@ -118,7 +121,12 @@ struct DayNutrition: Identifiable {
     }
 
     func reportingCount(_ field: KeyPath<Food, Double?>) -> Int {
-        foods.reduce(0) { $0 + ($1[keyPath: field] == nil ? 0 : 1) }
+        summary(field).count
+    }
+
+    var mealEntries: [QualityFocus.Entry] {
+        guard status != .fasting else { return [] }
+        return foods.map { QualityFocus.Entry(day: id, food: $0) }
     }
 
     func afterSaving(_ items: [Food]) -> DayNutrition {
@@ -343,7 +351,6 @@ struct MealBudgetPreview: View {
 struct LabelNutrientRow: View {
     let nutrient: LabelNutrient
     let amount: NutrientAmount
-    var coverage: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -351,10 +358,7 @@ struct LabelNutrientRow: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         layout {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(nutrient.name)
-                if let coverage { Text(coverage).font(.caption).opacity(0.8) }
-            }
+            Text(nutrient.name)
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
                 if let value = amount.value {
@@ -394,6 +398,7 @@ struct DayNutritionCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var review: ReviewDay?
+    @State private var selectedMacro: NutritionMetric?
 
     @State private var showRemaining = false
 
@@ -457,7 +462,14 @@ struct DayNutritionCard: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9, alignment: .topLeading),
                                          count: typeSize >= .xxLarge ? 1 : 2), spacing: 9) {
                     ForEach(NutritionMetric.macros) { metric in
-                        macro(metric)
+                        Button {
+                            selectedMacro = metric
+                        } label: {
+                            macro(metric).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Show foods contributing to " + metric.name.lowercased())
+                        .accessibilityIdentifier((showRemaining ? "overview.remaining." : "overview.today.") + metric.id)
                     }
                 }
             }
@@ -470,15 +482,11 @@ struct DayNutritionCard: View {
                 .accessibilityHint("Edit macro targets without completing your weekly review.")
                 .accessibilityIdentifier("overview.setMacroTargets")
             }
-            if !showRemaining && nutrition.foods.contains(where: { $0.sugars != nil || $0.saturatedFat != nil || $0.sodium != nil }) {
+            if !showRemaining && LabelNutrient.allCases.contains(where: { nutrition.reportingCount($0.field) > 0 }) {
                 DisclosureGroup {
                     VStack(spacing: 12) {
                         ForEach(LabelNutrient.allCases, id: \.self) { nutrient in
-                            let amount = nutrition.amount(nutrient.field)
-                            let count = nutrition.reportingCount(nutrient.field)
-                            let coverage = count < nutrition.foods.count
-                                ? "Partial · \(count) of \(nutrition.foods.count) entries" : "Incomplete day"
-                            LabelNutrientRow(nutrient: nutrient, amount: amount, coverage: amount.isPartial ? coverage : nil)
+                            LabelNutrientRow(nutrient: nutrient, amount: nutrition.amount(nutrient.field))
                                 .accessibilityIdentifier("overview.today." + nutrient.rawValue)
                         }
                     }.padding(.top, 12)
@@ -528,6 +536,9 @@ struct DayNutritionCard: View {
             in: Theme.panelShape
         )
         .overlay { Theme.panelShape.strokeBorder(theme.cardOutline).allowsHitTesting(false) }
+        .sheet(item: $selectedMacro) { metric in
+            QualityMeals(title: metric.name, metric: .macro(metric), entries: nutrition.mealEntries, missing: false)
+        }
         .sheet(item: $review) { day in
             NavigationStack { WeeklyReview(today: day.id, intent: .macros) }
                 .tint(theme.accent)
@@ -568,7 +579,6 @@ struct DayNutritionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.macroFill(for: metric.color), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier((showRemaining ? "overview.remaining." : "overview.today.") + metric.id)
     }
 
     private func weightButton(_ onLogWeight: @escaping () -> Void) -> some View {

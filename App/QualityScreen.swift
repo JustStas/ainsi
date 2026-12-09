@@ -49,10 +49,16 @@ private extension QualityReport.Contribution {
 struct QualityFoodDetails: View {
     @Environment(\.ainsiTheme) private var theme
     let food: Food
+    // These metrics already have editable rows in the nutrition card.
+    private var remaining: [QualityMetric] {
+        let editable: Set<QualityMetric> = [.produce, .fibre, .saturated, .freeSugar, .salt, .legumes, .juice]
+        return QualityMetric.allCases.filter { !editable.contains($0) }
+    }
+
     var body: some View {
-        DisclosureGroup("Diet quality") {
+        if food.quality != nil || food.publishedQuality != nil || food.plantFoods != nil {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(QualityMetric.allCases) { metric in
+                ForEach(remaining) { metric in
                     let row = QualityReport.sum(metric, [food])
                     if row.value != nil {
                         LabeledContent(metric.spec.name, value: row.amount)
@@ -61,8 +67,8 @@ struct QualityFoodDetails: View {
                 if let plants = food.plantFoods, !plants.isEmpty {
                     Text(plants.joined(separator: ", ").capitalized).foregroundStyle(theme.muted)
                 }
-            }.font(.subheadline).padding(.top, 8)
-        }.accessibilityIdentifier("food.quality")
+            }.font(.subheadline)
+        }
     }
 }
 
@@ -159,10 +165,10 @@ struct QualityScreen: View {
             let current = QualityFocus(days: days, selected: selection)
             let missing = active.onlyMissing
             if case .affected(let metric) = active {
-                QualityMeals(title: active.id, metric: metric, entries: current.affectedEntries(metric),
+                QualityMeals(title: active.id, metric: .quality(metric), entries: current.affectedEntries(metric),
                              missing: false, affectedOnly: true)
             } else {
-                QualityMeals(title: active.id, metric: active.metric,
+                QualityMeals(title: active.id, metric: active.metric.map(MealMetric.quality),
                              entries: missing ? current.needingReview : current.entries, missing: missing)
             }
         }
@@ -368,40 +374,83 @@ struct QualityScreen: View {
     }
 }
 
-private struct QualityMeals: View {
+enum MealMetric {
+    case quality(QualityMetric)
+    case macro(NutritionMetric)
+
+    struct Row: Identifiable {
+        let entry: QualityFocus.Entry
+        let amount: String
+        let detail: String
+        var id: String { entry.id }
+    }
+
+    struct Group: Identifiable {
+        let day: String
+        let total: String
+        let rows: [Row]
+        var id: String { day }
+    }
+
+    func sections(_ entries: [QualityFocus.Entry], showStatus: Bool = false) -> [Group] {
+        let grouped = Dictionary(grouping: entries, by: \.day)
+        return grouped.keys.sorted(by: >).compactMap { day in
+            let meals = grouped[day] ?? []
+            let rows = meals.compactMap(contribution)
+            guard !rows.isEmpty else { return nil }
+            // Keep every meal in the denominator for energy shares and daily caps.
+            let foods = meals.map(\.food)
+            let total: String
+            switch self {
+            case .quality(let metric):
+                let daily = QualityReport.sum(metric, foods)
+                total = daily.amount + (showStatus ? " · " + daily.status.rawValue : "")
+            case .macro(let metric):
+                let daily = foods.total(metric.field)
+                total = (daily.complete ? "" : "≥ ") + grams(daily.value)
+            }
+            return Group(day: day, total: total, rows: rows)
+        }
+    }
+
+    private func contribution(_ entry: QualityFocus.Entry) -> Row? {
+        let food = entry.food
+        switch self {
+        case .quality(let metric):
+            let row = QualityReport.sum(metric, [food])
+            guard let value = row.value, value > 0 else { return nil }
+            return Row(entry: entry, amount: row.amount, detail: metric.basis(for: food, value: row))
+        case .macro(let metric):
+            guard let reading = food.nutrients[metric.field] else { return nil }
+            let value = reading.value * food.multiplier
+            guard value.isFinite, value > 0 else { return nil }
+            return Row(entry: entry, amount: grams(value), detail: food.portionDisplay)
+        }
+    }
+
+    private func grams(_ value: Double) -> String {
+        if value < 0.01 { return "<0.01 g" }
+        return NutrientAmount.complete(value).formatted(unit: "g", fractionDigits: 2)
+    }
+}
+
+struct QualityMeals: View {
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     let title: String
-    let metric: QualityMetric?
+    let metric: MealMetric?
     let entries: [QualityFocus.Entry]
     let missing: Bool
     var affectedOnly = false
     @State private var editing: QualityFocus.Entry?
+
     var body: some View {
         NavigationStack {
             List {
-                if entries.isEmpty {
+                if let metric {
+                    contributions(metric)
+                } else if entries.isEmpty {
                     Text(missing ? "All meals reviewed" : "No meals in this period")
-                }
-                if metric == .saturated || metric == .processedEnergy {
-                    Text("Meal percentages use each meal’s calories. The period percentage uses total calories across days with data, so higher-energy days carry more weight.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if metric == .produce {
-                    Text("Pulses and juice each contribute up to one portion across the whole day.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if affectedOnly, let metric {
-                    let grouped = Dictionary(grouping: entries, by: \.day)
-                    ForEach(grouped.keys.sorted(by: >), id: \.self) { day in
-                        let foods = grouped[day] ?? []
-                        let total = QualityReport.sum(metric, foods.map(\.food))
-                        Section {
-                            ForEach(foods) { entry in meal(entry) }
-                        } header: {
-                            Text("\(Day.date(day).formatted(.dateTime.day().month(.abbreviated).locale(journalLocale))) · \(total.amount) · \(total.status.rawValue)")
-                        }
-                    }
                 } else {
                     ForEach(entries) { entry in meal(entry) }
                 }
@@ -414,29 +463,58 @@ private struct QualityMeals: View {
         }
     }
 
-    @ViewBuilder private func meal(_ entry: QualityFocus.Entry) -> some View {
+    @ViewBuilder private func contributions(_ metric: MealMetric) -> some View {
+        let groups = metric.sections(entries, showStatus: affectedOnly)
+        if groups.isEmpty {
+            Text("No contributions recorded").foregroundStyle(.secondary)
+        } else {
+            if case .quality(let quality) = metric {
+                if quality == .saturated || quality == .processedEnergy {
+                    Text("Meal percentages use each meal’s calories. The period percentage uses total calories across days with data, so higher-energy days carry more weight.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if quality == .produce {
+                    Text("Pulses and juice each contribute up to one portion across the whole day.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(groups) { group in
+                Section {
+                    ForEach(group.rows) { row in meal(row.entry, contribution: row) }
+                } header: {
+                    let date = Day.date(group.day).formatted(.dateTime.day().month(.wide).locale(journalLocale))
+                    Text(date + " · " + group.total)
+                        .textCase(nil)
+                        .accessibilityIdentifier("contributions.day." + group.day)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func meal(_ entry: QualityFocus.Entry, contribution: MealMetric.Row? = nil) -> some View {
         if entry.editable {
             Button { editing = entry } label: {
                 HStack {
-                    row(entry)
+                    row(entry, contribution)
                     Spacer()
                     Image(systemName: "chevron.right").foregroundStyle(theme.muted).accessibilityHidden(true)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Edit meal")
-        } else { row(entry) }
+        } else { row(entry, contribution) }
     }
 
-    private func row(_ entry: QualityFocus.Entry) -> some View {
+    private func row(_ entry: QualityFocus.Entry, _ contribution: MealMetric.Row?) -> some View {
         let food = entry.food
         return VStack(alignment: .leading, spacing: 5) {
-            if !affectedOnly {
+            if contribution == nil {
                 Text(Day.date(entry.day).formatted(.dateTime.day().month(.abbreviated).locale(journalLocale))).font(.caption).foregroundStyle(.secondary)
             }
             Text(food.name).font(.headline)
-            if let metric {
-                let value = QualityReport.sum(metric, [food])
-                Text(value.amount).font(.subheadline.monospacedDigit())
-                Text(metric.basis(for: food, value: value)).font(.footnote).foregroundStyle(.secondary)
+            if let contribution {
+                Text(contribution.amount).font(.subheadline.monospacedDigit())
+                if !contribution.detail.isEmpty {
+                    Text(contribution.detail).font(.footnote).foregroundStyle(.secondary)
+                }
             } else if missing {
                 Text(entry.missing.map { $0.spec.name }.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
             } else if !food.portionDisplay.isEmpty {

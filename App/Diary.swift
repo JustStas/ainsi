@@ -95,27 +95,27 @@ struct Food: Codable, Identifiable, Equatable {
         return [portion, percent].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private static let nutrients: [(field: String, value: KeyPath<Food, Double?>)] = [
+    static let primaryFields: [(field: String, value: KeyPath<Food, Double?>)] = [
         ("kcal", \.kcal), ("protein", \.protein), ("fat", \.fat), ("carbs", \.carbs), ("fiber", \.fiber)
     ]
 
     func isEstimated(_ field: String) -> Bool {
-        guard sourceType != "unknown", let nutrient = Self.nutrients.first(where: { $0.field == field }),
+        guard sourceType != "unknown", let nutrient = Self.primaryFields.first(where: { $0.field == field }),
               self[keyPath: nutrient.value] != nil else { return false }
         return estimatedFields?.contains(field) ?? (sourceType == "menu" || sourceType == "estimate")
     }
 
     var hasEstimatedNutrition: Bool {
-        Self.nutrients.contains { isEstimated($0.field) }
+        Self.primaryFields.contains { isEstimated($0.field) }
     }
 
     var hasMixedMenuNutrition: Bool {
         sourceType == "menu" && hasEstimatedNutrition &&
-            Self.nutrients.contains { field, nutrient in self[keyPath: nutrient] != nil && !isEstimated(field) }
+            Self.primaryFields.contains { field, nutrient in self[keyPath: nutrient] != nil && !isEstimated(field) }
     }
 
     func unchangedEstimatedFields(in updated: Food) -> [String]? {
-        let unchanged = Self.nutrients.compactMap { field, nutrient in
+        let unchanged = Self.primaryFields.compactMap { field, nutrient in
             isEstimated(field) && self[keyPath: nutrient] == updated[keyPath: nutrient] ? field : nil
         }
         return unchanged.isEmpty ? nil : unchanged
@@ -130,9 +130,22 @@ struct Analysis {
 }
 
 extension Array where Element == Food {
+    func nutrientSummary(_ field: KeyPath<Food, Double?>) -> (value: Double, count: Int, complete: Bool) {
+        var total = 0.0
+        var count = 0
+        var hasLowerBound = false
+        for food in self {
+            guard let reading = food.nutrients[field] else { continue }
+            count += 1
+            total += reading.value * food.multiplier
+            hasLowerBound = hasLowerBound || reading.isLowerBound
+        }
+        return (total, count, count == self.count && !hasLowerBound)
+    }
+
     func total(_ field: KeyPath<Food, Double?>) -> (value: Double, complete: Bool) {
-        (reduce(0) { $0 + ($1[keyPath: field] ?? 0) * $1.multiplier },
-         allSatisfy { $0[keyPath: field] != nil })
+        let summary = nutrientSummary(field)
+        return (summary.value, summary.complete)
     }
 }
 

@@ -62,14 +62,19 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     private var qualityEdits: [String: String]?
     private var discardIngredients: Bool?
 
-    // Published values (including explicit zero) take precedence during enrichment.
-    // Keep estimates separate so opening the editor never confirms a model guess.
+    // A cleared estimate is an explicit unknown. An untouched estimate must
+    // never be promoted to a published value just by opening the editor.
+    private func overrideText(_ input: String, for key: MealSchema.QualityKey, published: Double?) -> String? {
+        if input.isEmpty && original.nutrients[key] != nil { return "" }
+        return input == Self.format(published) ? nil : input
+    }
+
     subscript(quality key: MealSchema.QualityKey) -> String {
         get { qualityEdits?[key.rawValue] ?? Self.format(original.publishedQuality?[key.rawValue]) }
         set {
             let field = key.rawValue
             var edits = qualityEdits ?? [:]
-            edits[field] = newValue == Self.format(original.publishedQuality?[field]) ? nil : newValue
+            edits[field] = overrideText(newValue, for: key, published: original.publishedQuality?[field])
             qualityEdits = edits.isEmpty ? nil : edits
         }
     }
@@ -133,14 +138,18 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     }
     var saturatedFat: String {
         get { saturatedFatEdit ?? Self.format(original.saturatedFat) }
-        set { saturatedFatEdit = newValue == Self.format(original.saturatedFat) ? nil : newValue }
+        set {
+            saturatedFatEdit = overrideText(newValue, for: .saturatedFatG, published: original.saturatedFat)
+        }
     }
     var sodium: String {
         get {
             if case .sodiumMg(let input) = saltEdit { return input }
             return Self.format(sodiumMg)
         }
-        set { saltEdit = newValue == Self.format(original.sodium) ? nil : .sodiumMg(newValue) }
+        set {
+            saltEdit = overrideText(newValue, for: .sodiumMg, published: original.sodium).map(SaltEdit.sodiumMg)
+        }
     }
     var salt: String {
         get {
@@ -149,7 +158,7 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         }
         set {
             let initial = original.sodium.map { $0 / SaltEquivalent.sodiumMgPerGram }
-            saltEdit = newValue == Self.format(initial) ? nil : .grams(newValue)
+            saltEdit = overrideText(newValue, for: .sodiumMg, published: initial).map(SaltEdit.grams)
         }
     }
 
@@ -457,10 +466,12 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         item.sugars = number(sugars, limit: 10_000, preserving: original.sugars)
         item.saturatedFat = number(saturatedFat, limit: 10_000, preserving: original.saturatedFat)
         item.sodium = sodiumMg
+        if saturatedFatEdit != nil { item.clearAlternateValues(for: .saturatedFatG) }
+        if saltEdit != nil { item.clearAlternateValues(for: .sodiumMg) }
         if removeIngredients || recipeNutritionChanged { item.ingredients = nil }
         if let qualityEdits {
-            var published = original.publishedQuality ?? [:]
-            var rejected = Set(original.rejectedQuality ?? [])
+            var published = item.publishedQuality ?? [:]
+            var rejected = Set(item.rejectedQuality ?? [])
             for (field, input) in qualityEdits {
                 published[field] = number(input, limit: 10_000)
                 item.quality?[field] = nil
