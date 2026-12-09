@@ -787,6 +787,17 @@ final class AinsiUITests: XCTestCase {
         snapshot(app, "settings-version")
     }
 
+    func testSettingsShowsPrivacyPolicyAndGitHubLinks() {
+        let app = layoutApp([])
+        tap(app.buttons["settings.open"])
+        for (identifier, title) in [("settings.github", "GitHub"), ("settings.privacyPolicy", "Privacy Policy")] {
+            let link = app.descendants(matching: .any)[identifier].firstMatch
+            for _ in 0..<3 where !link.isHittable { app.swipeUp() }
+            XCTAssertTrue(link.isHittable)
+            XCTAssertEqual(link.label, title)
+        }
+    }
+
     func testHealthSettingsAreOptIn() {
         let app = launch()
         tap(app.buttons["settings.open"])
