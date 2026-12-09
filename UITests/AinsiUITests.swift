@@ -524,6 +524,55 @@ final class AinsiUITests: XCTestCase {
         XCTAssertEqual(app.buttons[past].frame.midX, strip.frame.midX, accuracy: 2)
     }
 
+    func testOverviewMacroContributors() {
+        continueAfterFailure = false
+        let app = layoutApp(["testSummary", "testSwipe"])
+        for (id, title, amount) in [("protein", "Protein", "40 g"), ("fat", "Fat", "90 g"),
+                                    ("carbs", "Carbs", "40 g"), ("fiber", "Fibre", "5 g")] {
+            let card = app.buttons["overview.today." + id]
+            reveal(card, in: app)
+            tap(card)
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
+            let lunch = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lunch'")).firstMatch
+            XCTAssertTrue(lunch.waitForExistence(timeout: 4))
+            XCTAssertTrue(lunch.label.contains(amount), lunch.label)
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Snack'")).firstMatch.exists)
+            if id == "protein" { snapshot(app, "Protein sources") }
+            tap(app.buttons["Done"])
+        }
+    }
+
+    func testRemainingOpensSelectedDaysMealsForEditing() {
+        continueAfterFailure = false
+        let app = layoutApp(["testRecordedYesterday"])
+        tap(dayButton(-1, in: app))
+        tap(app.segmentedControls["overview.mode"].buttons["Remaining"])
+        let protein = app.buttons["overview.remaining.protein"]
+        reveal(protein, in: app)
+        tap(protein)
+        let meal = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Yesterday’s meals'")).firstMatch
+        XCTAssertTrue(meal.waitForExistence(timeout: 5))
+        XCTAssertTrue(meal.label.contains("128 g"), meal.label)
+        tap(meal)
+        XCTAssertTrue(app.textFields["food.name"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["food.name"].value as? String, "Yesterday’s meals")
+    }
+
+    func testQualityContributionsByDate() {
+        continueAfterFailure = false
+        let app = layoutApp(["testQuality"])
+        tab("Quality", in: app)
+        let metric = app.buttons["quality.freeSugar"]
+        reveal(metric, in: app)
+        tap(metric)
+        XCTAssertTrue(app.navigationBars["Free sugars"].waitForExistence(timeout: 5))
+        let dates = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'contributions.day.'"))
+        XCTAssertTrue(dates.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(dates.count, 2)
+        XCTAssertGreaterThan(dates.element(boundBy: 0).identifier, dates.element(boundBy: 1).identifier)
+        snapshot(app, "Free sugars by date")
+    }
+
     func testOverviewConsumedRemaining() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -2184,12 +2233,55 @@ extension AinsiUITests {
         let sodium = app.descendants(matching: .any)["overview.today.sodium"]
         XCTAssertTrue(sodium.waitForExistence(timeout: 8))
         XCTAssertTrue(sodium.label.contains("600 mg"))
-        XCTAssertTrue(sodium.label.contains("1 of 2"))
+        XCTAssertTrue(sodium.label.contains("≥"))
+        XCTAssertFalse(sodium.label.contains("Partial"))
+        XCTAssertFalse(sodium.label.contains("1 of 2"))
         app.terminate()
         app.launch()
         tab("Diary", in: app)
         XCTAssertTrue(app.buttons.matching(identifier: "diary.food").firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons.matching(identifier: "diary.draft").firstMatch.exists)
+    }
+
+    func testEstimatedNutrientsInOverviewAndEditor() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testQuality", "YES"]
+        app.launch()
+        tab("Overview", in: app)
+        let more = app.buttons["overview.moreNutrition"]
+        reveal(more, in: app)
+        tap(more)
+        let fat = app.descendants(matching: .any)["overview.today.saturatedFat"]
+        XCTAssertTrue(fat.waitForExistence(timeout: 5))
+        XCTAssertTrue(fat.label.contains("24 g"))
+        XCTAssertFalse(fat.label.contains("Estimated"))
+        let sugars = app.descendants(matching: .any)["overview.today.sugars"]
+        XCTAssertTrue(sugars.label.contains("≥ 48 g"), sugars.label)
+        XCTAssertFalse(sugars.label.contains("Partial"))
+        tab("Diary", in: app)
+        tap(app.buttons.matching(identifier: "diary.food").firstMatch)
+        let editor = app.buttons["food.moreEditor"]
+        reveal(editor, in: app)
+        tap(editor)
+        let field = app.textFields["food.saturatedFat"]
+        reveal(field, in: app)
+        XCTAssertEqual(field.value as? String, "24")
+        XCTAssertFalse(app.buttons["food.quality"].exists)
+        XCTAssertFalse(app.staticTexts["Estimated"].exists)
+        let total = app.textFields["food.sugars"]
+        XCTAssertEqual(total.placeholderValue, "≥ 48")
+        snapshot(app, "Unified nutrients")
+        field.doubleTap()
+        field.typeText("0")
+        XCTAssertEqual(field.value as? String, "0")
+        if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
+        tap(app.buttons["food.save"])
+        tab("Overview", in: app)
+        if !fat.exists { reveal(more, in: app); tap(more) }
+        XCTAssertTrue(fat.waitForExistence(timeout: 5))
+        XCTAssertTrue(fat.label.contains("0 g"))
+        XCTAssertFalse(fat.label.contains("Estimated"))
     }
 
     func testManualExtraNutrientsScaleAndShowSaltEquivalent() {
@@ -2206,7 +2298,10 @@ extension AinsiUITests {
             enter(value, into: field)
         }
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
+        XCTAssertFalse(app.segmentedControls.buttons["Sodium"].exists)
+        XCTAssertEqual(app.textFields["food.salt"].value as? String, "2")
         XCTAssertEqual(app.textFields["food.sodium"].value as? String, "800")
+        app.swipeDown()
         let carbs = app.textFields["food.carbs"]
         reveal(carbs, in: app)
         enter("1", into: carbs)
@@ -2221,7 +2316,9 @@ extension AinsiUITests {
         XCTAssertTrue(scaled.waitForExistence(timeout: 8))
         reveal(scaled, in: app)
         XCTAssertTrue(scaled.label.contains("400 mg"))
-        XCTAssertTrue(scaled.label.contains("1 g salt"))
+        let salt = app.descendants(matching: .any)["food.consumed.salt"]
+        XCTAssertTrue(salt.label.contains("1 g"), salt.label)
+        snapshot(app, "Salt and sodium for half a serving")
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
         tab("Overview", in: app)

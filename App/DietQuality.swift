@@ -198,13 +198,9 @@ struct QualityReport {
             total += value * food.multiplier
         }
         func read(_ key: MealSchema.QualityKey, _ food: Food) -> Double? {
-            if key == .sodiumMg, let value = food.sodium { return value }
-            if key == .saturatedFatG, let value = food.saturatedFat { return value }
-            if let value = food.publishedQuality?[key.rawValue] { return value }
-            if food.rejectedQuality?.contains(key.rawValue) == true { return nil }
-            // nil means no analysis. A completed analysis lists nonzero amounts only.
-            if let quality = food.quality { estimated = true; return quality[key.rawValue] ?? 0 }
-            return nil
+            let entry = food.nutrients[key]
+            estimated = estimated || entry?.estimated == true
+            return entry?.value
         }
         if metric == .plants {
             let lists = foods.compactMap(\.plantFoods)
@@ -220,7 +216,8 @@ struct QualityReport {
             } else if metric == .fibre {
                 // Fibre is a nullable field outside the sparse quality array.
                 // It can also arrive after the energy sample from Apple Health.
-                add(food.fiber, food, estimate: food.isEstimated("fiber"))
+                let fibre = food.nutrients[\.fiber]
+                add(fibre?.value, food, estimate: fibre?.estimated == true)
             } else if let key = metric.spec.key {
                 add(read(key, food), food, estimate: false)
             }
@@ -238,7 +235,53 @@ struct QualityReport {
     }
 }
 
+/// One reading per nutrient, in the original serving units. Older diaries and
+/// Health snapshots store published values and sparse estimates separately.
+struct FoodNutrients {
+    struct Reading {
+        let value: Double
+        let estimated: Bool
+        var isLowerBound = false
+    }
+
+    let food: Food
+
+    subscript(_ key: MealSchema.QualityKey) -> Reading? {
+        if key == .sodiumMg, let value = food.sodium { return Reading(value: value, estimated: false) }
+        if key == .saturatedFatG, let value = food.saturatedFat { return Reading(value: value, estimated: false) }
+        if let value = food.publishedQuality?[key.rawValue] { return Reading(value: value, estimated: false) }
+        guard food.rejectedQuality?.contains(key.rawValue) != true, let analysis = food.quality else { return nil }
+        // A completed analysis lists only nonzero amounts.
+        return Reading(value: analysis[key.rawValue] ?? 0, estimated: true)
+    }
+
+    subscript(_ field: KeyPath<Food, Double?>) -> Reading? {
+        if field == \.saturatedFat { return self[.saturatedFatG] }
+        if field == \.sodium { return self[.sodiumMg] }
+        // Free sugars are part of total sugars. A zero for free sugars
+        // tells us nothing about the amount of other sugars.
+        if field == \.sugars, food.sugars == nil, let free = self[.freeSugarsG], free.value > 0 {
+            return Reading(value: free.value, estimated: free.estimated, isLowerBound: true)
+        }
+        guard let value = food[keyPath: field] else { return nil }
+        let name = Food.primaryFields.first { $0.value == field }?.field
+        return Reading(value: value, estimated: name.map(food.isEstimated) ?? false)
+    }
+}
+
 extension Food {
+    var nutrients: FoodNutrients { FoodNutrients(food: self) }
+
+    // Clearing an override must not resurrect an older estimate or imply zero.
+    mutating func clearAlternateValues(for key: MealSchema.QualityKey) {
+        quality?[key.rawValue] = nil
+        publishedQuality?[key.rawValue] = nil
+        if publishedQuality?.isEmpty == true { publishedQuality = nil }
+        if quality != nil && rejectedQuality?.contains(key.rawValue) != true {
+            rejectedQuality = (rejectedQuality ?? []) + [key.rawValue]
+        }
+    }
+
     /// Omission is meaningful only after successful analysis. A rejected amount stays
     /// unknown until the user or a subsequent analysis supplies a valid replacement.
     mutating func revalidateQuality() {
@@ -282,7 +325,7 @@ struct QualityFocus {
         var missing: [QualityMetric] {
             QualityMetric.core.filter { metric in
                 if metric == .saturated && food.kcal == 0 {
-                    return food.quality == nil && food.saturatedFat == nil && food.publishedQuality?["saturatedFatG"] == nil
+                    return food.nutrients[.saturatedFatG] == nil
                 }
                 return QualityReport.sum(metric, [food]).points == nil
             }
@@ -310,9 +353,7 @@ struct QualityFocus {
         selected = date.flatMap { date in days.first { Day.calendar.isDate($0.date, inSameDayAs: date) } }
         let scope = selected.map { [$0] } ?? days
         visible = selected == nil ? period : QualityReport(days: scope)
-        entries = scope.reversed().filter { $0.status == .recorded }.flatMap { day in
-            day.foods.map { Entry(day: day.id, food: $0) }
-        }
+        entries = scope.reversed().filter { $0.status == .recorded }.flatMap(\.mealEntries)
     }
 }
 
@@ -320,7 +361,7 @@ extension QualityMetric {
     func basis(for food: Food, value: QualityRow) -> String {
         let keys = self == .produce ? ["fruitVegG", "legumesG", "juiceMl"] : [spec.key?.rawValue].compactMap { $0 }
         if keys.contains(where: { food.rejectedQuality?.contains($0) == true }) {
-            return "Check this value · inconsistent with other nutrients"
+            return "Value unavailable · review this food"
         }
         if value.value == nil { return "No value available" }
         if self == .plants { return (food.plantFoods ?? []).joined(separator: ", ").capitalized }
