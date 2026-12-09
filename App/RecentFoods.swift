@@ -167,6 +167,7 @@ struct RecentFoodsSheet: View {
     @State private var reviewing = false
     @State private var manual = false
     @State private var additions: [RecentFoods.Entry] = []
+    @State private var saveError: String?
     @FocusState private var searching: Bool
 
     private func addToSelection(_ foods: [Food]) {
@@ -191,6 +192,20 @@ struct RecentFoodsSheet: View {
     private func toggle(_ food: RecentFoods.Entry) {
         if let index = selectedFoods.firstIndex(where: { $0.id == food.id }) { selectedFoods.remove(at: index) }
         else { selectedFoods.append(food) }
+    }
+
+    private func saveFavorites() {
+        guard !selectedFoods.isEmpty else { return }
+        let foods = selectedFoods.map { RecentFoods.repeatFood($0.food) }
+        guard store.save(foods, day: day) else {
+            saveError = store.error ?? "Changes couldn't be saved."
+            store.error = nil
+            return
+        }
+        selectedFoods.removeAll()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        onLoggedDay?(day)
+        onSaved()
     }
 
     var body: some View {
@@ -243,21 +258,32 @@ struct RecentFoodsSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .safeAreaInset(edge: .bottom) {
                 // A keyboard can leave the empty-search action underneath the
-                // sticky Review control. Give the search result the full height.
+                // sticky action. Give the search result the full height.
                 if !selectedFoods.isEmpty && !(searching && entries.isEmpty) {
-                    Button { searching = false; reviewing = true } label: {
+                    let count = selectedFoods.count
+                    let action = favoritesOnly ? "Add" : "Review"
+                    Button {
+                        searching = false
+                        if favoritesOnly { saveFavorites() }
+                        else { reviewing = true }
+                    } label: {
                         VStack(spacing: 2) {
-                            Text("Review " + String(selectedFoods.count) + (selectedFoods.count == 1 ? " food" : " foods"))
+                            Text("\(action) \(count) \(count == 1 ? "food" : "foods")")
                                 .font(.headline)
                             let total = selectedFoods.map(\.food).total(\.kcal)
                             Text(shortDate + (total.complete ? " · " + FoodDraft.format(total.value.rounded()) + " kcal" : ""))
                                 .font(.caption)
                         }.frame(maxWidth: .infinity, minHeight: 32)
                     }.ainsiActionStyle(prominent: true).controlSize(.large)
-                        .accessibilityIdentifier("recent.review")
+                        .accessibilityIdentifier(favoritesOnly ? "recent.add" : "recent.review")
                         .padding().background(theme.bg)
                 }
             }
+            .alert("Unable to add foods", isPresented: Binding(
+                get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(saveError ?? "") }
             .sheet(isPresented: $reviewing) {
                 Capture(day: day, manual: false, repeating: selectedFoods.map(\.food), onLoggedDay: onLoggedDay,
                         onSaved: { reviewing = false; onSaved() })
