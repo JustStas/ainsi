@@ -512,17 +512,18 @@ enum DayLogStatus: String, Codable {
         try path.setResourceValues(values)
     }
 
-    func save(_ items: [Food], day: String, movingFrom source: String? = nil) {
-        guard !items.isEmpty else { return }
+    @discardableResult
+    func save(_ items: [Food], day: String, movingFrom source: String? = nil) -> Bool {
+        guard !items.isEmpty else { return false }
         if let source, source != day {
             guard items.count == 1, let item = items.first,
                   foods(source).contains(where: { $0.id == item.id }),
                   !foods(day).contains(where: { $0.id == item.id }) else {
                 error = "This entry could not be moved. Reopen it in the diary."
-                return
+                return false
             }
         }
-        update { next in
+        return update { next in
             if let source, source != day {
                 next.meals[source]?.removeAll { $0.id == items[0].id }
             }

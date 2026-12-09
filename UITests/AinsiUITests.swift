@@ -1684,10 +1684,13 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(saved.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(saved.count, 1, "Only the original portion was saved as a favorite.")
         tap(saved.firstMatch)
-        tap(app.buttons["recent.review"])
-        XCTAssertTrue(app.textFields["food.name"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.textFields["food.name"].value as? String, "Reusable toast")
-        XCTAssertTrue(app.buttons["food.save"].label.contains("400"))
+        let add = app.buttons["recent.add"]
+        XCTAssertTrue(add.label.contains("Add 1 food"), add.label)
+        XCTAssertTrue(add.label.contains("400 kcal"), add.label)
+        tap(add)
+        XCTAssertTrue(app.navigationBars["Diary"].waitForExistence(timeout: 8))
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(entries.allElementsBoundByIndex.filter { $0.label.contains("400 kcal") }.count, 2)
     }
 
     func testFavoriteFromEditorSurvivesDiaryDeletionAndRelaunch() {
@@ -1715,13 +1718,20 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(favorite.label.contains("Ham and cheese wrap"), favorite.label)
         snapshot(app, "favorites-after-deletion")
         tap(favorite)
-        tap(app.buttons["recent.review"])
-        let save = app.buttons["food.save"]
-        XCTAssertTrue(save.waitForExistence(timeout: 8))
-        XCTAssertTrue(save.label.contains("730 kcal"), save.label)
-        tap(save)
+        let add = app.buttons["recent.add"]
+        XCTAssertTrue(add.label.contains("730 kcal"), add.label)
+        snapshot(app, "favorites-ready-to-add")
+        tap(add)
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("Ham and cheese wrap"), row.label)
+        XCTAssertTrue(row.label.contains("730 kcal"), row.label)
+        tap(row)
+        XCTAssertTrue(app.textFields["food.name"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.textFields["food.name"].value as? String, "Ham and cheese wrap")
+        tap(app.buttons["food.half"])
+        tap(app.buttons["food.save"])
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.label.contains("365 kcal"), row.label)
     }
 
     func testResumePhotoDraftForOriginalDayAndChangeDateBeforeLogging() {
@@ -2661,7 +2671,7 @@ extension AinsiUITests {
     }
 }
 extension AinsiUITests {
-    func testRepeatBreakfastTogether() {
+    func testRepeatBreakfastTogetherAndAddFavoritesToYesterday() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testOrder", "YES", "-testBox", "YES"]
@@ -2674,6 +2684,12 @@ extension AinsiUITests {
         reveal(recent, in: app)
         tap(recent)
         let options = app.buttons.matching(identifier: "recent.select")
+        let hearts = app.buttons.matching(identifier: "recent.favourite")
+        for name in ["BBQ Dip", "Hot Honey Dip"] {
+            let heart = hearts.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            reveal(heart, in: app)
+            tap(heart)
+        }
         for i in 0..<3 {
             let item = options.element(boundBy:i)
             reveal(item, in:app)
@@ -2686,6 +2702,26 @@ extension AinsiUITests {
         tap(save)
         let entries = app.buttons.matching(identifier:"diary.food")
         XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(entries.count, 6)
+
+        let yesterday = dayButton(-1, in: app)
+        tap(yesterday)
+        tab("Add", in: app)
+        let favorites = app.buttons["scan.favorites"]
+        reveal(favorites, in: app)
+        tap(favorites)
+        tap(options.element(boundBy: 0))
+        tap(options.element(boundBy: 1))
+        let add = app.buttons["recent.add"]
+        XCTAssertTrue(add.label.contains("Add 2 foods"), add.label)
+        XCTAssertTrue(add.label.contains("120 kcal"), add.label)
+        tap(add)
+        XCTAssertTrue(app.navigationBars["Diary"].waitForExistence(timeout: 8))
+        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertTrue(entries.allElementsBoundByIndex.contains { $0.label.contains("BBQ Dip") })
+        XCTAssertTrue(entries.allElementsBoundByIndex.contains { $0.label.contains("Hot Honey Dip") })
+        tap(dayButton(0, in: app))
         XCTAssertEqual(entries.count, 6)
     }
 
