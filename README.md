@@ -1,32 +1,34 @@
 # Ainsi
 
-Дневник питания и веса для iPhone на SwiftUI. Текущая версия — **0.1**. Работает на iOS 17 и новее. Интерфейс на английском языке.
+Ainsi is a food and weight diary for iPhone, built with SwiftUI. Version **0.1** runs on iOS 17 and later. The interface is in English.
 
-Еду и вес можно записывать вручную без интернета. Приложение показывает историю веса, дневные цели и качество рациона. В комплекте есть виджет для экрана блокировки.
+You can log meals and weight manually while offline. The app shows your weight history, daily targets, and diet quality. It also includes a Lock Screen widget.
 
-В **Settings → Theme** можно выбрать одну из семи пар фонов и режим **System**, **Light** или **Dark**. По умолчанию приложение следует за iOS и использует Linen в светлом режиме и Charcoal в тёмном режиме. Акценты и иконка меняются вместе — Classic, Garden, Coast или Bloom. Галочка применяет выбор, а возврат без подтверждения отменяет предпросмотр.
+In **Settings → Theme**, choose from seven pairs of backgrounds and select **System**, **Light**, or **Dark**. By default, Ainsi follows your iOS appearance and uses Linen in light mode and Charcoal in dark mode. The accent colors and app icon change together with the selected style (Classic, Garden, Coast, or Bloom). Tap the checkmark to apply your selection. Going back without confirming discards the preview.
 
-## Запуск
+## Getting started
 
-1. Откройте `Ainsi.xcodeproj` в Xcode.
-2. Выберите схему **Ainsi** и симулятор iPhone, затем нажмите **⌘R**.
-3. На экране **Choose your theme** выберите оформление или оставьте стандартное и нажмите **Continue**. На следующем шаге можно подключить ChatGPT и Apple Health или сразу нажать **Open diary**. Для ручного ввода не нужны аккаунт, ключ API или отдельный сервер.
+1. Open `Ainsi.xcodeproj` in Xcode.
+2. Select the **Ainsi** scheme and an iPhone simulator, then press **⌘R**.
+3. On the **Choose your theme** screen, pick a theme or keep the default, then tap **Continue**. On the next screen, you can connect ChatGPT and Apple Health or tap **Open diary** to get started. Manual logging works without an account, an API key, or a separate server.
 
-Для запуска на своём iPhone выберите свою команду в **Signing & Capabilities** и задайте уникальные Bundle ID приложения и виджета. Настройте общую App Group для обеих целей и замените её идентификатор в [AinsiDaySnapshot.swift](App/AinsiDaySnapshot.swift). Для синхронизации настройте свой контейнер CloudKit и укажите его в [CloudTransport.swift](App/CloudTransport.swift).
+To run Ainsi on your own iPhone, select your development team under **Signing & Capabilities** and set unique bundle identifiers for the app and widget. Configure a shared App Group for both targets and update its identifier in [AinsiDaySnapshot.swift](App/AinsiDaySnapshot.swift). To enable iCloud sync, configure your own CloudKit container and set its identifier in [CloudTransport.swift](App/CloudTransport.swift).
 
-## Данные и подключения
+## Data and integrations
 
-[Политика конфиденциальности Ainsi](PRIVACY.md).
+Read the [Ainsi Privacy Policy](PRIVACY.md).
 
-- Дневник хранится на устройстве. Синхронизация записей через iCloud использует приватную базу CloudKit. Снимки через iCloud не синхронизируются.
-- Обмен данными с Apple Health можно включить в настройках. Для чтения и записи нужны отдельные разрешения.
-- При анализе еды выбранные снимки и описание отправляются в OpenAI. Для этого нужен вход в ChatGPT. Анализ расходует лимит аккаунта. Проверьте оценки перед сохранением.
-- Сканер ищет товары по штрихкоду в [Open Food Facts](https://world.openfoodfacts.org/). Данные предоставлены участниками проекта по [лицензии ODbL](https://world.openfoodfacts.org/terms-of-use). При подключённом ChatGPT приложение может отправить описание и состав продукта для оценки недостающих показателей.
+- The diary is stored on your device. iCloud sync uses a private CloudKit database. Photos are excluded from iCloud sync.
+- You can enable Apple Health integration in Settings. Reading and writing Health data require separate permissions.
+- Meal analysis sends the description and any selected photos to OpenAI. It requires a ChatGPT sign-in and counts toward your account’s usage limits. Review the estimates before saving.
+- The barcode scanner looks up products in [Open Food Facts](https://world.openfoodfacts.org/). Contributors provide the data under the [Open Database License (ODbL)](https://world.openfoodfacts.org/terms-of-use). If you connect ChatGPT, Ainsi can send product descriptions and ingredients to OpenAI to estimate missing nutrition values.
 
-## Тесты
+## Tests
 
-В Xcode выберите симулятор и нажмите **⌘U**. Модульные тесты находятся в [Tests](Tests), сценарии интерфейса — в [UITests](UITests). Для проверки вёрстки с разными размерами текста запустите `bash Scripts/check-layout.sh <UDID>` на отдельном симуляторе.
+Select a simulator in Xcode and press **⌘U**. Unit tests are in [Tests](Tests), and UI tests are in [UITests](UITests). To check layouts at different text sizes, run `bash Scripts/check-layout.sh <UDID>` on a dedicated simulator.
 
-## Лицензия
+## License
 
-Код приложения распространяется по [лицензии MIT](LICENSE).
+The app’s source code is available under the [MIT License](LICENSE).
+
+Invertocat is the GitHub logo and is used to link to the repository under the [GitHub logo guidelines](https://brand.github.com/foundations/logo).
