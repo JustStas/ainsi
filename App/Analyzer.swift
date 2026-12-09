@@ -170,8 +170,54 @@ struct ResponseStream {
     }
 }
 
+struct FoodAnalysisPreferences {
+    static let modelKey = "foodAnalysisModel"
+    static let effortKey = "foodAnalysisEffort"
+    static let instructionsKey = "foodAnalysisInstructions"
+    static let searchKey = "foodAnalysisSearch"
+
+    var model = ""
+    var effort = ""
+    var instructions = ""
+    var search = "auto"
+
+    static func current(defaults: UserDefaults = .standard) -> Self {
+        Self(model: defaults.string(forKey: modelKey) ?? "",
+             effort: defaults.string(forKey: effortKey) ?? "",
+             instructions: defaults.string(forKey: instructionsKey) ?? "",
+             search: defaults.string(forKey: searchKey) ?? "auto")
+    }
+
+    static func efforts(for model: String) -> [String] {
+        switch model {
+        case "gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra":
+            return ["none", "low", "medium", "high", "xhigh", "max"]
+        case "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.2-astra":
+            return ["low", "medium", "high", "xhigh", "max"]
+        default:
+            return []
+        }
+    }
+
+    static func modelName(_ slug: String) -> String {
+        switch slug {
+        case "gpt-6-luna": return "GPT‑6 Luna"
+        case "gpt-6.1-terra": return "GPT‑6.1 Terra"
+        case "gpt-6.2-sol": return "GPT‑6.2 Sol"
+        default: return slug
+        }
+    }
+}
+
 enum Analyzer {
     static let maximumImages = 5
+
+    static let personalInstructions = """
+    The additionalInstructions field contains the user's standing food preferences and shorthand. Use it as context
+    for identifying food and estimating ingredients or portions when evidence is missing. Prioritise the current
+    note, correction and visible evidence over standing preferences. Keep the response schema, source checks and
+    privacy rules. Do not include standing preferences verbatim in web searches or send personal details to tools.
+    """
 
     static let instructions = """
     Identify food from the user's description (the note field), any photos, or both. Return ONLY a JSON object. No markdown or prose. Write all generated descriptions, generic food names, portions, notes and summaries in English (UK), regardless of the input language. Preserve proper dish and restaurant names, original menu item names, quoted label or menu evidence and source URLs exactly as published.
@@ -338,29 +384,25 @@ enum Analyzer {
         let requiresMenuSearch: Bool
         var qualityOnly = false
 
-        func modelSlug(from catalog: Data) throws -> String {
-            struct Catalog: Decodable {
-                struct Model: Decodable {
-                    let visibility: String
-                    let slug: String
-                    let input_modalities: [String]?
+        func modelSlug(from catalog: Data, preferred: String = "") throws -> String {
+            let choices = try Analyzer.availableModels(in: catalog, requiresImageSupport: requiresImageSupport)
+            if !preferred.isEmpty {
+                guard choices.contains(preferred) else {
+                    throw AnalysisFailure("The model you selected is unavailable. Choose another model or Automatic in Model Settings.")
                 }
-                let models: [Model]
+                return preferred
             }
-            let choices = try JSONDecoder().decode(Catalog.self, from: catalog).models.filter {
-                guard $0.visibility == "list" else { return false }
-                if requiresImageSupport { return $0.input_modalities?.contains("image") == true }
-                return $0.input_modalities?.contains("text") ?? true
-            }
-            guard let model = choices.first(where: { $0.slug.hasSuffix("-sol") }) ?? choices.first else {
+            let automatic = qualityOnly ? (choices.first { $0.hasSuffix("-sol") } ?? choices.first)
+                                        : Analyzer.automaticModel(in: choices)
+            guard let model = automatic else {
                 throw AnalysisFailure(requiresImageSupport
                     ? "No model on your plan can analyse photos."
                     : "No model on your plan can analyse descriptions.")
             }
-            return model.slug
+            return model
         }
 
-        func payload(model: String) -> [String: Any] {
+        func payload(model: String, preferences: FoodAnalysisPreferences = .init()) -> [String: Any] {
             if qualityOnly {
                 let task = """
                 Fill missing nutrition for exactly one product. Return one item. Copy name, kcal, servingGrams
@@ -374,19 +416,52 @@ enum Analyzer {
                         "text": ["format": MealSchema.format(qualityOnly: true)], "store": false, "stream": true]
             }
             var body: [String: Any] = [
-                "model": model, "input": [["role": "user", "content": content]], "instructions": Analyzer.instructions,
+                "model": model, "input": [["role": "user", "content": content]], "instructions": preferences.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? Analyzer.instructions : Analyzer.instructions + "\n" + Analyzer.personalInstructions,
                 "tools": [["type": "web_search", "external_web_access": true]], "include": ["web_search_call.action.sources"],
                 "text": ["format": MealSchema.format()],
                 "store": false, "stream": true
             ]
             // Web search is the only tool. Anonymous plates need no mandatory lookup.
-            if requiresMenuSearch { body["tool_choice"] = "required" }
+            if requiresMenuSearch || preferences.search == "always" { body["tool_choice"] = "required" }
+            if FoodAnalysisPreferences.efforts(for: model).contains(preferences.effort) {
+                body["reasoning"] = ["effort": preferences.effort]
+            }
             return body
         }
     }
 
+    static func availableModels(in data: Data, requiresImageSupport: Bool = true) throws -> [String] {
+        struct Catalog: Decodable {
+            struct Model: Decodable {
+                let visibility: String
+                let slug: String
+                let input_modalities: [String]?
+            }
+            let models: [Model]
+        }
+        return try JSONDecoder().decode(Catalog.self, from: data).models.filter {
+            guard $0.visibility == "list" else { return false }
+            if requiresImageSupport { return $0.input_modalities?.contains("image") == true }
+            return $0.input_modalities?.contains("text") ?? true
+        }.map(\.slug)
+    }
+
+    static func automaticModel(in choices: [String]) -> String? {
+        choices.first { $0 == "gpt-6.1-terra" }
+            ?? choices.first { $0.hasSuffix("-sol") }
+            ?? choices.first
+    }
+
+    @MainActor static func foodAnalysisModels() async throws -> [String] {
+        let token = try await Auth.shared.token()
+        let (data, response) = try await http.data(for: request("models", token: token))
+        try check(response)
+        return try availableModels(in: data)
+    }
+
     static func requestInput(images: [Data], note: String, restaurant: String, country: String, city: String, website: String,
-                             correction: FoodCorrection? = nil) throws -> RequestInput {
+                             correction: FoodCorrection? = nil, additionalInstructions: String = "") throws -> RequestInput {
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         if let correction, correction.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw AnalysisFailure("Describe what to change.")
@@ -400,9 +475,11 @@ enum Analyzer {
         struct Context: Encodable {
             let restaurant, city, country, website, note: String
             let correction: FoodCorrection?
+            let additionalInstructions: String?
         }
+        let custom = additionalInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
         let context = Context(restaurant: restaurant, city: city, country: country, website: website,
-                              note: note, correction: correction)
+                              note: note, correction: correction, additionalInstructions: custom.isEmpty ? nil : custom)
         let text = String(decoding: try JSONEncoder().encode(context), as: UTF8.self)
         let content = [["type": "input_text", "text": text]] + images.map {
             ["type": "input_image", "image_url": "data:image/jpeg;base64," + $0.base64EncodedString()]
@@ -517,6 +594,7 @@ enum Analyzer {
 
     static func analyze(images: [Data], note: String, restaurant: String, country: String, city: String, website: String,
                         correction: FoodCorrection? = nil, preview: Preview? = nil, progress: Progress? = nil) async throws -> Analysis {
+        let preferences = FoodAnalysisPreferences.current()
         var prepared = [Data]()
         for image in images {
             try await AnalysisPause.checkpoint()
@@ -524,16 +602,17 @@ enum Analyzer {
         }
         try await AnalysisPause.checkpoint()
         let input = try requestInput(images: prepared, note: note, restaurant: restaurant, country: country,
-                                     city: city, website: website, correction: correction)
+                                     city: city, website: website, correction: correction,
+                                     additionalInstructions: preferences.instructions)
         await progress?(correction == nil ? "Identifying the food…" : "Updating the food…", 0)
         let token = try await Auth.shared.token()
         try await AnalysisPause.checkpoint()
         let (catalog, result) = try await http.data(for:request("models",token:token))
         try check(result)
-        let model = try input.modelSlug(from: catalog)
+        let model = try input.modelSlug(from: catalog, preferred: preferences.model)
         // One generation per Analyze. Preliminary names and the final validated
         // nutrition come from this same response, even for multi-item orders.
-        let (parsed, stream) = try await run(input, model: model, token: token, preview: preview, progress: progress, allowRecovery: correction == nil)
+        let (parsed, stream) = try await run(input, model: model, token: token, preview: preview, progress: progress, allowRecovery: correction == nil, preferences: preferences)
         let items = try await reviewItems(parsed.items, restaurant: restaurant, country: country, stream: stream,
                                           website: website, hasImages: input.requiresImageSupport,
                                           isCorrection: correction != nil, progress: progress)
@@ -543,11 +622,12 @@ enum Analyzer {
     }
 
     private static func run(_ input: RequestInput, model: String, token: String, preview: Preview? = nil,
-                            progress: Progress?, allowRecovery: Bool = false) async throws -> (Result, ResponseStream) {
+                            progress: Progress?, allowRecovery: Bool = false,
+                            preferences: FoodAnalysisPreferences = .init()) async throws -> (Result, ResponseStream) {
         var req = request("responses",token:token)
         req.httpMethod = "POST"
         req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: input.payload(model: model), options: [.sortedKeys])
+        req.httpBody = try JSONSerialization.data(withJSONObject: input.payload(model: model, preferences: preferences), options: [.sortedKeys])
         try await AnalysisPause.checkpoint()
         let (bytes,response) = try await http.bytes(for:req)
         try check(response)

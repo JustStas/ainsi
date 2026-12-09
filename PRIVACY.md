@@ -6,7 +6,7 @@ Your diary stays on your iPhone and syncs automatically to your private [iCloud]
 
 You can log meals and weight manually without signing up or connecting other services.
 
-For meal analysis and corrections, Ainsi sends your description, selected photos and details such as the restaurant and country directly to [OpenAI](https://openai.com/policies/privacy-policy/). Analysis may use [web search](https://help.openai.com/en/articles/9237897-chatgpt-search).
+For meal analysis and corrections, Ainsi sends your description, selected photos, any additional instructions you saved for food analysis, and details such as the restaurant and country directly to [OpenAI](https://openai.com/policies/privacy-policy/). Analysis may use [web search](https://help.openai.com/en/articles/9237897-chatgpt-search).
 
 Barcode lookups send the barcode to [Open Food Facts](https://world.openfoodfacts.org/privacy). If autofill is on, Ainsi also sends product details to OpenAI. With your permission, [Apple Maps](https://www.apple.com/legal/privacy/data/en/apple-maps/) uses your location to find nearby restaurants.
 

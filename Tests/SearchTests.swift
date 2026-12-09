@@ -3,6 +3,30 @@ import UIKit
 @testable import Ainsi
 
 final class SearchTests: XCTestCase {
+    func testFoodAnalysisModelSelectionPrefersAvailableTerra() throws {
+        let catalog = Data(#"{"models":[{"slug":"gpt-6.2-sol","visibility":"list","input_modalities":["text","image"]},{"slug":"hidden","visibility":"hidden","input_modalities":["image"]},{"slug":"gpt-6.1-terra","visibility":"list","input_modalities":["text","image"]},{"slug":"text-only","visibility":"list","input_modalities":["text"]}]}"#.utf8)
+        let input = try Analyzer.requestInput(images: [Data([1])], note: "", restaurant: "", country: "GB", city: "", website: "")
+        XCTAssertEqual(try Analyzer.availableModels(in: catalog), ["gpt-6.2-sol", "gpt-6.1-terra"])
+        XCTAssertEqual(try input.modelSlug(from: catalog), "gpt-6.1-terra")
+        XCTAssertEqual(try input.modelSlug(from: catalog, preferred: "gpt-6.2-sol"), "gpt-6.2-sol")
+        XCTAssertThrowsError(try input.modelSlug(from: catalog, preferred: "text-only"))
+        XCTAssertEqual(Analyzer.automaticModel(in: ["gpt-6-luna", "gpt-6.2-sol"]), "gpt-6.2-sol")
+    }
+
+    func testFoodAnalysisSettingsPreserveNoteAndControlRequest() throws {
+        let preferences = FoodAnalysisPreferences(effort: "none", instructions: "My usual coffee uses oat milk.", search: "always")
+        let input = try Analyzer.requestInput(images: [], note: "Today it has whole milk.", restaurant: "", country: "GB", city: "", website: "",
+                                              additionalInstructions: preferences.instructions)
+        let context = try JSONDecoder().decode([String: String].self, from: Data(try XCTUnwrap(input.content.first?["text"]).utf8))
+        XCTAssertEqual(context["additionalInstructions"], preferences.instructions)
+        XCTAssertEqual(context["note"], "Today it has whole milk.")
+        let body = input.payload(model: "gpt-6.1-terra", preferences: preferences)
+        XCTAssertEqual(body["tool_choice"] as? String, "required")
+        XCTAssertEqual(body["reasoning"] as? [String: String], ["effort": "none"])
+        XCTAssertTrue((body["instructions"] as? String)?.contains("Prioritise the current") == true)
+        XCTAssertNil(input.payload(model: "gpt-6.2-sol", preferences: preferences)["reasoning"])
+    }
+
     func testDescriptionOnlyPayloadCanUseTextModel() throws {
         let input = try Analyzer.requestInput(images: [], note: "  120 г риса\n", restaurant: "", country: "GB", city: "", website: "")
         let catalog = Data(#"{"models":[{"slug":"text-sol","visibility":"list","input_modalities":["text"]},{"slug":"vision","visibility":"list","input_modalities":["text","image"]}]}"#.utf8)

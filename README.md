@@ -21,6 +21,7 @@ Read the [Ainsi Privacy Policy](PRIVACY.md).
 - The diary is stored on your device. iCloud sync uses a private CloudKit database. Photos are excluded from iCloud sync.
 - You can enable Apple Health integration in Settings. Reading and writing Health data require separate permissions.
 - Meal analysis sends the description and any selected photos to OpenAI. It requires a ChatGPT sign-in and counts toward your account’s usage limits. Review the estimates before saving.
+- In **Settings → Food analysis → Model settings**, Automatic prefers GPT‑6.1 Terra when your account offers it. You can select an available photo-capable model, set its reasoning effort and choose when to use web search. Additional instructions are stored on this device and sent with meal analyses and corrections. Notes for the current meal take priority.
 - The barcode scanner looks up products in [Open Food Facts](https://world.openfoodfacts.org/). Contributors provide the data under the [Open Database License (ODbL)](https://world.openfoodfacts.org/terms-of-use). If you connect ChatGPT, Ainsi can send product descriptions and ingredients to OpenAI to estimate missing nutrition values.
 
 ## Tests
