@@ -35,28 +35,90 @@ final class AinsiUITests: XCTestCase {
     }
 
     private func tab(_ label: String, in app: XCUIApplication) {
-        tap(app.tabBars.buttons[label])
+        tap(app.buttons[label])
         if label == "Add" { tap(app.buttons["add.food"]) }
     }
 
     func testAddFanClosesAndReopensOnTheSameTab() {
         let app = launch()
         tab("Diary", in: app)
-        let addButton = app.tabBars.buttons["Add"]
-        tap(addButton)
-        let close = app.buttons["add.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["add.water"].waitForExistence(timeout: 3), app.debugDescription)
-        XCTAssertTrue(app.buttons["add.food"].waitForExistence(timeout: 3), app.debugDescription)
-        snapshot(app, "Add fan")
-        tap(close)
-        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.tabBars.buttons["Diary"].isSelected)
-        tap(addButton)
-        XCTAssertTrue(app.buttons["add.water"].waitForExistence(timeout: 4))
+        let add = app.buttons["Add"]
+        let close = app.buttons["Close"]
+        let food = app.buttons["add.food"]
+        let water = app.buttons["add.water"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        let original = add.frame
+        XCTAssertFalse(original.isEmpty)
+        let point = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: original.midX, dy: original.midY))
+        snapshot(app, "Closed Add tab")
+        point.tap()
+        XCTAssertTrue(water.waitForExistence(timeout: 4))
+        XCTAssertTrue(food.exists)
+        snapshot(app, "Expanded Add tab")
+        XCTAssertTrue(close.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertFalse(add.exists)
+        // Duo exposes its vertical rail as separate buttons, with no TabBar ancestor.
+        for label in ["Overview", "Diary", "Quality", "Close"] {
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", label)).count, 1)
+        }
+        XCTAssertEqual(close.frame.midX, original.midX, accuracy: 1, "Add \(original), Close \(close.frame)")
+        XCTAssertEqual(close.frame.midY, original.midY, accuracy: 1, "Add \(original), Close \(close.frame)")
+        XCTAssertFalse(food.frame.intersects(close.frame))
+        XCTAssertFalse(water.frame.intersects(close.frame))
+        XCTAssertFalse(food.frame.intersects(water.frame))
+        XCTAssertEqual(food.frame.maxX, water.frame.maxX, accuracy: 1)
+        XCTAssertLessThan(food.frame.maxY, water.frame.minY)
+        point.tap()
+        XCTAssertTrue(water.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(food.exists)
+        XCTAssertTrue(add.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Diary"].isSelected)
+        tap(add)
+        XCTAssertTrue(water.waitForExistence(timeout: 4))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.tabBars.buttons["Diary"].isSelected)
+        XCTAssertTrue(water.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Diary"].isSelected)
+    }
+
+    func testAddFanRoutesAndDismissal() {
+        let app = launch()
+        let add = app.buttons["Add"]
+        let water = app.buttons["add.water"]
+        tap(add)
+        tap(water)
+        XCTAssertTrue(app.textFields["water.amount"].waitForExistence(timeout: 5))
+        tap(app.buttons["Cancel"])
+        XCTAssertTrue(app.buttons["Overview"].isSelected)
+        tab("Quality", in: app)
+        tap(add)
+        XCTAssertTrue(water.waitForExistence(timeout: 4))
+        tab("Diary", in: app)
+        XCTAssertTrue(water.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Diary"].isSelected)
+        tap(add)
+        tap(app.buttons["add.food"])
+        XCTAssertTrue(app.buttons["scan.manual"].waitForExistence(timeout: 5))
+        XCTAssertFalse(water.exists)
+        XCTAssertTrue(add.exists)
+    }
+
+    func testAddTabRetainsDraftWhenWaterIsCancelled() {
+        let app = launch()
+        tab("Add", in: app)
+        let note = app.textFields["scan.note"]
+        enter("Flat white", into: note)
+        if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
+        if app.keyboards.firstMatch.exists { app.navigationBars.firstMatch.tap() }
+        let add = app.buttons["Add"]
+        XCTAssertTrue(add.isSelected)
+        tap(add)
+        tap(app.buttons["add.water"])
+        XCTAssertTrue(app.textFields["water.amount"].waitForExistence(timeout: 4))
+        tap(app.buttons["Cancel"])
+        XCTAssertTrue(note.waitForExistence(timeout: 4))
+        XCTAssertEqual(note.value as? String, "Flat white")
+        XCTAssertTrue(add.isSelected)
     }
 
     func testIndividualWaterEntriesAreEditableAndDeletable() {
