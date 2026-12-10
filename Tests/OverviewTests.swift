@@ -315,7 +315,7 @@ final class ReviewSnapshotTests: XCTestCase {
             let day = DayNutrition(date: date, foods: status == .unresolved ? [] : [meal], status: status)
             let card = DayNutritionCard(nutrition: day, target: 1860,
                                         macroTargets: MacroTargets(protein: 123, fat: 62, carbs: 202, fiber: 30),
-                                        isToday: true, onAdd: {}, onLogWeight: {}, onSelectStatus: { _ in })
+                                        isToday: true, onAdd: {}, onLogWeight: {}, onSetStatus: { _ in })
                 .dynamicTypeSize(size).environment(\.locale, journalLocale)
                 .environment(\.ainsiTheme, theme.palette).background(theme.palette.bg)
             let host = UIHostingController(rootView: card)
@@ -351,7 +351,7 @@ final class ReviewSnapshotTests: XCTestCase {
             try compare(header, theme: theme, name: "date-" + suffix)
             let card = DayNutritionCard(nutrition: day, target: 2200,
                                         macroTargets: MacroTargets(protein: 128, fat: 73, carbs: 257, fiber: 30),
-                                        isToday: true, onAdd: {}, onSelectStatus: { _ in })
+                                        isToday: true, onAdd: {}, onSetStatus: { _ in })
             try compare(card, theme: theme, name: "intake-" + suffix)
             let controls = DayStatusActions(status: .incomplete, prefix: "test", hasFood: true, onSelect: { _ in })
             try compare(controls, theme: theme, name: "status-" + suffix)

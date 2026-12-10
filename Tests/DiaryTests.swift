@@ -58,6 +58,121 @@ final class DiaryStripTests: XCTestCase {
 }
 
 @MainActor final class DiaryTests: XCTestCase {
+    private var reviewMorning: Date {
+        Day.calendar.date(bySettingHour: 4, minute: 0, second: 0, of: Day.date("2026-12-10"))!
+    }
+
+    func testPreviousDayReviewUsesLocalCutoffAndSevenPriorCalendarDays() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        diary.save([Food(kcal: 12000)], day: "2026-12-02")
+        diary.save([Food(kcal: 800, multiplier: 0.5)], day: "2026-12-09")
+        diary.save([Food(kcal: 2000)], day: "2026-12-08")
+        diary.setLogStatus(.fasting, day: "2026-12-07")
+        diary.save([Food(kcal: 10000)], day: "2026-12-06")
+        diary.setLogStatus(.incomplete, day: "2026-12-06")
+        diary.save([Food(kcal: 9000), Food()], day: "2026-12-05")
+        diary.save([Food(kcal: 1000)], day: "2026-12-03")
+        diary.save([Food(kcal: 12000)], day: "2026-12-10")
+        diary.save([Food(kcal: 12000)], day: "2026-12-01")
+        XCTAssertNil(diary.previousDayLogReview(at: reviewMorning.addingTimeInterval(-1)))
+        guard let review = diary.previousDayLogReview(at: reviewMorning) else {
+            return XCTFail("Expected the review at 04:00")
+        }
+        XCTAssertEqual(review.day, "2026-12-09")
+        XCTAssertEqual(review.calories, 400)
+        XCTAssertEqual(review.averageCalories, 3750)
+    }
+
+    func testPreviousDayReviewRequiresPositiveBaselineAndStrictlyBelowHalf() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        diary.save([Food(kcal: 1000)], day: "2026-12-09")
+        XCTAssertNil(diary.previousDayLogReview(at: reviewMorning))
+        diary.setLogStatus(.fasting, day: "2026-12-08")
+        XCTAssertNil(diary.previousDayLogReview(at: reviewMorning))
+        diary.save([Food(kcal: 1000)], day: "2026-12-07")
+        diary.save([Food(kcal: 3000)], day: "2026-12-06")
+        diary.save([Food(kcal: 2000)], day: "2026-12-05")
+        XCTAssertNil(diary.previousDayLogReview(at: reviewMorning))
+        diary.save([Food(kcal: 2000)], day: "2026-12-08")
+        XCTAssertNil(diary.previousDayLogReview(at: reviewMorning), "Exactly half does not qualify")
+        diary.save([Food(kcal: 10)], day: "2026-12-08")
+        XCTAssertNotNil(diary.previousDayLogReview(at: reviewMorning))
+        diary.save([Food()], day: "2026-12-09")
+        XCTAssertNil(diary.previousDayLogReview(at: reviewMorning), "An unknown calorie total is not a recorded zero")
+    }
+
+    func testPreviousDayConfirmationSurvivesRelaunchWithoutChangingCalories() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let yesterday = "2026-12-09"
+        diary.save([Food(kcal: 400)], day: yesterday)
+        diary.save([Food(kcal: 2000)], day: "2026-12-08")
+        let review = try XCTUnwrap(diary.previousDayLogReview(at: reviewMorning))
+        diary.resolveDayLogReview(review, with: .complete, at: reviewMorning)
+        let restored = Diary(url: url)
+        XCTAssertNil(restored.previousDayLogReview(at: reviewMorning))
+        XCTAssertEqual(restored.logStatus(yesterday), .recorded)
+        XCTAssertEqual(restored.dailyCalories[yesterday], 400)
+
+        let nextMorning = try XCTUnwrap(Day.calendar.date(byAdding: .day, value: 1, to: reviewMorning))
+        XCTAssertEqual(restored.previousDayLogReview(at: nextMorning)?.day, "2026-12-10")
+    }
+
+    func testPreviousDayReviewUsesExistingStatusAndRetainsFoodOnFasting() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let yesterday = "2026-12-09"
+        let food = Food(name: "Lunch", kcal: 400)
+        diary.save([food], day: yesterday)
+        diary.save([Food(kcal: 2000)], day: "2026-12-08")
+        let review = try XCTUnwrap(diary.previousDayLogReview(at: reviewMorning))
+        diary.setLogStatus(.incomplete, day: yesterday)
+        XCTAssertNil(diary.previousDayLogReview(at: reviewMorning))
+        diary.resolveDayLogReview(review, with: .fasting, at: reviewMorning)
+        XCTAssertEqual(diary.logStatus(yesterday), .incomplete, "A stale review cannot override a saved status")
+        diary.setLogStatus(nil, day: yesterday)
+        diary.resolveDayLogReview(review, with: .fasting, at: reviewMorning)
+        XCTAssertEqual(diary.logStatus(yesterday), .fasting)
+        XCTAssertEqual(diary.dailyCalories[yesterday], 0)
+        XCTAssertEqual(diary.foods(yesterday), [food])
+    }
+
+    func testPreviousDayReviewCanMarkEmptyDayIncomplete() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let yesterday = "2026-12-09"
+        diary.save([Food(kcal: 2000)], day: "2026-12-08")
+        let review = try XCTUnwrap(diary.previousDayLogReview(at: reviewMorning))
+        XCTAssertFalse(review.hasFood)
+        XCTAssertEqual(review.calories, 0)
+        diary.resolveDayLogReview(review, with: .incomplete, at: reviewMorning)
+        XCTAssertEqual(diary.logStatus(yesterday), .notLogged)
+        XCTAssertNil(diary.dailyCalories[yesterday])
+        XCTAssertNil(diary.previousDayLogReview(at: reviewMorning))
+    }
+
+    func testPreviousDayReviewCanResolveAfterFoodIsSynced() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-09"
+        diary.save([Food(kcal: 2000)], day: "2026-12-08")
+        let review = try XCTUnwrap(diary.previousDayLogReview(at: reviewMorning))
+        var synced = diary.cloudState
+        synced.meals[day] = [Food(kcal: 400)]
+        try diary.commitCloud(synced)
+        diary.resolveDayLogReview(review, with: .incomplete, at: reviewMorning)
+        XCTAssertEqual(diary.logStatus(day), .incomplete)
+        XCTAssertEqual(diary.foods(day), synced.meals[day])
+    }
+
     func testSourceLinksStayWithTheirFoodAcrossPortionChangesSavingAndReuse() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

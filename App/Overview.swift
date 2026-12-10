@@ -223,17 +223,15 @@ struct OverviewScreen: View {
                                  macroTargets: targets?.macros, isToday: isToday, onAdd: onAdd,
                                  onLogWeight: isToday && store.weights[todayKey] == nil
                                      ? { weightEntry = WeightEntry(id: todayKey) } : nil,
-                                 showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil) { status in
-                    store.setLogStatus(status, day: selectedKey, overridingFood: status == .fasting)
-                }
+                                 onSetStatus: { status in
+                                     store.setLogStatus(status, day: selectedKey, overridingFood: status == .fasting)
+                                 },
+                                 showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil)
                 if isToday { ProgrammeCard(today: todayKey) }
                 if !isToday || !store.weights.isEmpty || store.settings.goalWeight != nil {
                     ProgressScreen(day: selectedKey, today: todayKey) { weightEntry = WeightEntry(id: selectedKey) }
                 }
                 WeekNutritionCard(week: week, title: DiaryWeek(containing: selectedDate).title)
-                if week.emptyDays.contains(where: { $0.id != selectedKey }) {
-                    emptyDays(week, through: todayKey)
-                }
             }
             .padding(.vertical, MainTabLayout.top)
         }
@@ -246,22 +244,6 @@ struct OverviewScreen: View {
             .tint(theme.accent)
             .environment(\.locale, journalLocale)
         }
-    }
-
-    private func emptyDays(_ week: NutritionWeek, through todayKey: String) -> some View {
-        DisclosureGroup("Other days without entries") {
-            ForEach(week.emptyDays.filter { $0.id != Day.key(selectedDate) }) { day in
-                let date = day.id == todayKey ? "today" : day.date.formatted(.dateTime
-                    .day().month(.abbreviated).locale(journalLocale))
-                DayStatusActions(status: day.status, prefix: "overview.status", daySuffix: ".\(day.id)",
-                                      prompt: "Mark \(date) as") {
-                    store.setLogStatus($0, day: day.id)
-                }.padding(.top, 8)
-            }
-        }
-        .font(.subheadline.weight(.semibold))
-        .accessibilityIdentifier("overview.status.otherDays")
-        .panel()
     }
 }
 
@@ -393,12 +375,13 @@ struct DayNutritionCard: View {
     let isToday: Bool
     let onAdd: () -> Void
     var onLogWeight: (() -> Void)? = nil
+    let onSetStatus: (DayLogStatus?) -> Void
     var showMacroSetup = true
-    let onSelectStatus: (DayLogStatus) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var review: ReviewDay?
     @State private var selectedMacro: NutritionMetric?
+    @State private var askFasting = false
 
     @State private var showRemaining = false
 
@@ -426,35 +409,16 @@ struct DayNutritionCard: View {
             .environment(\.colorScheme, theme.heroAppearance)
             .accessibilityIdentifier("overview.mode")
 
-            Group {
-                if showRemaining && target == nil {
-                    Text("No calorie target").font(.title3.bold())
-                        .accessibilityIdentifier("overview.remaining.energy")
-                } else {
-                    let value = showRemaining ? budget.formatted(unit: "") : energy.formatted()
-                    let unit = showRemaining && budget.isOver ? "kcal over" : "kcal"
-                    let number = Text(value).font(.system(.largeTitle, design: .rounded, weight: .bold))
-                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-                        .contentTransition(.numericText())
-                        .animation(budgetChange, value: value)
-                        .accessibilityLabel(value == "—" ? "No calorie data" : "\(value) \(unit)")
-                        .accessibilityIdentifier(showRemaining ? "overview.remaining.energy" : "overview.today.energy")
-                    let suffix = Group {
-                        if let target {
-                            let prefix = showRemaining && budget.isOver ? "over" : "of"
-                            Text("\(prefix) \(target.formatted(.number.locale(journalLocale))) kcal")
-                                .font(.subheadline).foregroundStyle(theme.accent)
-                                .accessibilityLabel("Calorie target")
-                                .accessibilityValue("\(String(target)) kcal")
-                                .accessibilityIdentifier("goal.target")
-                        } else {
-                            Text(unit).font(.subheadline).accessibilityHidden(true)
-                        }
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) { number; suffix }.fixedSize()
-                        VStack(alignment: .leading, spacing: 2) { number; suffix }
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    calorieSummary(energy, budget: budget).fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    dayStatusMenu(labelled: true)
+                }
+                HStack(spacing: 8) {
+                    calorieSummary(energy, budget: budget)
+                    Spacer(minLength: 0)
+                    dayStatusMenu(labelled: false)
                 }
             }
             if showMacros {
@@ -495,8 +459,8 @@ struct DayNutritionCard: View {
                         .accessibilityIdentifier("overview.moreNutrition")
                 }.tint(theme.lime)
             }
-            Divider().overlay(theme.heroInk.opacity(0.18))
             if nutrition.status != .recorded || onLogWeight != nil {
+                Divider().overlay(theme.heroInk.opacity(0.18))
                 if nutrition.status == .unresolved {
                     CardPair(alignment: .center) {
                         if let onLogWeight {
@@ -523,9 +487,6 @@ struct DayNutritionCard: View {
                     if let onLogWeight { weightButton(onLogWeight) }
                 }
             }
-            DayStatusActions(status: nutrition.status, prefix: "overview.status", daySuffix: "." + nutrition.id,
-                             hasFood: !nutrition.foods.isEmpty, isOnHero: true, onSelect: onSelectStatus)
-                .environment(\.colorScheme, theme.heroAppearance)
         }
         // Start a fresh set of numbers on date changes. Only animate edits within a day.
         .id(nutrition.id)
@@ -536,6 +497,11 @@ struct DayNutritionCard: View {
             in: Theme.panelShape
         )
         .overlay { Theme.panelShape.strokeBorder(theme.cardOutline).allowsHitTesting(false) }
+        .alert("Count this day as 0 kcal?", isPresented: $askFasting) {
+            Button("Cancel", role: .cancel) {}
+            Button("Count as fasting") { onSetStatus(.fasting) }
+        } message: { Text("Your entries will stay in the diary.") }
+        .onChange(of: nutrition.id) { _, _ in askFasting = false }
         .sheet(item: $selectedMacro) { metric in
             QualityMeals(title: metric.name, metric: .macro(metric), entries: nutrition.mealEntries, missing: false)
         }
@@ -544,6 +510,99 @@ struct DayNutritionCard: View {
                 .tint(theme.accent)
                 .environment(\.locale, journalLocale)
         }
+    }
+
+    @ViewBuilder private func calorieSummary(_ energy: NutrientAmount, budget: NutritionBudget) -> some View {
+        if showRemaining && target == nil {
+            Text("No calorie target").font(.title3.bold())
+                .accessibilityIdentifier("overview.remaining.energy")
+        } else {
+            let value = showRemaining ? budget.formatted(unit: "") : energy.formatted()
+            let unit = showRemaining && budget.isOver ? "kcal over" : "kcal"
+            let number = Text(value).font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
+                .animation(budgetChange, value: value)
+                .accessibilityLabel(value == "—" ? "No calorie data" : "\(value) \(unit)")
+                .accessibilityIdentifier(showRemaining ? "overview.remaining.energy" : "overview.today.energy")
+            let suffix = Group {
+                if let target {
+                    let prefix = showRemaining && budget.isOver ? "over" : "of"
+                    Text("\(prefix) \(target.formatted(.number.locale(journalLocale))) kcal")
+                        .font(.subheadline).foregroundStyle(theme.accent)
+                        .accessibilityLabel("Calorie target")
+                        .accessibilityValue("\(String(target)) kcal")
+                        .accessibilityIdentifier("goal.target")
+                } else {
+                    Text(unit).font(.subheadline).accessibilityHidden(true)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) { number; suffix }.fixedSize()
+                VStack(alignment: .leading, spacing: 2) { number; suffix }
+            }
+        }
+    }
+
+    private var dayStatusSelection: DayLogStatus {
+        switch nutrition.status {
+        case .recorded, .unresolved: return .recorded
+        case .incomplete, .notLogged: return .incomplete
+        case .fasting: return .fasting
+        }
+    }
+
+    private var dayStatusTitle: String {
+        switch nutrition.status {
+        case .incomplete, .notLogged: return "Incomplete"
+        case .fasting: return "Fasting"
+        case .recorded, .unresolved: return "As usual"
+        }
+    }
+
+    private func dayStatusMenu(labelled: Bool) -> some View {
+        Menu {
+            Picker("Day status", selection: Binding(get: { dayStatusSelection }, set: { status in
+                guard status != dayStatusSelection else { return }
+                switch status {
+                case .recorded, .unresolved:
+                    onSetStatus(nil)
+                case .incomplete, .notLogged:
+                    onSetStatus(nutrition.foods.isEmpty ? .notLogged : .incomplete)
+                case .fasting:
+                    if nutrition.foods.isEmpty { onSetStatus(.fasting) }
+                    else { askFasting = true }
+                }
+            })) {
+                Text("As usual").tag(DayLogStatus.recorded)
+                Text("Incomplete").tag(DayLogStatus.incomplete)
+                Text("Fasting").tag(DayLogStatus.fasting)
+            }
+            .labelsHidden()
+        } label: {
+            Group {
+                if labelled {
+                    HStack(spacing: 6) {
+                        Text(dayStatusTitle).font(.subheadline.weight(.semibold))
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(theme.heroInk.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                    .fixedSize()
+                } else {
+                    Image(systemName: "ellipsis.circle").font(.system(size: 26))
+                }
+            }
+            .foregroundStyle(theme.heroInk)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Day status")
+        .accessibilityValue(dayStatusTitle)
+        .accessibilityIdentifier("overview.dayStatus")
     }
 
     private func macro(_ metric: NutritionMetric) -> some View {

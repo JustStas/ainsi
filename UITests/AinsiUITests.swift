@@ -443,11 +443,6 @@ final class AinsiUITests: XCTestCase {
         let row = app.buttons["diary.food"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("320"))
-        tab("Overview", in: app)
-        let incomplete = app.buttons["overview.status.incomplete." + dayKey(Date())]
-        reveal(incomplete, in: app)
-        tap(incomplete)
-        XCTAssertTrue(incomplete.isSelected)
         app.terminate()
         app.launch()
         tab("Diary", in: app)
@@ -456,11 +451,6 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["food.save"])
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("160"))
-        tab("Overview", in: app)
-        reveal(incomplete, in: app)
-        XCTAssertTrue(incomplete.isSelected, "Editing food must preserve the incomplete-day exception")
-        tap(incomplete)
-        XCTAssertFalse(incomplete.isSelected)
     }
 
     private func dayButton(_ offset: Int, in app: XCUIApplication) -> XCUIElement {
@@ -621,97 +611,163 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(remaining.exists)
     }
 
-    func testRecordedDayStatusOnOverview() {
+    private func dayReviewApp(_ fixture: String, hour: Int = 4, diary: UUID = UUID()) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", diary.uuidString, "-testDayLogReview", fixture,
+                               "-testDayLogReviewHour", String(hour)]
+        app.launch()
+        return app
+    }
+
+    private func dayReview(in app: XCUIApplication) -> XCUIElement {
+        app.alerts["Review yesterday’s diary"]
+    }
+
+    private func selectDayStatus(_ status: String, in app: XCUIApplication) {
+        tap(app.buttons["overview.dayStatus"])
+        tap(app.buttons[status])
+    }
+
+    func testDayReviewStartsAtFourAndKeepsConfirmedCalories() {
+        let diary = UUID()
+        let earlyApp = dayReviewApp("full", hour: 3, diary: diary)
+        XCTAssertTrue(dayButton(0, in: earlyApp).waitForExistence(timeout: 8))
+        XCTAssertFalse(dayReview(in: earlyApp).waitForExistence(timeout: 1))
+        earlyApp.terminate()
+
+        let app = dayReviewApp("full", diary: diary)
+        let review = dayReview(in: app)
+        XCTAssertTrue(review.waitForExistence(timeout: 8))
+        snapshot(app, "Yesterday’s diary review")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(review.waitForExistence(timeout: 8), "An unanswered review is still available after returning")
+        tap(review.buttons["Everything is logged"])
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+        tap(dayButton(-1, in: app))
+        XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "400 kcal")
+        XCTAssertFalse(app.staticTexts["Mark day as"].exists)
+        XCTAssertFalse(app.buttons["Incomplete"].exists)
+        XCTAssertFalse(app.buttons["Fasting"].exists)
+        XCTAssertTrue(app.buttons["overview.dayStatus"].exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(review.waitForExistence(timeout: 1))
+        tap(dayButton(-1, in: app))
+        XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "400 kcal")
+    }
+
+    func testDayReviewDoesNotAppearAtExactlyHalf() {
+        let app = dayReviewApp("threshold")
+        XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(dayReview(in: app).waitForExistence(timeout: 1))
+        tap(dayButton(-1, in: app))
+        XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "1,000 kcal")
+    }
+
+    func testDayReviewMarksYesterdayIncompleteAndKeepsEditsPartial() {
+        let app = dayReviewApp("full")
+        let review = dayReview(in: app)
+        tap(review.buttons["Mark as incomplete"])
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+        tap(dayButton(-1, in: app))
+        let energy = app.staticTexts["overview.today.energy"]
+        XCTAssertEqual(energy.label, "≥ 400 kcal")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(review.waitForExistence(timeout: 1))
+        tap(dayButton(-1, in: app))
+        tab("Diary", in: app)
+        tap(app.buttons["diary.food"])
+        tap(app.buttons["food.half"])
+        tap(app.buttons["food.save"])
+        tab("Overview", in: app)
+        XCTAssertEqual(energy.label, "≥ 200 kcal")
+        selectDayStatus("As usual", in: app)
+        XCTAssertEqual(energy.label, "200 kcal")
+    }
+
+    func testDayReviewMarksEmptyYesterdayIncompleteWithoutCountingZero() {
+        let app = dayReviewApp("empty")
+        let review = dayReview(in: app)
+        tap(review.buttons["Mark as incomplete"])
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(review.waitForExistence(timeout: 1))
+        tap(dayButton(-1, in: app))
+        XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "No calorie data")
+        tab("Diary", in: app)
+        XCTAssertTrue(app.staticTexts["Incomplete"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["diary.food"].exists)
+    }
+
+    func testDayReviewFastingPreservesSavedFoodAndCountsZero() {
+        let app = dayReviewApp("full")
+        let review = dayReview(in: app)
+        tap(review.buttons["Mark as fasting"])
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+        tap(dayButton(-1, in: app))
+        XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "0 kcal")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(review.waitForExistence(timeout: 1))
+        tap(dayButton(-1, in: app))
+        XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "0 kcal")
+        tab("Diary", in: app)
+        let food = app.buttons["diary.food"]
+        XCTAssertTrue(food.waitForExistence(timeout: 5))
+        XCTAssertTrue(food.label.contains("400"), food.label)
+        let status = app.staticTexts["diary.status.summary"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("Fasting"), status.label)
+        tab("Overview", in: app)
+        selectDayStatus("As usual", in: app)
+        XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "400 kcal")
+    }
+
+    func testOverviewDayStatusMenuChangesOnlySelectedDayAndConfirmsFasting() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testRecordedYesterday", "YES"]
         app.launch()
-        let yesterday = dayKey(Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
-        let incomplete = app.buttons["overview.status.incomplete." + yesterday]
-        let fast = app.buttons["overview.status.fasting." + yesterday]
+        tap(dayButton(-1, in: app))
+
         let energy = app.staticTexts["overview.today.energy"]
-        tap(dayButton(-1, in: app))
+        let menu = app.buttons["overview.dayStatus"]
         XCTAssertEqual(energy.label, "3,338 kcal")
-        tap(incomplete)
-        XCTAssertTrue(incomplete.isSelected)
+        XCTAssertTrue(menu.isHittable)
+        XCTAssertGreaterThan(menu.frame.midX, energy.frame.midX)
+        tap(menu)
+        snapshot(app, "Overview day status menu")
+        tap(app.buttons["Incomplete"])
         XCTAssertEqual(energy.label, "≥ 3,338 kcal")
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "Incomplete with food"
-        shot.lifetime = .keepAlways
-        add(shot)
         tap(dayButton(0, in: app))
-        tap(dayButton(-1, in: app))
-        XCTAssertTrue(incomplete.isSelected)
-        tap(fast)
-        tap(app.buttons["Count as fasting"])
-        XCTAssertTrue(fast.isSelected)
         XCTAssertEqual(energy.label, "0 kcal")
-        app.terminate()
-        app.launch()
+        XCTAssertTrue(menu.isHittable)
         tap(dayButton(-1, in: app))
-        XCTAssertTrue(fast.isSelected)
+        XCTAssertEqual(energy.label, "≥ 3,338 kcal")
+
+        let confirmation = app.alerts["Count this day as 0 kcal?"]
+        selectDayStatus("Fasting", in: app)
+        tap(confirmation.buttons["Cancel"])
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(energy.label, "≥ 3,338 kcal")
+        selectDayStatus("Fasting", in: app)
+        tap(confirmation.buttons["Count as fasting"])
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(energy.label, "0 kcal")
+
         tab("Diary", in: app)
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 5))
-        let status = app.staticTexts["diary.status.summary"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        XCTAssertTrue(status.label.contains("Fasting"), status.label)
-        XCTAssertFalse(app.buttons["Fasting"].exists)
         tab("Overview", in: app)
-        reveal(fast, in: app)
-        tap(fast)
+        selectDayStatus("As usual", in: app)
         XCTAssertEqual(energy.label, "3,338 kcal")
-        XCTAssertFalse(fast.isSelected)
-        XCTAssertFalse(incomplete.isSelected)
-    }
-
-    func testEmptyDayStatusPersistsAndCanBeChanged() {
-        let app = launch()
-        let today = dayKey(Date())
-        let fasting = app.buttons["overview.status.fasting." + today]
-        reveal(fasting, in: app)
-        tap(fasting)
-        returnToTop(app)
-        let energy = app.staticTexts["overview.today.energy"]
-        XCTAssertTrue(energy.waitForExistence(timeout: 8))
-        XCTAssertTrue(energy.label.contains("0"))
-        tab("Diary", in: app)
-        XCTAssertTrue(app.staticTexts["Fasting"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["Clear status"].exists)
-        XCTAssertFalse(app.buttons["diary.food"].exists, "Fasting is a status, not a synthetic meal")
-        app.terminate()
-        app.launch()
-        reveal(fasting, in: app)
-        XCTAssertTrue(fasting.isSelected)
-        let incomplete = app.buttons["overview.status.notLogged." + today]
-        tap(incomplete)
-        XCTAssertFalse(energy.label.contains("0"), "Incomplete days must not show zero calories")
-        XCTAssertTrue(incomplete.isSelected)
-        XCTAssertEqual(incomplete.label, "Incomplete")
-        XCTAssertTrue(fasting.isEnabled)
-        XCTAssertTrue(app.staticTexts["Mark day as"].exists)
-        tap(dayButton(-1, in: app))
-        let yesterday = dayKey(Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
-        let pastIncomplete = app.buttons["overview.status.notLogged." + yesterday]
-        let pastFasting = app.buttons["overview.status.fasting." + yesterday]
-        tap(pastIncomplete)
-        XCTAssertTrue(pastIncomplete.isSelected)
-        tap(dayButton(0, in: app))
-        XCTAssertTrue(incomplete.isSelected)
-        tap(dayButton(-1, in: app))
-        XCTAssertTrue(pastIncomplete.isSelected)
-        XCTAssertFalse(pastFasting.isSelected)
-        tap(pastFasting)
-        XCTAssertTrue(pastFasting.isSelected)
-        XCTAssertFalse(pastIncomplete.isSelected)
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "Selected day status"
-        shot.lifetime = .keepAlways
-        add(shot)
-        tap(pastFasting)
-        XCTAssertFalse(pastFasting.isSelected)
-        XCTAssertFalse(pastIncomplete.isSelected)
-        tap(dayButton(0, in: app))
-        XCTAssertTrue(incomplete.isSelected)
     }
 
     private func firstLaunchApp() -> XCUIApplication {
@@ -2651,7 +2707,7 @@ extension AinsiUITests {
         XCTAssertTrue(app.buttons["weekly.open"].waitForNonExistence(timeout: 6))
     }
 
-    func testSafeFastingAndDeleteUndo() {
+    func testDeleteFoodAndUndo() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testLongMeal", "YES"]
@@ -2660,20 +2716,9 @@ extension AinsiUITests {
         let food = app.buttons["diary.food"].firstMatch
         XCTAssertTrue(food.waitForExistence(timeout: 5))
         let original = food.label
-        tab("Overview", in: app)
-        let day = dayKey(Date())
-        let fast = app.buttons["overview.status.fasting." + day]
-        let incomplete = app.buttons["overview.status.incomplete." + day]
-        reveal(fast, in: app)
-        tap(fast)
-        tap(app.buttons["Cancel"])
-        XCTAssertFalse(fast.isSelected)
-        tap(incomplete)
-        tap(app.buttons["day.undo"])
-        XCTAssertFalse(incomplete.isSelected)
-        tab("Diary", in: app)
         food.swipeLeft()
         tap(app.buttons["Delete"].firstMatch)
+        XCTAssertTrue(food.waitForNonExistence(timeout: 4))
         tap(app.buttons["diary.undo"])
         XCTAssertTrue(food.waitForExistence(timeout: 6))
         XCTAssertEqual(food.label, original)

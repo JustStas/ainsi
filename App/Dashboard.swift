@@ -382,6 +382,21 @@ struct QuantityEditingArea: UIViewRepresentable {
                 diary.save([Food(name: "Yesterday’s meals", kcal: 3338, protein: 128, fat: 175, carbs: 322, fiber: 26.4)],
                            day: Day.key(yesterday))
             }
+            if let fixture = UserDefaults.standard.string(forKey: "testDayLogReview"),
+               !FileManager.default.fileExists(atPath: url.path) {
+                let calendar = Day.calendar
+                let today = calendar.startOfDay(for: .now)
+                for offset in -8 ... -2 {
+                    if let date = calendar.date(byAdding: .day, value: offset, to: today) {
+                        diary.save([Food(name: "Daily meals", kcal: 2_000)], day: Day.key(date))
+                    }
+                }
+                if fixture != "empty", let yesterday = calendar.date(byAdding: .day, value: -1, to: today) {
+                    let day = Day.key(yesterday)
+                    let calories: Double = fixture == "threshold" ? 1_000 : 400
+                    diary.save([Food(name: "Yesterday’s meal", kcal: calories)], day: day)
+                }
+            }
             if UserDefaults.standard.bool(forKey: "testForecast"), !FileManager.default.fileExists(atPath: url.path) {
                 let today = Day.key(.now)
                 diary.setWeight(80, day: today)
@@ -508,6 +523,7 @@ struct Home: View {
     @State private var today = Day.calendar.startOfDay(for: Date())
     @State private var date = Day.calendar.startOfDay(for: Date())
     @State private var screen: Sheet?
+    @State private var dayLogReview: DayLogReview?
     @State private var minimized: [SavedEdit] = []
 
     private struct SavedEdit: Identifiable {
@@ -626,6 +642,11 @@ struct Home: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             store.discardInterruptedDraftRemovals()
         }
+        .background {
+            DayLogReviewPresentation(review: dayLogReview, onResponse: resolveDayLogReview)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .sheet(item: $screen) { sheet in
             switch sheet {
             case .copy(let food):
@@ -646,12 +667,45 @@ struct Home: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateToday() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in updateToday() }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
                 updateToday()
+                checkDayLogReview()
                 for edit in minimized { edit.work.resume() }
             }
         }
+        .onChange(of: store.readFailed) { _, unavailable in
+            if !unavailable && scenePhase == .active { checkDayLogReview() }
+        }
+    }
+
+    private var dayLogReviewDate: Date {
+        let now = Date()
+        #if DEBUG
+        if let hour = UserDefaults.standard.string(forKey: "testDayLogReviewHour").flatMap(Int.init),
+           (0...23).contains(hour),
+           let time = Day.calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now) {
+            return time
+        }
+        #endif
+        return now
+    }
+
+    private func checkDayLogReview() {
+        #if DEBUG
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: "testDayLogReview") == nil,
+           defaults.string(forKey: "testDiary") != nil ||
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return
+        }
+        #endif
+        dayLogReview = store.previousDayLogReview(at: dayLogReviewDate)
+    }
+
+    private func resolveDayLogReview(_ review: DayLogReview, _ response: DayLogReview.Response) {
+        store.resolveDayLogReview(review, with: response, at: dayLogReviewDate)
+        dayLogReview = nil
     }
 
     @ViewBuilder
@@ -779,11 +833,85 @@ struct Home: View {
 
     private func updateToday() {
         let current = Day.calendar.startOfDay(for: Date())
+        if current != today { dayLogReview = nil }
         if !(tab == .add && addPinned), Day.calendar.isDate(date, inSameDayAs: today) {
             date = current
         }
         today = current
         store.publishWidget()
+    }
+}
+
+private struct DayLogReviewPresentation: UIViewRepresentable {
+    let review: DayLogReview?
+    let onResponse: (DayLogReview, DayLogReview.Response) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.ainsiTheme) private var theme
+
+    func makeUIView(context: Context) -> Presenter { Presenter() }
+
+    func updateUIView(_ view: Presenter, context: Context) {
+        view.review = review
+        view.onResponse = onResponse
+        view.appearance = colorScheme == .dark ? .dark : .light
+        view.accent = UIColor(theme.accent)
+        view.schedulePresentation()
+    }
+
+    // Present above the current sheet so a foreground review never closes an editor.
+    final class Presenter: UIView {
+        var review: DayLogReview?
+        var onResponse: ((DayLogReview, DayLogReview.Response) -> Void)?
+        var appearance: UIUserInterfaceStyle = .unspecified
+        var accent: UIColor?
+        private weak var visibleAlert: UIAlertController?
+        private var visibleDay: String?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            schedulePresentation()
+        }
+
+        func schedulePresentation() {
+            guard review != nil || visibleAlert != nil else { return }
+            DispatchQueue.main.async { [weak self] in self?.presentReview() }
+        }
+
+        private func presentReview() {
+            if let visibleAlert {
+                if visibleDay != review?.day, !visibleAlert.isBeingDismissed {
+                    visibleAlert.dismiss(animated: false) { [weak self] in
+                        self?.visibleAlert = nil
+                        self?.schedulePresentation()
+                    }
+                }
+                return
+            }
+            guard let review, var presenter = window?.rootViewController else { return }
+            while let presented = presenter.presentedViewController { presenter = presented }
+            if let transition = presenter.transitionCoordinator,
+               transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                   self?.schedulePresentation()
+               }) { return }
+            guard presenter.viewIfLoaded?.window != nil else { return }
+
+            let calories = NutrientAmount.complete(review.calories).formatted(unit: "kcal")
+            let average = NutrientAmount.complete(review.averageCalories).formatted(unit: "kcal")
+            let message = "You logged \(calories) yesterday. Your daily average over the seven days before it was \(average).\n\nFasting counts as 0 kcal. Any saved entries stay in your diary."
+            let alert = UIAlertController(title: "Review yesterday’s diary", message: message, preferredStyle: .alert)
+            alert.overrideUserInterfaceStyle = appearance
+            alert.view.tintColor = accent
+            for (title, response) in [("Everything is logged", DayLogReview.Response.complete),
+                                      ("Mark as incomplete", .incomplete), ("Mark as fasting", .fasting)] {
+                alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                    self?.visibleAlert = nil
+                    self?.onResponse?(review, response)
+                })
+            }
+            visibleAlert = alert
+            visibleDay = review.day
+            presenter.present(alert, animated: true)
+        }
     }
 }
 

@@ -4,6 +4,8 @@ Ainsi is a food and weight diary for iPhone, built with SwiftUI. Version **0.1**
 
 You can log meals and weight manually while offline. The app shows your weight history, daily targets, and diet quality. It also includes a Lock Screen widget.
 
+When you open Ainsi after 04:00 local time, it may ask you to review yesterday if the calories logged were below half the average for the seven days before it. The average uses days with known calorie totals, including fasting days at 0 kcal. You can confirm the diary is complete or mark yesterday as incomplete or fasting. In Overview, the menu beside the calorie total lets you change the selected day’s status.
+
 Tap **Protein**, **Fat**, **Carbs** or **Fibre** in Overview to see how much each meal contributed on the selected day. In Diet quality, tap a nutrient to see meals with a positive amount, grouped by date with the latest day first.
 
 Open **More nutrients** in a meal to review or edit its nutrition. Overview and Diet quality use the same saved values, including for older meals. Entered and published amounts take priority over estimates. A ≥ sign marks a partial total. When only free sugars are available, they provide a lower bound for total sugars.
