@@ -635,19 +635,8 @@ struct Home: View {
                 }
             }
         }
-        .accessibilityHidden(showingAdd)
-        .overlay(alignment: .bottomTrailing) {
-            if showingAdd {
-                AddFan(onFood: {
-                    showingAdd = false
-                    if tab == .quality { date = today }
-                    startMeal()
-                }, onWater: {
-                    showingAdd = false
-                    screen = .water(Day.key(tab == .quality ? today : date))
-                }, onCancel: { showingAdd = false })
-            }
-        }
+        .onChange(of: tab) { _, _ in showingAdd = false }
+        .onChange(of: screen?.id) { _, _ in showingAdd = false }
         .task(id: store.readFailed ? nil : Day.key(today)) {
             guard !store.readFailed else { return }
             store.preparePlan(today: Day.key(today))
@@ -725,6 +714,26 @@ struct Home: View {
         dayLogReview = nil
     }
 
+    // The tab owns both states. The menu belongs to the selected page, so it
+    // cannot cover the tab bar or create another hit target for the toggle.
+    private var addTitle: String { showingAdd ? "Close" : "Add" }
+    private var addSymbol: String { showingAdd ? "xmark.circle" : "plus.circle" }
+
+    private func page(_ content: some View, for id: HomeTab) -> some View {
+        let expanded = showingAdd && tab == id
+        return content
+            .accessibilityHidden(expanded)
+            .overlay {
+                AddFan(expanded: expanded, onFood: {
+                    if id == .quality { date = today }
+                    startMeal()
+                }, onWater: {
+                    showingAdd = false
+                    screen = .water(Day.key(id == .quality ? today : date))
+                }, onCancel: { showingAdd = false })
+            }
+    }
+
     @ViewBuilder
     private var tabs: some View {
         if #available(iOS 26.0, *) {
@@ -733,17 +742,17 @@ struct Home: View {
             modernTabs
         } else {
             TabView(selection: tabSelection) {
-                overviewPage
+                page(overviewPage, for: .overview)
                     .tabItem { Label("Overview", systemImage: "chart.bar.xaxis").accessibilityIdentifier("tab.overview") }
                     .tag(HomeTab.overview)
-                diaryPage
+                page(diaryPage, for: .diary)
                     .tabItem { Label("Diary", systemImage: "book").accessibilityIdentifier("tab.diary") }
                     .tag(HomeTab.diary)
-                qualityPage
+                page(qualityPage, for: .quality)
                     .tabItem { Label("Quality", systemImage: "leaf").accessibilityIdentifier("tab.quality") }
                     .tag(HomeTab.quality)
-                addPage
-                    .tabItem { Label("Add", systemImage: "plus.circle").accessibilityIdentifier("tab.add") }
+                page(addPage, for: .add)
+                    .tabItem { Label(addTitle, systemImage: addSymbol).accessibilityIdentifier("tab.add") }
                     .tag(HomeTab.add)
             }
         }
@@ -752,13 +761,13 @@ struct Home: View {
     @available(iOS 18.0, *)
     private var modernTabs: some View {
         TabView(selection: tabSelection) {
-            Tab("Overview", systemImage: "chart.bar.xaxis", value: HomeTab.overview) { overviewPage }
+            Tab("Overview", systemImage: "chart.bar.xaxis", value: HomeTab.overview) { page(overviewPage, for: .overview) }
                 .accessibilityIdentifier("tab.overview")
-            Tab("Diary", systemImage: "book", value: HomeTab.diary) { diaryPage }
+            Tab("Diary", systemImage: "book", value: HomeTab.diary) { page(diaryPage, for: .diary) }
                 .accessibilityIdentifier("tab.diary")
-            Tab("Quality", systemImage: "leaf", value: HomeTab.quality) { qualityPage }
+            Tab("Quality", systemImage: "leaf", value: HomeTab.quality) { page(qualityPage, for: .quality) }
                 .accessibilityIdentifier("tab.quality")
-            Tab("Add", systemImage: "plus.circle", value: HomeTab.add, role: addTabRole) { addPage }
+            Tab(addTitle, systemImage: addSymbol, value: HomeTab.add, role: addTabRole) { page(addPage, for: .add) }
                 .accessibilityIdentifier("tab.add")
         }
     }
@@ -815,12 +824,17 @@ struct Home: View {
 
     private var tabSelection: Binding<HomeTab> {
         Binding(get: { tab }, set: { selection in
-            if selection == .add { showingAdd = true }
-            else { tab = selection }
+            if selection == .add {
+                showingAdd.toggle()
+            } else {
+                showingAdd = false
+                tab = selection
+            }
         })
     }
 
     private func startMeal() {
+        showingAdd = false
         mealRequest = CaptureMealRequest(store: store.captureDraftStore.newMeal(), restoresDraft: false)
         tab = .add
     }

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Ainsi
 
@@ -294,7 +295,6 @@ final class OverviewTests: XCTestCase {
 }
 
 #if targetEnvironment(simulator)
-import SwiftUI
 
 /// Fixed dates, locale, scale, widths and OS keep differences attributable to app changes.
 /// Record missing baselines explicitly with TEST_RUNNER_AINSI_RECORD=1, then review the PNGs.
