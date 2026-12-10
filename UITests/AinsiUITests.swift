@@ -39,6 +39,60 @@ final class AinsiUITests: XCTestCase {
         if label == "Add" { tap(app.buttons["add.food"]) }
     }
 
+    func testAddFanClosesAndReopensOnTheSameTab() {
+        let app = launch()
+        tab("Diary", in: app)
+        let addButton = app.tabBars.buttons["Add"]
+        tap(addButton)
+        let close = app.buttons["add.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["add.water"].waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(app.buttons["add.food"].waitForExistence(timeout: 3), app.debugDescription)
+        snapshot(app, "Add fan")
+        tap(close)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.tabBars.buttons["Diary"].isSelected)
+        tap(addButton)
+        XCTAssertTrue(app.buttons["add.water"].waitForExistence(timeout: 4))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.tabBars.buttons["Diary"].isSelected)
+    }
+
+    func testIndividualWaterEntriesAreEditableAndDeletable() {
+        let app = layoutApp([])
+        tab("Diary", in: app)
+        let total = app.buttons["hydration.summary"]
+        tap(total)
+        replace("1000", in: app.textFields["water.amount"])
+        if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
+        tap(app.buttons["water.save"])
+        tap(total)
+        tap(app.buttons["water.preset.250"])
+        tap(app.buttons["water.save"])
+        let rows = app.buttons.matching(identifier: "diary.water.entry")
+        let litre = rows.matching(NSPredicate(format: "label CONTAINS '1000 mL'")).firstMatch
+        XCTAssertTrue(litre.waitForExistence(timeout: 4))
+        XCTAssertEqual(rows.count, 2)
+        snapshot(app, "Individual water entries")
+        tap(litre)
+        XCTAssertEqual(app.textFields["water.amount"].value as? String, "1000")
+        tap(app.buttons["water.preset.500"])
+        tap(app.buttons["water.save"])
+        let half = rows.matching(NSPredicate(format: "label CONTAINS '500 mL'")).firstMatch
+        XCTAssertTrue(half.waitForExistence(timeout: 4))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(total.label.contains("750 mL"), total.label)
+        snapshot(app, "Edited water entry")
+        half.swipeLeft()
+        tap(app.buttons["diary.water.delete"])
+        tap(app.alerts.buttons.matching(identifier: "diary.water.confirmDelete").firstMatch)
+        XCTAssertTrue(half.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(rows.firstMatch.label.contains("250 mL"))
+        XCTAssertTrue(total.label.contains("250 mL"), total.label)
+    }
+
     func testWaterFanAndDiary() {
         let app = launch()
         tap(app.tabBars.buttons["Add"])
