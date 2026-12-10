@@ -58,6 +58,46 @@ final class DiaryStripTests: XCTestCase {
 }
 
 @MainActor final class DiaryTests: XCTestCase {
+    func testWaterSurvivesRelaunchAndEditingWithoutChangingMealStatus() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-09"
+        diary.setLogStatus(.fasting, day: day)
+        XCTAssertFalse(diary.saveWater(ml: 0, day: day))
+        XCTAssertTrue(diary.saveWater(ml: 250, day: day))
+        let id = try XCTUnwrap(diary.waterEntries(day: day).first?.id)
+        let restored = Diary(url: url)
+        XCTAssertEqual(restored.hydration(day: day).water, 250)
+        XCTAssertTrue(restored.saveWater(ml: 330, day: day, id: id))
+        XCTAssertEqual(restored.hydration(day: day).fluids, 330)
+        XCTAssertEqual(restored.logStatus(day), .fasting)
+        XCTAssertTrue(restored.loggedFoods.isEmpty)
+        XCTAssertTrue(restored.deleteWater(id: id, day: day))
+        XCTAssertFalse(restored.saveWater(ml: 125, day: day, id: id))
+        XCTAssertEqual(Diary(url: url).hydration(day: day).water, 0)
+    }
+
+    func testHydrationIncludesWaterOnceAndScalesOriginalDrinkTotals() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-09"
+        diary.saveWater(ml: 250, day: day)
+        let tea = Food(name: "Tea", multiplier: 0.5, servingCount: 2, quality: ["fluidsMl": 600])
+        let water = Food(name: "Water", quality: ["waterMl": 500, "fluidsMl": 500],
+                         publishedQuality: ["waterMl": 400, "fluidsMl": 400])
+        let oil = Food(name: "Oil", millilitresPerServing: 20)
+        diary.save([tea, water, oil], day: day)
+        XCTAssertEqual(diary.hydration(day: day).water, 650)
+        XCTAssertEqual(diary.hydration(day: day).fluids, 950)
+        diary.delete(tea, day: day)
+        XCTAssertEqual(diary.hydration(day: day).fluids, 650)
+        diary.undoDeletion()
+        XCTAssertEqual(diary.hydration(day: day).fluids, 950)
+        XCTAssertEqual(diary.hydration(day: "2026-12-08").fluids, 0)
+    }
+
     private var reviewMorning: Date {
         Day.calendar.date(bySettingHour: 4, minute: 0, second: 0, of: Day.date("2026-12-10"))!
     }

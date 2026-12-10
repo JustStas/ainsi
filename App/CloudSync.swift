@@ -30,6 +30,7 @@ struct CloudIndex: Codable, Equatable {
 
 private enum CloudValue: Codable, Equatable {
     case food(String, Food)
+    case water(String, WaterEntry)
     case weight(Double)
     case favourite(Food)
     case day(DayLogStatus?, HealthDayDecision?)
@@ -50,6 +51,13 @@ private struct CloudArchive: Codable, Equatable {
             for food in foods {
                 let key = "food." + food.id.uuidString
                 values[key] = .food(day, food)
+                order.append(key)
+            }
+        }
+        for (day, entries) in state.water ?? [:] {
+            for entry in entries {
+                let key = "water." + entry.id.uuidString
+                values[key] = .water(day, entry)
                 order.append(key)
             }
         }
@@ -92,6 +100,7 @@ private struct CloudArchive: Codable, Equatable {
 
     func apply(to state: inout Diary.State) throws {
         var meals = [String: [Food]](), favourites = [Food]()
+        var water = [String: [WaterEntry]]()
         var weights = [String: Double](), labels = [String: DayLogStatus](), decisions = [String: HealthDayDecision]()
         let ordered = Set(order)
         guard ordered.count == order.count else { throw CloudTransportError.invalidSnapshot }
@@ -101,6 +110,9 @@ private struct CloudArchive: Codable, Equatable {
             switch values[key] {
             case .food(let date, let food) where key == "food." + food.id.uuidString && Day.key(Day.date(date)) == date:
                 meals[date, default: []].append(food)
+            case .water(let date, let entry) where key == "water." + entry.id.uuidString &&
+                    WeeklyPlan.isValidDay(date) && WaterEntry.validVolume.contains(entry.ml):
+                water[date, default: []].append(entry)
             case .weight(let kg) where key == "weight." + day && Day.key(Day.date(day)) == day && kg.isFinite:
                 weights[day] = kg
             case .day(let status, let decision) where key == "day." + day && Day.key(Day.date(day)) == day:
@@ -130,6 +142,7 @@ private struct CloudArchive: Codable, Equatable {
             state.health = health
         }
         state.meals = meals
+        state.water = water.isEmpty ? nil : water
         state.favourites = favourites.isEmpty ? nil : favourites
         state.weights = weights
         state.dayExceptions = labels.isEmpty ? nil : labels
@@ -141,7 +154,7 @@ private struct CloudArchive: Codable, Equatable {
 
 extension Diary.State {
     mutating func versionChanges(from prior: Self, initializingPlan: Bool) -> Bool {
-        guard meals != prior.meals || favourites != prior.favourites || weights != prior.weights ||
+        guard meals != prior.meals || water != prior.water || favourites != prior.favourites || weights != prior.weights ||
                 settings != prior.settings || weeklyPlan != prior.weeklyPlan ||
                 dayDecisions != prior.dayDecisions || dayExceptions != prior.dayExceptions else { return false }
         let old = CloudArchive(prior).values, new = CloudArchive(self).values

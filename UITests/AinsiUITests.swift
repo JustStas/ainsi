@@ -36,6 +36,32 @@ final class AinsiUITests: XCTestCase {
 
     private func tab(_ label: String, in app: XCUIApplication) {
         tap(app.tabBars.buttons[label])
+        if label == "Add" { tap(app.buttons["add.food"]) }
+    }
+
+    func testWaterFanAndDiary() {
+        let app = launch()
+        tap(app.tabBars.buttons["Add"])
+        XCTAssertTrue(app.buttons["add.food"].waitForExistence(timeout: 3))
+        tap(app.buttons["add.water"])
+        tap(app.buttons["water.preset.500"])
+        tap(app.buttons["water.save"])
+        tab("Diary", in: app)
+        let row = app.buttons["hydration.summary"]
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        XCTAssertTrue(row.label.contains("500 mL"), row.label)
+        tap(row)
+        tap(app.buttons["water.entry"].firstMatch)
+        tap(app.buttons["water.preset.200"])
+        tap(app.buttons["water.save"])
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        XCTAssertTrue(row.label.contains("200 mL"), row.label)
+        tap(row)
+        tap(app.buttons["water.entry"].firstMatch)
+        tap(app.buttons["water.delete"])
+        tap(app.buttons["Delete entry"])
+        XCTAssertTrue(row.waitForExistence(timeout: 4))
+        XCTAssertTrue(row.label.contains("0 mL"), row.label)
     }
 
     private func openDraft(in app: XCUIApplication, dayOffset: Int? = nil) {
@@ -417,7 +443,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(oatmeal.waitForNonExistence(timeout: 4))
         XCTAssertTrue(wrap.exists)
 
-        app.tabBars.buttons["Add"].tap()
+        tab("Add", in: app)
         XCTAssertTrue(note.exists)
         XCTAssertNotEqual(note.value as? String, description)
         app.tabBars.buttons["Diary"].tap()

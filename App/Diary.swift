@@ -185,11 +185,18 @@ struct DayLogReview: Identifiable {
     var id: String { day }
 }
 
+struct WaterEntry: Codable, Identifiable, Equatable {
+    static let validVolume = 1...10_000
+    let id: UUID
+    let ml: Int
+}
+
 @MainActor final class Diary: ObservableObject {
     struct State: Codable, Equatable {
         var cloud: CloudIndex?
         var storageID: UUID?
         var meals = [String: [Food]]()
+        var water: [String: [WaterEntry]]?
         var weights = [String: Double]()
         var settings = CoachSettings()
         var health: HealthState?
@@ -379,6 +386,53 @@ struct DayLogReview: Identifiable {
     func foods(_ day: String) -> [Food] {
         let local = state.meals[day] ?? []
         return local + (healthDays?.deviceMeals[day] ?? [])
+    }
+
+    func waterEntries(day: String) -> [WaterEntry] {
+        state.water?[day] ?? []
+    }
+
+    func hydration(day: String) -> (water: Double, fluids: Double) {
+        let manual = waterEntries(day: day).reduce(0.0) { $0 + Double($1.ml) }
+        var water = manual, fluids = manual
+        for food in foods(day) {
+            // Both readings describe the entire original line. Water is a subset of fluids.
+            let plain = max(0, food.nutrients[.waterMl]?.value ?? 0)
+            let total = max(plain, food.nutrients[.fluidsMl]?.value ?? 0)
+            water += plain * food.multiplier
+            fluids += total * food.multiplier
+        }
+        return (water, fluids)
+    }
+
+    @discardableResult
+    func saveWater(ml: Int, day: String, id: UUID? = nil) -> Bool {
+        guard WaterEntry.validVolume.contains(ml), WeeklyPlan.isValidDay(day) else { return false }
+        var entries = waterEntries(day: day)
+        if let id {
+            guard let index = entries.firstIndex(where: { $0.id == id }) else {
+                error = "This water entry has been deleted."
+                return false
+            }
+            entries[index] = WaterEntry(id: id, ml: ml)
+        } else {
+            entries.append(WaterEntry(id: UUID(), ml: ml))
+        }
+        return update {
+            if $0.water == nil { $0.water = [:] }
+            $0.water?[day] = entries
+        }
+    }
+
+    @discardableResult
+    func deleteWater(id: UUID, day: String) -> Bool {
+        var entries = waterEntries(day: day)
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+        entries.remove(at: index)
+        return update {
+            $0.water?[day] = entries.isEmpty ? nil : entries
+            if $0.water?.isEmpty == true { $0.water = nil }
+        }
     }
 
     func isFavourite(_ food: Food) -> Bool {

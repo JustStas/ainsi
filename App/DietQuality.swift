@@ -306,6 +306,19 @@ extension Food {
         reject(.saturatedFatG, over: fat)
         reject(.oilyFishG, over: publishedQuality?["fishG"] ?? quality?["fishG"])
         reject(.ultraProcessedKcal, over: kcal)
+        // Plain water is part of the drink total. An estimate must never
+        // increase a total supplied by the user.
+        if let water = publishedQuality?["waterMl"] ?? quality?["waterMl"],
+           water > (publishedQuality?["fluidsMl"] ?? quality?["fluidsMl"] ?? 0) {
+            if publishedQuality?["waterMl"] != nil {
+                publishedQuality?["fluidsMl"] = water
+                quality?["fluidsMl"] = nil
+            } else if let total = publishedQuality?["fluidsMl"] {
+                reject(.waterMl, over: total)
+            } else {
+                quality?["fluidsMl"] = water
+            }
+        }
         rejected = rejected.filter { key in
             quality?[key] == nil && publishedQuality?[key] == nil &&
                 !(key == "sodiumMg" && sodium != nil) && !(key == "saturatedFatG" && saturatedFat != nil)
