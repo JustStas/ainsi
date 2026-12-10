@@ -58,6 +58,37 @@ final class DiaryStripTests: XCTestCase {
 }
 
 @MainActor final class DiaryTests: XCTestCase {
+    func testWaterEditAndDeleteTargetOnlyTheSelectedEntry() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-09"
+        XCTAssertTrue(diary.saveWater(ml: 1000, day: day))
+        XCTAssertTrue(diary.saveWater(ml: 500, day: day))
+        let first = try XCTUnwrap(diary.waterEntries(day: day).first)
+        let second = try XCTUnwrap(diary.waterEntries(day: day).last)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertNotNil(first.loggedAt)
+        XCTAssertEqual(diary.hydration(day: day).water, 1500)
+        XCTAssertTrue(diary.saveWater(ml: 500, day: day, id: first.id))
+        let restored = Diary(url: url)
+        let edited = try XCTUnwrap(restored.waterEntries(day: day).first)
+        XCTAssertEqual(edited.ml, 500)
+        XCTAssertEqual(edited.loggedAt, first.loggedAt)
+        XCTAssertEqual(edited.id, first.id)
+        XCTAssertEqual(restored.hydration(day: day).water, 1000)
+        XCTAssertTrue(restored.deleteWater(id: first.id, day: day))
+        XCTAssertEqual(restored.waterEntries(day: day), [second])
+        XCTAssertEqual(Diary(url: url).hydration(day: day).water, 500)
+    }
+
+    func testLegacyWaterEntryHasNoInventedTime() throws {
+        let legacy = #"{"id":"3182877C-C58B-42D8-91AF-C11612E9B9C1","ml":250}"#
+        let entry = try JSONDecoder().decode(WaterEntry.self, from: Data(legacy.utf8))
+        XCTAssertNil(entry.loggedAt)
+        XCTAssertEqual(entry.ml, 250)
+    }
+
     func testWaterSurvivesRelaunchAndEditingWithoutChangingMealStatus() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

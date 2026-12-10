@@ -188,7 +188,8 @@ struct DayLogReview: Identifiable {
 struct WaterEntry: Codable, Identifiable, Equatable {
     static let validVolume = 1...10_000
     let id: UUID
-    let ml: Int
+    var ml: Int
+    let loggedAt: Date?
 }
 
 @MainActor final class Diary: ObservableObject {
@@ -414,9 +415,9 @@ struct WaterEntry: Codable, Identifiable, Equatable {
                 error = "This water entry has been deleted."
                 return false
             }
-            entries[index] = WaterEntry(id: id, ml: ml)
+            entries[index].ml = ml
         } else {
-            entries.append(WaterEntry(id: UUID(), ml: ml))
+            entries.append(WaterEntry(id: UUID(), ml: ml, loggedAt: Date()))
         }
         return update {
             if $0.water == nil { $0.water = [:] }

@@ -4,7 +4,7 @@ Ainsi is a food and weight diary for iPhone, built with SwiftUI. Version **0.1**
 
 You can log meals, water and weight manually while offline. The app shows your weight history, daily targets, and diet quality. It also includes a Lock Screen widget.
 
-Tap **Add → Water** for a glass or bottle, or enter any amount in mL. Tap **Fluids** in Overview or Diary to change a water entry or set an optional daily goal on this device. Quick water entries leave the food log and fasting status unchanged.
+Tap **Add → Water** for a glass or bottle, or enter any amount in mL. Each quick entry has its own row in Diary. Tap a row to change the volume, or swipe left to delete it. Tap **Fluids** in Overview or Diary to see totals or set an optional daily goal on this device. Quick water entries leave the food log and fasting status unchanged.
 
 **Fluids** includes plain **Water**. A 250 mL glass of water adds 250 mL to both readings. A 200 mL tea adds only to Fluids. Review drink estimates in **More nutrients** before saving. Soup, sauces and moisture in food do not count. Older meals have no drink totals until you enter them. Update all devices before syncing quick water entries through iCloud.
 

@@ -524,7 +524,6 @@ struct Home: View {
     @State private var date = Day.calendar.startOfDay(for: Date())
     @State private var screen: Sheet?
     @State private var showingAdd = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dayLogReview: DayLogReview?
     @State private var minimized: [SavedEdit] = []
 
@@ -649,7 +648,6 @@ struct Home: View {
                 }, onCancel: { showingAdd = false })
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: showingAdd)
         .task(id: store.readFailed ? nil : Day.key(today)) {
             guard !store.readFailed else { return }
             store.preparePlan(today: Day.key(today))
@@ -1190,6 +1188,14 @@ struct DiaryScreen: View {
     let onCopy: (Food) -> Void
     var onOpenDraft: (CaptureDraftStore) -> Void = { _ in }
 
+    private struct WaterSelection: Identifiable {
+        let day: String
+        let entry: WaterEntry
+        var id: UUID { entry.id }
+    }
+
+    @State private var editingWater: WaterSelection?
+    @State private var deletingWater: WaterSelection?
     @State private var inspected: UUID?
     @State private var drafts: [CaptureDraftSummary] = []
     private var day: String { Day.key(date) }
@@ -1215,6 +1221,20 @@ struct DiaryScreen: View {
         }
         .scrollIndicators(.hidden, axes: .vertical)
         .mainTabPage()
+        .sheet(item: $editingWater) { selection in
+            WaterSheet(day: selection.day, entry: selection.entry)
+        }
+        .alert("Delete water entry?", isPresented: Binding(
+            get: { deletingWater != nil },
+            set: { if !$0 { deletingWater = nil } }
+        ), presenting: deletingWater) { selection in
+            Button("Delete", role: .destructive) {
+                store.deleteWater(id: selection.id, day: selection.day)
+            }.accessibilityIdentifier("diary.water.confirmDelete")
+            Button("Cancel", role: .cancel) {}
+        } message: { selection in
+            Text("Remove \(String(selection.entry.ml)) mL of water from this day?")
+        }
         .onChange(of: day) { inspected = nil }
         .onAppear(perform: refreshDrafts)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { notification in
@@ -1323,12 +1343,59 @@ struct DiaryScreen: View {
                 }
                 .listSectionSeparator(.hidden)
             }
+            waterEntries(for: nutrition.id)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(MainTabLayout.gap)
         .contentMargins(.horizontal, 0, for: .scrollContent)
         .contentMargins(.top, wide ? 0 : MainTabLayout.top, for: .scrollContent)
         .scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder
+    private func waterEntries(for day: String) -> some View {
+        let entries = store.waterEntries(day: day)
+        if !entries.isEmpty {
+            Section {
+                ForEach(entries) { entry in
+                    let selection = WaterSelection(day: day, entry: entry)
+                    let first = entry.id == entries.first?.id
+                    let last = entry.id == entries.last?.id
+                    Button { editingWater = selection } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "drop.fill").foregroundStyle(theme.accent)
+                            Text("Water").fontWeight(.medium)
+                            if let time = entry.loggedAt {
+                                Text(time, style: .time).font(.footnote).foregroundStyle(theme.muted)
+                            }
+                            Spacer(minLength: 0)
+                            Text("\(String(entry.ml)) mL").fontWeight(.semibold)
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(theme.muted)
+                        }
+                        .font(.subheadline).monospacedDigit().foregroundStyle(theme.ink)
+                        .frame(minHeight: 46).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Water, \(String(entry.ml)) mL" +
+                        (entry.loggedAt.map { ", " + $0.formatted(date: .omitted, time: .shortened) } ?? ""))
+                    .accessibilityIdentifier("diary.water.entry")
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Delete", systemImage: "trash") {
+                            deletingWater = selection
+                        }.tint(.red).accessibilityIdentifier("diary.water.delete")
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listRowBackground(
+                        UnevenRoundedRectangle(topLeadingRadius: first ? 22 : 0,
+                                               bottomLeadingRadius: last ? 22 : 0,
+                                               bottomTrailingRadius: last ? 22 : 0,
+                                               topTrailingRadius: first ? 22 : 0)
+                            .fill(theme.panel)
+                    )
+                }
+            }
+            .listSectionSeparator(.hidden)
+        }
     }
 
     private func logHeader(_ nutrition: DayNutrition) -> some View {

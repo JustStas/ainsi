@@ -4,40 +4,104 @@ struct AddFan: View {
     let onFood: () -> Void
     let onWater: () -> Void
     let onCancel: () -> Void
+
+    @Namespace private var glass
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Color.black.opacity(0.24).ignoresSafeArea()
-                .onTapGesture(perform: onCancel).accessibilityHidden(true)
-            HStack(alignment: .bottom, spacing: 12) {
-                action("Water", icon: "drop.fill", id: "water", perform: onWater)
-                    .offset(x: expanded ? 0 : 90, y: expanded ? 0 : 46)
-                action("Food", icon: "fork.knife", id: "food", perform: onFood)
-                    .offset(y: expanded ? -58 : 46)
+        GeometryReader { geometry in
+            ZStack(alignment: .bottomTrailing) {
+                Color.black.opacity(expanded ? 0.14 : 0)
+                    .ignoresSafeArea().contentShape(Rectangle())
+                    .onTapGesture { close(onCancel) }.accessibilityHidden(true)
+                if #available(iOS 26.0, *) {
+                    GlassEffectContainer(spacing: 24) {
+                        controls(width: geometry.size.width)
+                    }
+                    .padding(.bottom, geometry.safeAreaInsets.bottom > 0 ? -7 : 18)
+                } else {
+                    controls(width: geometry.size.width)
+                }
             }
-            .padding(.trailing, 16).padding(.bottom, 86)
-            .opacity(expanded ? 1 : 0)
-            Button(action: onCancel) {
-                Image(systemName: "xmark").font(.headline).frame(width: 52, height: 52)
-                    .background(theme.panel, in: Circle())
-            }
-            .accessibilityLabel("Close").padding(.trailing, 42).padding(.bottom, 0)
         }
-        .foregroundStyle(theme.ink).buttonStyle(.plain)
-        .onAppear { withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded = true } }
-        .accessibilityAction(.escape, onCancel)
+        .accessibilityAction(.escape) { close(onCancel) }
+        .task {
+            // Establish the source before inserting the two glass effects.
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(motion) { expanded = true }
+        }
+    }
+
+    private var motion: Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.32)
+    }
+
+    private func close(_ action: @escaping () -> Void) {
+        guard expanded else { return }
+        withAnimation(motion, completionCriteria: .logicallyComplete) {
+            expanded = false
+        } completion: {
+            action()
+        }
+    }
+
+    private func controls(width: CGFloat) -> some View {
+        VStack(alignment: .trailing, spacing: 20) {
+            if expanded {
+                action("Food", icon: "fork.knife", id: "food", perform: onFood)
+                    .padding(.trailing, 16)
+                action("Water", icon: "drop.fill", id: "water", perform: onWater)
+                    .padding(.trailing, min(126, width * 0.32))
+            }
+            Button { close(onCancel) } label: {
+                Image(systemName: "plus").font(.title2.weight(.medium))
+                    .rotationEffect(.degrees(expanded ? 45 : 0))
+                    .frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .buttonBorderShape(.circle)
+            .modifier(FanSurface(id: "toggle", glass: glass))
+            .background(theme.panel, in: Circle())
+            .accessibilityLabel("Close").accessibilityIdentifier("add.close")
+            .padding(.trailing, tabInset(width))
+        }
+        .foregroundStyle(theme.ink)
+    }
+
+    private func tabInset(_ width: CGFloat) -> CGFloat {
+        // iOS 27 pins Add separately. Earlier systems lay out four equal tabs.
+        if #available(iOS 27.0, *) { return 16 }
+        if #available(iOS 26.0, *) { return max(0, (width - 56) / 8 + 28 - 30) }
+        return max(0, width / 8 - 30)
     }
 
     private func action(_ title: String, icon: String, id: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
+        Button { close(perform) } label: {
             Label(title, systemImage: icon).font(.headline)
-                .padding(.horizontal, 20).frame(minHeight: 54)
-                .background(theme.panel, in: Capsule())
+                .padding(.horizontal, 4).frame(minHeight: 34)
+        }
+        .controlSize(.large)
+        .modifier(FanSurface(id: id, glass: glass))
+        .accessibilityIdentifier("add." + id)
+    }
+}
+
+private struct FanSurface: ViewModifier {
+    let id: String
+    let glass: Namespace.ID
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .buttonStyle(.glass)
+                .glassEffectID(id, in: glass)
+                .glassEffectTransition(.matchedGeometry)
+        } else {
+            content.buttonStyle(.bordered).background(.regularMaterial, in: Capsule())
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
-        }.accessibilityIdentifier("add." + id)
+        }
     }
 }
 
@@ -94,6 +158,12 @@ struct WaterSheet: View {
     @State private var failed = false
     @FocusState private var focused: Bool
 
+    init(day: String, entry: WaterEntry? = nil) {
+        self.day = day
+        _editing = State(initialValue: entry?.id)
+        _input = State(initialValue: entry.map { String($0.ml) } ?? "")
+    }
+
     private var amount: Int? {
         guard let n = Int(input), WaterEntry.validVolume.contains(n) else { return nil }
         return n
@@ -141,7 +211,7 @@ struct WaterSheet: View {
                                     }
                                 }
                         }
-                        details
+                        if editing == nil { details }
                     }.padding()
                 }
                 .onChange(of: editing) { _, _ in proxy.scrollTo("water.top", anchor: .top) }
@@ -155,7 +225,7 @@ struct WaterSheet: View {
             }
             .alert("Couldn’t update water", isPresented: $failed) { Button("OK") {} }
         }
-        .presentationDetents([.height(480), .large]).presentationDragIndicator(.visible)
+        .presentationDetents([.height(editing == nil ? 480 : 390), .large]).presentationDragIndicator(.visible)
         .onAppear { if input.isEmpty { input = String(last) } }
     }
 
