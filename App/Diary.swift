@@ -173,6 +173,18 @@ enum DayLogStatus: String, Codable {
     fileprivate var isEmptyDayDecision: Bool { self == .notLogged || self == .fasting }
 }
 
+struct DayLogReview: Identifiable {
+    enum Response {
+        case complete, incomplete, fasting
+    }
+
+    let day: String
+    let calories: Double
+    let averageCalories: Double
+    let hasFood: Bool
+    var id: String { day }
+}
+
 @MainActor final class Diary: ObservableObject {
     struct State: Codable, Equatable {
         var cloud: CloudIndex?
@@ -183,6 +195,7 @@ enum DayLogStatus: String, Codable {
         var health: HealthState?
         var dayExceptions: [String: DayLogStatus]?
         var dayDecisions: [String: HealthDayDecision]?
+        var lastDayLogReview: String?
         var weeklyPlan: WeeklyPlan?
         var favourites: [Food]?
 
@@ -342,23 +355,25 @@ enum DayLogStatus: String, Codable {
         let days = Set(state.meals.keys).union((healthDays?.deviceMeals ?? [:]).keys).union(imports.keys).union((state.dayExceptions ?? [:]).keys)
         var calories = [String: Double]()
         for day in days {
-            let local = foods(day)
-            let imported = imports[day]
-            switch state.logStatus(day, hasFood: !local.isEmpty || imported != nil) {
-            case .fasting:
-                calories[day] = 0
-            case .recorded:
-                if local.isEmpty {
-                    calories[day] = imported?.totals[.energy]
-                } else {
-                    let total = local.total(\.kcal)
-                    if total.complete, total.value.isFinite, total.value >= 0 { calories[day] = total.value }
-                }
-            case .incomplete, .notLogged, .unresolved:
-                break
-            }
+            calories[day] = knownCalories(on: day)
         }
         return calories
+    }
+
+    private func knownCalories(on day: String) -> Double? {
+        let local = foods(day)
+        let imported = healthDays?.nutrition[day]
+        switch state.logStatus(day, hasFood: !local.isEmpty || imported != nil) {
+        case .fasting:
+            return 0
+        case .recorded:
+            if local.isEmpty { return imported?.totals[.energy] }
+            let total = local.total(\.kcal)
+            guard total.complete, total.value.isFinite, total.value >= 0 else { return nil }
+            return total.value
+        case .incomplete, .notLogged, .unresolved:
+            return nil
+        }
     }
 
     func foods(_ day: String) -> [Food] {
@@ -406,6 +421,53 @@ enum DayLogStatus: String, Codable {
     }
 
     func logStatus(_ day: String) -> DayLogStatus { state.logStatus(day, hasFood: hasFood(day)) }
+
+    func previousDayLogReview(at now: Date) -> DayLogReview? {
+        let calendar = Day.calendar
+        let today = calendar.startOfDay(for: now)
+        guard !readFailed, calendar.component(.hour, from: now) >= 4,
+              let yesterday = calendar.date(byAdding: .day, value: -1, to: today) else { return nil }
+        let day = Day.key(yesterday)
+        guard state.lastDayLogReview.map({ $0 < day }) ?? true else { return nil }
+
+        let status = logStatus(day)
+        let calories: Double
+        switch status {
+        case .unresolved:
+            calories = 0
+        case .recorded:
+            guard let total = knownCalories(on: day), total.isFinite, total >= 0 else { return nil }
+            calories = total
+        case .incomplete, .notLogged, .fasting:
+            return nil
+        }
+
+        let previousTotals = (1...7).compactMap { offset -> Double? in
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: yesterday),
+                  let total = knownCalories(on: Day.key(date)), total.isFinite, total >= 0 else { return nil }
+            return total
+        }
+        guard !previousTotals.isEmpty else { return nil }
+        let average = previousTotals.reduce(0, +) / Double(previousTotals.count)
+        guard average.isFinite, calories < average / 2 else { return nil }
+        return DayLogReview(day: day, calories: calories, averageCalories: average, hasFood: status == .recorded)
+    }
+
+    func resolveDayLogReview(_ review: DayLogReview, with response: DayLogReview.Response, at now: Date) {
+        // Health or iCloud can update yesterday while the review is visible.
+        guard let current = previousDayLogReview(at: now), current.day == review.day else { return }
+        update {
+            switch response {
+            case .complete:
+                break
+            case .incomplete:
+                $0.setException(current.hasFood ? .incomplete : .notLogged, day: current.day)
+            case .fasting:
+                $0.setException(.fasting, day: current.day)
+            }
+            $0.lastDayLogReview = current.day
+        }
+    }
 
     func widgetSnapshot(for date: Date) -> AinsiDaySnapshot {
         let day = Day.key(date)
