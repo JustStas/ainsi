@@ -14,7 +14,7 @@ enum MealSchema {
     enum QualityKey: String, CodingKey, CaseIterable {
         case freeSugarsG, saturatedFatG, sodiumMg, fruitVegG, fishG, oilyFishG, redMeatG
         case processedMeatG, wholeGrainsG, legumesG, nutsG, juiceMl, sugaryDrinksMl
-        case alcoholUnits, caffeineMg, calciumMg, potassiumMg, ironMg, magnesiumMg
+        case waterMl, fluidsMl, alcoholUnits, caffeineMg, calciumMg, potassiumMg, ironMg, magnesiumMg
         case vitaminDUg, vitaminB12Ug, ultraProcessedKcal
 
         // Generous line-level input bounds, not dietary recommendations.

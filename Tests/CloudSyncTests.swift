@@ -42,6 +42,27 @@ import CloudKit
         return Diary(url: dir.appendingPathComponent("diary.json"))
     }
 
+    func testSeparateWaterEntriesMergeOfflineEditsAndDeletion() async throws {
+        let a = try diary(), b = try diary()
+        let sync = CloudSync(transport: MemoryCloud())
+        XCTAssertTrue(a.saveWater(ml: 250, day: day))
+        let first = try XCTUnwrap(a.waterEntries(day: day).first)
+        try await sync.exchange(a)
+        XCTAssertTrue(b.saveWater(ml: 300, day: day))
+        let second = try XCTUnwrap(b.waterEntries(day: day).first)
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        XCTAssertEqual(a.hydration(day: day).fluids, 550)
+        XCTAssertTrue(a.saveWater(ml: 330, day: day, id: second.id))
+        XCTAssertTrue(b.deleteWater(id: first.id, day: day))
+        try await sync.exchange(a)
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        XCTAssertEqual(a.waterEntries(day: day), b.waterEntries(day: day))
+        XCTAssertEqual(b.waterEntries(day: day).map(\.ml), [330])
+        XCTAssertEqual(b.logStatus(day), .unresolved)
+    }
+
     func testFirstLaunchMergeOfflineEditsAndDeletion() async throws {
         let a = try diary(), b = try diary(), db = MemoryCloud()
         let sync = CloudSync(transport: db)

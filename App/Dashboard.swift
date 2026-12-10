@@ -523,6 +523,8 @@ struct Home: View {
     @State private var today = Day.calendar.startOfDay(for: Date())
     @State private var date = Day.calendar.startOfDay(for: Date())
     @State private var screen: Sheet?
+    @State private var showingAdd = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dayLogReview: DayLogReview?
     @State private var minimized: [SavedEdit] = []
 
@@ -570,11 +572,12 @@ struct Home: View {
     }
 
     private enum Sheet: Identifiable {
-        case settings, copy(Food), edit(Food, day: String, work: CaptureWork? = nil), repeatFood(Food, day: String)
+        case water(String), settings, copy(Food), edit(Food, day: String, work: CaptureWork? = nil), repeatFood(Food, day: String)
 
         var id: String {
             switch self {
             case .copy(let food): return "copy-" + food.id.uuidString
+            case .water(let day): return "water-" + day
             case .settings: return "settings"
             case .edit(let food, _, _): return food.id.uuidString
             case .repeatFood(let food, _): return "repeat-" + food.id.uuidString
@@ -633,6 +636,20 @@ struct Home: View {
                 }
             }
         }
+        .accessibilityHidden(showingAdd)
+        .overlay(alignment: .bottomTrailing) {
+            if showingAdd {
+                AddFan(onFood: {
+                    showingAdd = false
+                    if tab == .quality { date = today }
+                    startMeal()
+                }, onWater: {
+                    showingAdd = false
+                    screen = .water(Day.key(tab == .quality ? today : date))
+                }, onCancel: { showingAdd = false })
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: showingAdd)
         .task(id: store.readFailed ? nil : Day.key(today)) {
             guard !store.readFailed else { return }
             store.preparePlan(today: Day.key(today))
@@ -649,6 +666,8 @@ struct Home: View {
         }
         .sheet(item: $screen) { sheet in
             switch sheet {
+            case .water(let day):
+                WaterSheet(day: day)
             case .copy(let food):
                 CopyEntry(food: food, today: today) { date = Day.date($0) }
             case .edit(let food, let day, let work):
@@ -798,7 +817,7 @@ struct Home: View {
 
     private var tabSelection: Binding<HomeTab> {
         Binding(get: { tab }, set: { selection in
-            if selection == .add { startMeal() }
+            if selection == .add { showingAdd = true }
             else { tab = selection }
         })
     }
@@ -1256,6 +1275,7 @@ struct DiaryScreen: View {
                         .padding(typeSize.isAccessibilitySize ? 10 : 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(theme.diaryPanel, in: Theme.panelShape)
+                    HydrationRow(day: day)
                 }
                 .buttonStyle(.borderless)
                 .lineLimit(nil)

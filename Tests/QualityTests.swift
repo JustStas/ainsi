@@ -481,3 +481,28 @@ extension QualityTests {
         XCTAssertEqual(weighted.contribution(.saturated)?.loss, 10)
     }
 }
+
+extension QualityTests {
+    func testWaterIsIncludedOnceInEstimatedAndPublishedFluids() {
+        var estimate = Food(name: "Water", kcal: 0, quality: ["waterMl": 250, "fluidsMl": 50])
+        estimate.revalidateQuality()
+        XCTAssertEqual(estimate.quality?["fluidsMl"], 250)
+        XCTAssertNil(estimate.publishedQuality)
+
+        var mixed = Food(name: "Water and tea", kcal: 0, quality: ["waterMl": 250, "fluidsMl": 500])
+        mixed.revalidateQuality()
+        XCTAssertEqual(mixed.quality?["fluidsMl"], 500)
+
+        var manual = Food(name: "Water", kcal: 0, publishedQuality: ["waterMl": 330])
+        manual.revalidateQuality()
+        XCTAssertEqual(manual.publishedQuality?["fluidsMl"], 330)
+        XCTAssertNil(manual.quality)
+    }
+
+    func testManualFluidTotalTakesPriorityOverIncompatibleWaterEstimate() {
+        var manual = Food(name: "Water", kcal: 0, quality: ["waterMl": 330], publishedQuality: ["fluidsMl": 250])
+        manual.revalidateQuality()
+        XCTAssertEqual(manual.nutrients[.fluidsMl]?.value, 250)
+        XCTAssertNil(manual.nutrients[.waterMl])
+    }
+}

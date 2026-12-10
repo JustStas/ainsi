@@ -70,6 +70,7 @@
 		DD8080F83E508E7A537B7A84 /* Analyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E80124DBFD1085D40B67254 /* Analyzer.swift */; };
 		DFD2FBA3B81FAC19E241272F /* Diary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442CF2DB1790625BF0F500CB /* Diary.swift */; };
 		E00603D1EB61C0EA3D1BEEFE /* Dashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C441357FD024DB7CCDDF2B /* Dashboard.swift */; };
+		39D196441A230E90F03B671C /* Hydration.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF18B479C913F25202961FC3 /* Hydration.swift */; };
 		D89158679F4246B6A1DBF901 /* JournalDateStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = D89158679F4246B6A1DBF902 /* JournalDateStrip.swift */; };
 		E040C06F819CFFD0A2F975EB /* HealthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7CA59B2FC0BC8C962C81E97 /* HealthTests.swift */; };
 		E1F2677612D211D31DAC1430 /* WeeklyPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA29A6EF22FB11956096280 /* WeeklyPlanTests.swift */; };
@@ -181,6 +182,7 @@
 		EC015F59451A56D62C92FF48 /* WeeklyPlan.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WeeklyPlan.swift; sourceTree = "<group>"; };
 		ED5164A88CCC8372D6C81F9B /* CaptureDraftTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptureDraftTests.swift; sourceTree = "<group>"; };
 		F1C441357FD024DB7CCDDF2B /* Dashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Dashboard.swift; sourceTree = "<group>"; };
+		AF18B479C913F25202961FC3 /* Hydration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Hydration.swift; sourceTree = "<group>"; };
 		D89158679F4246B6A1DBF902 /* JournalDateStrip.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalDateStrip.swift; sourceTree = "<group>"; };
 		F35A3D4E883B63155EFA3295 /* MenuTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MenuTests.swift; sourceTree = "<group>"; };
 		F6D04B6B9EED1A7E394707E5 /* DiaryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiaryTests.swift; sourceTree = "<group>"; };
@@ -312,6 +314,7 @@
 				DA32CC0B2DA3B5751650CD4D /* Capture.swift */,
 				C32C284185DD6767E5C6F53D /* Coach.swift */,
 				F1C441357FD024DB7CCDDF2B /* Dashboard.swift */,
+				AF18B479C913F25202961FC3 /* Hydration.swift */,
 				D89158679F4246B6A1DBF902 /* JournalDateStrip.swift */,
 				442CF2DB1790625BF0F500CB /* Diary.swift */,
 				D5990A3E4D6723E904090412 /* Nearby.swift */,
@@ -536,6 +539,7 @@
 				96561CF53F78AED4FC7060CD /* Capture.swift in Sources */,
 				BD9C1FF4F76F3A4EB0C70FC0 /* Coach.swift in Sources */,
 				E00603D1EB61C0EA3D1BEEFE /* Dashboard.swift in Sources */,
+				39D196441A230E90F03B671C /* Hydration.swift in Sources */,
 				D89158679F4246B6A1DBF901 /* JournalDateStrip.swift in Sources */,
 				DFD2FBA3B81FAC19E241272F /* Diary.swift in Sources */,
 				24CAAB195927D53B826F30EF /* Nearby.swift in Sources */,

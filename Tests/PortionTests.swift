@@ -671,3 +671,40 @@ extension PortionTests {
         XCTAssertNil(PortionUnit.grams.equation("2"))
     }
 }
+
+extension PortionTests {
+    func testDrinkAmountsScaleOnceAndSurviveReopening() throws {
+        var draft = FoodDraft(Food(name: "Tea and water", kcal: 0, servingCount: 2, quality: ["fluidsMl": 500]))
+        draft.quantity = "1"
+        draft[quality: .waterMl] = "200"
+        let saved = try XCTUnwrap(draft.food)
+        let reopened = FoodDraft(try JSONDecoder().decode(Food.self, from: JSONEncoder().encode(saved)))
+        XCTAssertEqual(reopened[quality: .waterMl], "200")
+        XCTAssertEqual(reopened.food?.multiplier, 0.5)
+        XCTAssertEqual(reopened.food?.nutrients[.fluidsMl]?.value, 500)
+        XCTAssertTrue(reopened.food?.nutrients[.fluidsMl]?.estimated == true)
+        XCTAssertEqual(reopened.food?.nutrients[.waterMl]?.value, 200)
+    }
+
+    func testWaterCannotExceedManuallyEnteredFluids() throws {
+        var draft = FoodDraft(Food(name: "Sparkling water", kcal: 0))
+        draft[quality: .waterMl] = "330"
+        XCTAssertEqual(draft.food?.nutrients[.fluidsMl]?.value, 330)
+        draft[quality: .fluidsMl] = "100"
+        XCTAssertNotNil(draft.nutrientConflict)
+        XCTAssertNil(draft.food)
+        XCTAssertNil(draft.correctionInput)
+        draft[quality: .fluidsMl] = "330"
+        XCTAssertEqual(draft.food?.nutrients[.waterMl]?.value, 330)
+    }
+
+    func testDrinkCorrectionUsesRevisedVolumeWithExistingFraction() throws {
+        let draft = FoodDraft(Food(name: "Tea", kcal: 0, multiplier: 0.5, quality: ["fluidsMl": 250]))
+        let request = try XCTUnwrap(draft.correction("It was 400 ml of water", summary: ""))
+        let result = Food(name: "Water", kcal: 0, quality: ["waterMl": 400, "fluidsMl": 400])
+        let revised = try XCTUnwrap(draft.corrected(with: result, request: request, quantityChanged: true))
+        XCTAssertEqual(revised.food?.multiplier, 0.5)
+        XCTAssertEqual(revised.food?.nutrients[.fluidsMl]?.value, 400)
+        XCTAssertEqual(revised.food?.nutrients[.waterMl]?.value, 400)
+    }
+}

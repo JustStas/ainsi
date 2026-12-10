@@ -86,6 +86,14 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     }
 
     var nutrientConflict: String? {
+        if let fluids = number(self[quality: .fluidsMl], preserving: original.publishedQuality?["fluidsMl"]) {
+            let water: Double?
+            if let input = qualityEdits?["waterMl"] { water = number(input) }
+            else { water = original.nutrients[.waterMl]?.value }
+            if let water, water > fluids + 1e-8 {
+                return "Water exceeds total fluids. Check both amounts in More nutrients."
+            }
+        }
         if let saturated = number(saturatedFat, preserving: original.saturatedFat),
            let total = primaryValue(.fat), saturated > total + 1e-8 {
             return "Saturated fat exceeds total fat. Check both amounts in More nutrients and Fat."

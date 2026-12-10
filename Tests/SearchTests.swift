@@ -761,6 +761,58 @@ extension SearchTests {
 #endif
 
 extension SearchTests {
+    func testMealAndProductRequestsDescribeDrinksOnly() throws {
+        let photo = try Analyzer.requestInput(images: [Data([1])], note: "", restaurant: "", country: "GB", city: "", website: "")
+        let product = try Analyzer.qualityInput(Food(name: "Soup", kcal: 120, millilitresPerServing: 300))
+        for input in [photo, product] {
+            let body = input.payload(model: "gpt-6.1-terra")
+            let instructions = try XCTUnwrap(body["instructions"] as? String)
+            let format = try XCTUnwrap((body["text"] as? [String: Any])?["format"])
+            let schema = String(decoding: try JSONSerialization.data(withJSONObject: format), as: UTF8.self)
+            for key in ["waterMl", "fluidsMl"] {
+                XCTAssertTrue(schema.contains("\"\(key)\""))
+                XCTAssertTrue(instructions.contains(key))
+            }
+            for example in ["soup", "broth", "sauces", "moisture", "tea", "plain water"] {
+                XCTAssertTrue(instructions.contains(example), example)
+            }
+        }
+        XCTAssertFalse(Analyzer.instructions.contains("Do not log drinks,"))
+    }
+
+    func testBeverageAnalysisCountsTheWholeLineAndIgnoresFoodVolume() async throws {
+        func review(_ json: String) async throws -> Food {
+            let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+            return await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        }
+        let soup = try await review(#"{"name":"Soup","sourceType":"estimate","kcal":190,"servingMillilitres":350,"quality":[{"key":"sodiumMg","amount":100}]}"#)
+        XCTAssertNil(soup.quality?["waterMl"])
+        XCTAssertNil(soup.quality?["fluidsMl"])
+        let tea = try await review(#"{"name":"Tea","sourceType":"estimate","kcal":0,"quantity":2,"servingMillilitres":200,"quality":[{"key":"fluidsMl","amount":400}]}"#)
+        XCTAssertNil(tea.quality?["waterMl"])
+        XCTAssertEqual(tea.quality?["fluidsMl"], 400)
+        let water = try await review(#"{"name":"Water","sourceType":"estimate","kcal":0,"quality":[{"key":"waterMl","amount":250},{"key":"fluidsMl","amount":100}]}"#)
+        XCTAssertEqual(water.quality?["waterMl"], 250)
+        XCTAssertEqual(water.quality?["fluidsMl"], 250)
+    }
+
+    @MainActor func testLiveHydrationExcludesSoup() async throws {
+        #if targetEnvironment(simulator)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVE_HYDRATION"] == "1",
+                          "Requires ChatGPT sign-in and consumes plan usage.")
+        let result = try await Analyzer.analyze(images: [], note: "Я съел 350 мл томатного супа и выпил 200 мл чая без сахара и 250 мл простой газированной воды. Каждую позицию запиши отдельно.",
+                                                restaurant: "", country: "GB", city: "", website: "")
+        XCTAssertEqual(result.items.count, 3)
+        for (name, water, fluids) in [("soup", 0.0, 0.0), ("tea", 0.0, 200.0), ("water", 250.0, 250.0)] {
+            let item = try XCTUnwrap(result.items.first { $0.name.localizedCaseInsensitiveContains(name) }, name)
+            XCTAssertEqual(item.quality?["waterMl"] ?? 0, water, name)
+            XCTAssertEqual(item.quality?["fluidsMl"] ?? 0, fluids, name)
+        }
+        #else
+        throw XCTSkip("Live input analysis is simulator-only.")
+        #endif
+    }
+
     func testQualityContextDistinguishesMissingFibreFromExplicitZero() throws {
         var food = Food(name: "Soup", kcal: 300, quality: [:], publishedQuality: ["freeSugarsG": 0])
         func context(_ food: Food) throws -> [String: Any] {

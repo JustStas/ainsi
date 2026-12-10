@@ -227,6 +227,7 @@ struct OverviewScreen: View {
                                      store.setLogStatus(status, day: selectedKey, overridingFood: status == .fasting)
                                  },
                                  showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil)
+                HydrationRow(day: selectedKey)
                 if isToday { ProgrammeCard(today: todayKey) }
                 if !isToday || !store.weights.isEmpty || store.settings.goalWeight != nil {
                     ProgressScreen(day: selectedKey, today: todayKey) { weightEntry = WeightEntry(id: selectedKey) }

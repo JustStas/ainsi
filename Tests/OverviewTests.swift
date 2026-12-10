@@ -506,9 +506,10 @@ extension ReviewSnapshotTests {
                 let pixels = try rgba(XCTUnwrap(shot.cgImage))
                 func green(_ x: Int, _ y: Int) -> Int { Int(pixels[4 * (width * y + x) + 1]) }
                 let background = green(2, 46)
-                // Sample within the saved-food card, below its rounded corners.
-                let contentRow = tab == "Diary" ? 230 : 148
-                for y in [46, contentRow] {
+                // Sample the straight edges of the calendar, fluids and saved-food cards.
+                let fluidsRow = size == .xxxLarge ? 240 : 206
+                let sampleRows = tab == "Diary" ? [46, fluidsRow, 330] : [46, 148]
+                for y in sampleRows {
                     let content = (0..<width).filter { green($0, y) > background + 10 }
                     // Rounded edges are antialiased when rendered at 1x.
                     XCTAssertEqual(try XCTUnwrap(content.first), 16, accuracy: 1, title)
