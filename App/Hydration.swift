@@ -76,37 +76,92 @@ private func volume(_ ml: Double) -> String {
     ml.formatted(.number.precision(.fractionLength(0)).grouping(.never)) + " mL"
 }
 
+struct FluidProgress {
+    static let defaultGoal = 2000
+    let water: Double
+    let fluids: Double
+    let goal: Int
+
+    var other: Double { max(0, fluids - water) }
+    var remaining: Double { max(0, Double(goal) - fluids) }
+    // Keep both drinks visible in proportion, even after the goal is reached.
+    private var scale: Double { max(1, Double(goal), fluids) }
+    var waterFraction: Double { water / scale }
+    var otherFraction: Double { other / scale }
+}
+
 struct HydrationRow: View {
     let day: String
-    @EnvironmentObject private var store: Diary
+    let progress: FluidProgress
+    let showRemaining: Bool
     @Environment(\.ainsiTheme) private var theme
-    @AppStorage("fluidGoalMl") private var goal = 0
     @State private var openedDay: String?
 
+    private var waterColor: Color { theme.heroAppearance == .dark ? .cyan : .blue }
+    private var otherColor: Color { theme.heroAppearance == .dark ? .mint : .teal }
+
     var body: some View {
-        let total = store.hydration(day: day)
-        let amount = goal > 0 ? "\(volume(total.fluids)) of \(volume(Double(goal)))" : volume(total.fluids)
+        let total = volume(progress.fluids)
+        let target = volume(Double(progress.goal))
+        let amount = progress.goal > 0 ? "\(total) of \(target)" : total
+        let remaining = showRemaining && progress.goal > 0
+        let caption = remaining ? "\(volume(progress.remaining)) left" : amount
         Button { openedDay = day } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "drop.fill").font(.title3).foregroundStyle(theme.accent)
-                    .frame(width: 40, height: 40).background(theme.accent.opacity(0.12), in: Circle())
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Fluids · \(amount)").font(.headline)
-                    Text("Includes \(volume(total.water)) of water").font(.subheadline).foregroundStyle(theme.muted)
-                    if goal > 0 {
-                        ProgressView(value: min(1, total.fluids / Double(goal))).tint(theme.accent)
+            VStack(alignment: .leading, spacing: 7) {
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        title
+                        Spacer(minLength: 4)
+                        value(caption)
+                    }
+                    VStack(alignment: .leading, spacing: 4) { title; value(caption) }
+                }
+                GeometryReader { proxy in
+                    HStack(spacing: 0) {
+                        waterColor.frame(width: proxy.size.width * progress.waterFraction)
+                        otherColor.frame(width: proxy.size.width * progress.otherFraction)
                     }
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(theme.muted)
+                .frame(height: 8)
+                .background(theme.heroInk.opacity(0.12))
+                .clipShape(Capsule())
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        legend("Water", progress.water, waterColor)
+                        Spacer(minLength: 0)
+                        legend("Other drinks", progress.other, otherColor)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        legend("Water", progress.water, waterColor)
+                        legend("Other drinks", progress.other, otherColor)
+                    }
+                }
             }
-            .monospacedDigit().foregroundStyle(theme.ink).padding(14)
-            .background(theme.panel, in: Theme.panelShape).contentShape(Rectangle())
+            .monospacedDigit().foregroundStyle(theme.heroInk)
+            .padding(9).background(waterColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityIdentifier("hydration.summary")
-        .accessibilityLabel("Fluids \(amount), including \(volume(total.water)) of water")
+        .accessibilityLabel("Fluids \(amount), Water \(volume(progress.water)), Other drinks \(volume(progress.other))")
+        .accessibilityValue(remaining ? caption : "")
+        .accessibilityHint("Log water or change your daily fluid goal.")
         .sheet(isPresented: Binding(get: { openedDay != nil }, set: { if !$0 { openedDay = nil } })) {
             if let openedDay { WaterSheet(day: openedDay) }
+        }
+    }
+
+    private var title: some View {
+        Label("Fluids", systemImage: "drop.fill").font(.subheadline.weight(.medium))
+    }
+
+    private func value(_ text: String) -> some View {
+        Text(text).font(.system(.body, design: .rounded, weight: .semibold))
+    }
+
+    private func legend(_ name: String, _ ml: Double, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text("\(name) \(volume(ml))").font(.caption.weight(.medium))
         }
     }
 }
@@ -117,7 +172,7 @@ struct WaterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ainsiTheme) private var theme
     @AppStorage("lastWaterMl") private var last = 250
-    @AppStorage("fluidGoalMl") private var goal = 0
+    @AppStorage("fluidGoalMl") private var goal = FluidProgress.defaultGoal
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var input = ""
     @State private var editing: UUID?
@@ -223,6 +278,15 @@ struct WaterSheet: View {
             Text("Fluids · \(volume(total.fluids))").font(.headline)
             Text("Water \(volume(total.water)) · Other drinks \(volume(total.fluids - total.water))")
                 .font(.subheadline).foregroundStyle(theme.muted)
+            Divider()
+            NavigationLink { FluidGoalEditor(goal: $goal) } label: {
+                HStack {
+                    Text("Daily fluid goal")
+                    Spacer()
+                    Text(goal > 0 ? volume(Double(goal)) : "Off").foregroundStyle(theme.muted)
+                    Image(systemName: "chevron.right").font(.footnote.bold())
+                }.frame(minHeight: 44)
+            }.buttonStyle(.plain)
             ForEach(store.waterEntries(day: day)) { entry in
                 Button {
                     focused = false
@@ -236,15 +300,7 @@ struct WaterSheet: View {
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("water.entry")
             }
-            Divider()
-            NavigationLink { FluidGoalEditor(goal: $goal) } label: {
-                HStack {
-                    Text("Daily fluid goal")
-                    Spacer()
-                    Text(goal > 0 ? volume(Double(goal)) : "Off").foregroundStyle(theme.muted)
-                    Image(systemName: "chevron.right").font(.footnote.bold())
-                }.frame(minHeight: 44)
-            }.buttonStyle(.plain)
+
         }.panel()
     }
 }
@@ -259,7 +315,7 @@ private struct FluidGoalEditor: View {
             Section {
                 TextField("Goal in mL", text: $input).keyboardType(.numberPad)
             } footer: {
-                Text("Includes plain water and other drinks. Leave empty to turn off your goal.")
+                Text("This goal includes water and other drinks. The default is 2,000 mL a day. Adjust it to your needs or clear the field to turn it off.")
             }
         }
         .navigationTitle("Daily fluid goal").navigationBarTitleDisplayMode(.inline)

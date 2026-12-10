@@ -123,7 +123,7 @@ final class AinsiUITests: XCTestCase {
 
     func testIndividualWaterEntriesAreEditableAndDeletable() {
         let app = layoutApp([])
-        tab("Diary", in: app)
+        tab("Overview", in: app)
         let total = app.buttons["hydration.summary"]
         tap(total)
         replace("1000", in: app.textFields["water.amount"])
@@ -132,9 +132,11 @@ final class AinsiUITests: XCTestCase {
         tap(total)
         tap(app.buttons["water.preset.250"])
         tap(app.buttons["water.save"])
+        tab("Diary", in: app)
         let rows = app.buttons.matching(identifier: "diary.water.entry")
         let litre = rows.matching(NSPredicate(format: "label CONTAINS '1000 mL'")).firstMatch
         XCTAssertTrue(litre.waitForExistence(timeout: 4))
+        XCTAssertFalse(total.exists)
         XCTAssertEqual(rows.count, 2)
         snapshot(app, "Individual water entries")
         tap(litre)
@@ -144,28 +146,40 @@ final class AinsiUITests: XCTestCase {
         let half = rows.matching(NSPredicate(format: "label CONTAINS '500 mL'")).firstMatch
         XCTAssertTrue(half.waitForExistence(timeout: 4))
         XCTAssertEqual(rows.count, 2)
-        XCTAssertTrue(total.label.contains("750 mL"), total.label)
         snapshot(app, "Edited water entry")
+        tab("Overview", in: app)
+        XCTAssertTrue(total.waitForExistence(timeout: 4))
+        XCTAssertTrue(total.label.contains("750 mL"), total.label)
+        tab("Diary", in: app)
+        XCTAssertTrue(half.waitForExistence(timeout: 4))
         half.swipeLeft()
         tap(app.buttons["diary.water.delete"])
         tap(app.alerts.buttons.matching(identifier: "diary.water.confirmDelete").firstMatch)
         XCTAssertTrue(half.waitForNonExistence(timeout: 4))
         XCTAssertEqual(rows.count, 1)
         XCTAssertTrue(rows.firstMatch.label.contains("250 mL"))
+        tab("Overview", in: app)
+        XCTAssertTrue(total.waitForExistence(timeout: 4))
         XCTAssertTrue(total.label.contains("250 mL"), total.label)
     }
 
     func testWaterFanAndDiary() {
         let app = launch()
-        tap(app.tabBars.buttons["Add"])
+        tap(app.buttons["Add"])
         XCTAssertTrue(app.buttons["add.food"].waitForExistence(timeout: 3))
         tap(app.buttons["add.water"])
         tap(app.buttons["water.preset.500"])
         tap(app.buttons["water.save"])
         tab("Diary", in: app)
         let row = app.buttons["hydration.summary"]
+        XCTAssertTrue(app.buttons["diary.water.entry"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(row.exists)
+        tab("Overview", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 4))
-        XCTAssertTrue(row.label.contains("500 mL"), row.label)
+        XCTAssertTrue(row.label.contains("500 mL of 2000 mL"), row.label)
+        XCTAssertTrue(row.label.contains("Water 500 mL"), row.label)
+        XCTAssertTrue(row.label.contains("Other drinks 0 mL"), row.label)
+        snapshot(app, "Overview fluid progress")
         tap(row)
         tap(app.buttons["water.entry"].firstMatch)
         tap(app.buttons["water.preset.200"])
@@ -177,7 +191,8 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["water.delete"])
         tap(app.buttons["Delete entry"])
         XCTAssertTrue(row.waitForExistence(timeout: 4))
-        XCTAssertTrue(row.label.contains("0 mL"), row.label)
+        XCTAssertTrue(row.label.contains("0 mL of 2000 mL"), row.label)
+        XCTAssertTrue(row.label.contains("Water 0 mL"), row.label)
     }
 
     private func openDraft(in app: XCUIApplication, dayOffset: Int? = nil) {

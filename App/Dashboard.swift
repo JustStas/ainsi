@@ -1309,7 +1309,6 @@ struct DiaryScreen: View {
                         .padding(typeSize.isAccessibilitySize ? 10 : 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(theme.diaryPanel, in: Theme.panelShape)
-                    HydrationRow(day: day)
                 }
                 .buttonStyle(.borderless)
                 .lineLimit(nil)

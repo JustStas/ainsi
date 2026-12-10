@@ -107,6 +107,21 @@ final class EstimateDisplayTests: XCTestCase {
 }
 
 final class OverviewTests: XCTestCase {
+    func testFluidSegmentsUseGoalAndPreserveMixAboveGoalOrWhenOff() {
+        let partial = FluidProgress(water: 500, fluids: 750, goal: FluidProgress.defaultGoal)
+        XCTAssertEqual(partial.waterFraction, 0.25)
+        XCTAssertEqual(partial.otherFraction, 0.125)
+        XCTAssertEqual(partial.remaining, 1250)
+        for goal in [0, 2000] {
+            let full = FluidProgress(water: 1800, fluids: 2400, goal: goal)
+            XCTAssertEqual(full.waterFraction, 0.75)
+            XCTAssertEqual(full.otherFraction, 0.25)
+            XCTAssertEqual(full.remaining, 0)
+        }
+        let empty = FluidProgress(water: 0, fluids: 0, goal: 0)
+        XCTAssertEqual(empty.waterFraction + empty.otherFraction, 0)
+    }
+
     func testMacroGramsKeepPartialAndUnknownStatesAndFibrePrecision() {
         XCTAssertEqual(NutrientAmount.partial(72.5).formatted(unit: "g"), "≥ 73 g")
         XCTAssertEqual(NutrientAmount.complete(72.5).formatted(unit: "g", showUnit: false), "73")
@@ -313,7 +328,9 @@ final class ReviewSnapshotTests: XCTestCase {
         for (width, size, status) in cases {
             let theme: AinsiTheme = width == 343 ? .emerald : .graphite
             let day = DayNutrition(date: date, foods: status == .unresolved ? [] : [meal], status: status)
-            let card = DayNutritionCard(nutrition: day, target: 1860,
+            let card = DayNutritionCard(nutrition: day,
+                                        fluids: FluidProgress(water: 750, fluids: 1200, goal: 2000),
+                                        target: 1860,
                                         macroTargets: MacroTargets(protein: 123, fat: 62, carbs: 202, fiber: 30),
                                         isToday: true, onAdd: {}, onLogWeight: {}, onSetStatus: { _ in })
                 .dynamicTypeSize(size).environment(\.locale, journalLocale)
@@ -349,7 +366,9 @@ final class ReviewSnapshotTests: XCTestCase {
             let header = JournalDateStrip(date: .constant(date), today: date)
                 .environmentObject(Diary(url: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
             try compare(header, theme: theme, name: "date-" + suffix)
-            let card = DayNutritionCard(nutrition: day, target: 2200,
+            let card = DayNutritionCard(nutrition: day,
+                                        fluids: FluidProgress(water: 750, fluids: 1200, goal: 2000),
+                                        target: 2200,
                                         macroTargets: MacroTargets(protein: 128, fat: 73, carbs: 257, fiber: 30),
                                         isToday: true, onAdd: {}, onSetStatus: { _ in })
             try compare(card, theme: theme, name: "intake-" + suffix)
@@ -506,9 +525,9 @@ extension ReviewSnapshotTests {
                 let pixels = try rgba(XCTUnwrap(shot.cgImage))
                 func green(_ x: Int, _ y: Int) -> Int { Int(pixels[4 * (width * y + x) + 1]) }
                 let background = green(2, 46)
-                // Sample the straight edges of the calendar, fluids and saved-food cards.
-                let fluidsRow = size == .xxxLarge ? 240 : 206
-                let sampleRows = tab == "Diary" ? [46, fluidsRow, 330] : [46, 148]
+                // Sample the straight edges of the calendar, food log header and saved-food cards.
+                let headerRow = size == .xxxLarge ? 148 : 125
+                let sampleRows = tab == "Diary" ? [46, headerRow, 235] : [46, 148]
                 for y in sampleRows {
                     let content = (0..<width).filter { green($0, y) > background + 10 }
                     // Rounded edges are antialiased when rendered at 1x.
