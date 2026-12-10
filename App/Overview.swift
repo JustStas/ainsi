@@ -192,6 +192,7 @@ struct NutritionWeek {
 }
 
 struct OverviewScreen: View {
+    @AppStorage("fluidGoalMl") private var fluidGoal = FluidProgress.defaultGoal
     @EnvironmentObject private var store: Diary
     @Environment(\.ainsiTheme) private var theme
     @State private var weightEntry: WeightEntry?
@@ -212,6 +213,7 @@ struct OverviewScreen: View {
         let week = NutritionWeek(containing: selectedDate, through: today, statusForDay: { store.logStatus($0) },
                                  foodsForDay: store.effectiveFoods)
         let targets = store.targets(on: selectedKey)
+        let drinks = store.hydration(day: selectedKey)
         ScrollView {
             VStack(alignment: .leading, spacing: MainTabLayout.gap) {
                 JournalDateStrip(date: $selectedDate, today: today)
@@ -219,7 +221,9 @@ struct OverviewScreen: View {
                     ReviewReminder(today: todayKey)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                DayNutritionCard(nutrition: nutrition, target: targets?.calories,
+                DayNutritionCard(nutrition: nutrition,
+                                 fluids: FluidProgress(water: drinks.water, fluids: drinks.fluids, goal: fluidGoal),
+                                 target: targets?.calories,
                                  macroTargets: targets?.macros, isToday: isToday, onAdd: onAdd,
                                  onLogWeight: isToday && store.weights[todayKey] == nil
                                      ? { weightEntry = WeightEntry(id: todayKey) } : nil,
@@ -227,7 +231,6 @@ struct OverviewScreen: View {
                                      store.setLogStatus(status, day: selectedKey, overridingFood: status == .fasting)
                                  },
                                  showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil)
-                HydrationRow(day: selectedKey)
                 if isToday { ProgrammeCard(today: todayKey) }
                 if !isToday || !store.weights.isEmpty || store.settings.goalWeight != nil {
                     ProgressScreen(day: selectedKey, today: todayKey) { weightEntry = WeightEntry(id: selectedKey) }
@@ -371,6 +374,7 @@ struct LabelNutrientRow: View {
 struct DayNutritionCard: View {
     @Environment(\.ainsiTheme) private var theme
     let nutrition: DayNutrition
+    let fluids: FluidProgress
     let target: Int?
     let macroTargets: MacroTargets?
     let isToday: Bool
@@ -438,6 +442,7 @@ struct DayNutritionCard: View {
                     }
                 }
             }
+            HydrationRow(day: nutrition.id, progress: fluids, showRemaining: showRemaining)
             if isToday && showMacroSetup && needsMacroTargets {
                 Button { review = ReviewDay(id: nutrition.id) } label: {
                     Label("Set macro targets", systemImage: "target")
