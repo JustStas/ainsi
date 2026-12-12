@@ -867,3 +867,107 @@ extension SearchTests {
         XCTAssertEqual(preview.names, ["A", "B"])
     }
 }
+
+final class FoodIconTests: XCTestCase {
+    func testOnlyMealItemsRequestAnIconAndAllChoicesHaveArtwork() throws {
+        typealias Object = [String: Any]
+        func fields(qualityOnly: Bool) throws -> Object {
+            let schema = try XCTUnwrap(MealSchema.format(qualityOnly: qualityOnly)["schema"] as? Object)
+            let root = try XCTUnwrap(schema["properties"] as? Object)
+            let list = try XCTUnwrap(root["items"] as? Object)
+            let line = try XCTUnwrap(list["items"] as? Object)
+            XCTAssertEqual((line["required"] as? [String])?.contains("icon"), !qualityOnly)
+            return try XCTUnwrap(line["properties"] as? Object)
+        }
+        let food = try fields(qualityOnly: false)
+        let icon = try XCTUnwrap(food["icon"] as? Object)
+        let names = try XCTUnwrap(icon["enum"] as? [String])
+        XCTAssertEqual(names, FoodIcon.keys + ["other"])
+        XCTAssertEqual(Set(names).count, 616)
+        XCTAssertEqual(FoodIcon.keys, FoodIcon.keys.sorted())
+        XCTAssertLessThan(names.joined().count, 15_000)
+        let ingredients = try XCTUnwrap(food["ingredients"] as? Object)
+        let ingredient = try XCTUnwrap(ingredients["items"] as? Object)
+        XCTAssertNil((ingredient["properties"] as? Object)?["icon"])
+        XCTAssertNil(try fields(qualityOnly: true)["icon"])
+        for key in FoodIcon.keys {
+            XCTAssertNotNil(UIImage(named: "food-" + key), key)
+        }
+        XCTAssertNotNil(Bundle.main.url(forResource: "FoodIconPack-LICENSE", withExtension: "txt"))
+    }
+
+    func testRecognizedIconPersistsAndRenamingRemovesAStaleChoice() async throws {
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(
+            #"{"name":"House special","icon":"shakshuka","kcal":310,"sourceType":"estimate"}"#.utf8))
+        let food = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        XCTAssertEqual(food.icon, "shakshuka")
+        let restored = try JSONDecoder().decode(Food.self, from: JSONEncoder().encode(food))
+        XCTAssertEqual(FoodIcon.key(for: restored), "shakshuka")
+        var draft = FoodDraft(RecentFoods.repeatFood(restored))
+        draft.percent = "50"
+        XCTAssertEqual(draft.food?.icon, "shakshuka")
+        draft.name = "Banana"
+        let edited = try XCTUnwrap(draft.food)
+        XCTAssertNil(edited.icon)
+        XCTAssertEqual(FoodIcon.key(for: edited), "banana")
+    }
+
+    func testOfflineNamesAndMissingUnknownOrUntrustedIcons() throws {
+        let old = Food(name: "Chicken Caesar Salad with extra greens", kcal: 410)
+        let restored = try JSONDecoder().decode(Food.self, from: JSONEncoder().encode(old))
+        XCTAssertNil(restored.icon)
+        XCTAssertEqual(FoodIcon.key(for: restored), "caesar_salad")
+        XCTAssertEqual(FoodIcon.key(for: Food(name: "Greek yoghurt 0%", sourceType: "barcode")), "greek_yogurt")
+        XCTAssertEqual(FoodIcon.key(for: Food(name: "Греческий йогурт с клубникой")), "greek_yogurt")
+        XCTAssertEqual(FoodIcon.key(for: Food(name: "Флэт уайт на овсяном молоке")), "flat_white")
+        XCTAssertEqual(FoodIcon.key(for: Food(name: "Café latte", icon: "other")), "latte")
+        XCTAssertEqual(FoodIcon.key(for: Food(name: "Banana", icon: "apple")), "apple")
+        XCTAssertNil(FoodIcon.key(for: Food(name: "Stakeholder", icon: "../GitHubLogo")))
+        XCTAssertNil(FoodIcon.validated("other"))
+    }
+
+    func testContributionUsesFullDailyTargetsWithoutClampingOrRounding() {
+        var food = Food(name: "Chicken poke", protein: 30, fat: 18, carbs: 42)
+        let first = MacroTargets(protein: 120, fat: 80, carbs: 250)
+        let second = MacroTargets(protein: 150, fat: 75, carbs: 250)
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: first), .protein)
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: second), .fat)
+        food.multiplier = 0.001
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: second), .coffee)
+        food.multiplier = 0.5
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: second), .fat)
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: .init(protein: 20, fat: 10, carbs: 20)), .carbs)
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: .init(protein: 150, fat: 90, carbs: 210)), .protein)
+        food.carbs = 42.01
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: .init(protein: 150, fat: 90, carbs: 210)), .carbs)
+    }
+
+    func testCoffeeTintWhenTheConsumedMacrosAllDisplayAsZero() {
+        let targets = MacroTargets(protein: 120, fat: 65, carbs: 210)
+        var drink = Food(name: "Coffee", kcal: 5, protein: 0.3, fat: 0.1, carbs: 0.3)
+        XCTAssertEqual(FoodIcon.Role.contribution(of: drink, to: targets), .coffee)
+        drink.multiplier = 2
+        XCTAssertEqual(FoodIcon.Role.contribution(of: drink, to: targets), .protein)
+
+        var food = Food(name: "Small serving", protein: 0, fat: 0.99, carbs: 0)
+        food.multiplier = 0.5
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: targets), .coffee)
+        food.fat = 1
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: targets), .fat)
+        food.fat = 0
+        food.carbs = 1
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: targets), .carbs)
+    }
+
+    func testWaterAndNoPositiveComparableGoalsHaveDedicatedColors() {
+        let food = Food(name: "Avocado", protein: 1, fat: 12, carbs: 7)
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: nil), .coffee)
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: .init(protein: 0, fat: -1, carbs: .nan)), .coffee)
+        XCTAssertEqual(FoodIcon.Role.contribution(of: food, to: .init(protein: 0, carbs: 200)), .carbs)
+        let coffee = Food(name: "Americano", kcal: 0, protein: 0, quality: ["fluidsMl": 250])
+        XCTAssertEqual(FoodIcon.Role.contribution(of: coffee, to: .init(protein: 100)), .coffee)
+        let water = Food(name: "Spring", kcal: 0, quality: ["waterMl": 250, "fluidsMl": 250])
+        XCTAssertEqual(FoodIcon.Role.contribution(of: water, to: nil), .water)
+        XCTAssertEqual(FoodIcon.key(for: water), "water")
+    }
+}

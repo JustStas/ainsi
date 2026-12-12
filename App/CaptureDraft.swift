@@ -25,6 +25,9 @@ struct CaptureSession {
     mutating func select(_ day: String) { explicitDay = day }
 
     mutating func record(_ draft: CaptureDraft) {
+        // A country can be chosen before the first photo or text. It must
+        // neither create an empty diary draft nor change the global default.
+        if draft.isEmpty && draftDay == nil { return }
         draftDay = draft.isEmpty ? nil : draft.day
         draftCountry = draft.isEmpty ? nil : draft.country
     }
@@ -52,6 +55,19 @@ struct CaptureDraft: Codable, Equatable {
 
     var isEmpty: Bool {
         note.isEmpty && restaurant.isEmpty && city.isEmpty && website.isEmpty && foods.isEmpty && photoIDs.isEmpty
+    }
+
+    // A short standalone name can be handed to the manual editor. Keep
+    // descriptions of a whole meal and drafts with any other input separate.
+    var manualName: String? {
+        let name = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !analysing, foods.isEmpty, photoIDs.isEmpty, summary.isEmpty,
+              restaurant.isEmpty, city.isEmpty, website.isEmpty,
+              !name.isEmpty, name.count <= 80,
+              !name.contains(where: { $0.isNewline || ",;+&/".contains($0) }),
+              !name.lowercased().split(whereSeparator: \.isWhitespace).contains(where: { $0 == "and" || $0 == "и" })
+        else { return nil }
+        return name
     }
 
     // A termination between writing the diary and deleting the draft must
@@ -293,6 +309,16 @@ struct CaptureDraftStore: Equatable {
             try clear()
         }
         return draft
+    }
+
+    func consumeManualDraft(matching source: CaptureDraft, saved: [Food]) throws -> Bool {
+        // The user may have entered a different food or a cloud edit may
+        // have replaced the source while the manual editor was open.
+        guard let name = source.manualName,
+              saved.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }),
+              try readDraft() == source else { return false }
+        try clear()
+        return true
     }
 
     func hasDraftManifest() throws -> Bool {

@@ -1,0 +1,10 @@
+{
+  "images" : [
+    { "filename" : "lobster_roll.svg", "idiom" : "universal" }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 },
+  "properties" : {
+    "preserves-vector-representation" : true,
+    "template-rendering-intent" : "template"
+  }
+}

@@ -111,10 +111,11 @@ struct GoalSummary {
     let reached: Bool
     let manualStart: Double?
     let planLimited: Bool
+    let unavailablePlanMessage: String?
 
     init(proposal: WeeklyProposal, settings: CoachSettings, today: String) {
         calories = proposal.current.calories
-        let maintenance = proposal.coach.expenditure ?? settings.baseline.map(Double.init)
+        let maintenance = proposal.coach.forecastMaintenance(baseline: settings.baseline)
         let intake = maintenance.flatMap { value in
             proposal.current.calories.flatMap { IntakePace(maintenance: value, calories: $0) }
         }
@@ -125,20 +126,18 @@ struct GoalSummary {
         }
         manualStart = settings.planningWeight?.value(on: today, reference: proposal.referenceKg)
         reached = settings.goal.isReached(weight: proposal.referenceKg, goal: settings.goalWeight)
-        guard !reached, let weight = manualStart ?? proposal.referenceKg, let goal = settings.goalWeight,
-              let calories, let maintenance, let intake,
-              let forecast = WeightForecast(weight: weight, maintenance: maintenance, calories: calories,
-                                            goal: goal, direction: settings.goal) else {
+        let pace = calories == proposal.coach.target ? settings.rate : intake?.planRate(for: settings.goal) ?? 0
+        guard !reached, let goal = settings.goalWeight,
+              let scenarios = ForecastScenarios(weight: manualStart ?? proposal.referenceKg, maintenance: maintenance,
+                                                calories: calories, goal: goal, direction: settings.goal, pace: pace) else {
             goalDay = nil
             planLimited = false
+            unavailablePlanMessage = nil
             return
         }
-        let pace = calories == proposal.coach.target ? settings.rate : intake.planRate(for: settings.goal) ?? 0
-        let plan = GoalTimeline(weight: weight, goal: goal, direction: settings.goal, pace: pace)
-        let weekly = ForecastSeries(forecast: forecast, plan: plan, maintenance: maintenance, calories: calories,
-                                    pace: pace, direction: settings.goal, planned: true)
-        planLimited = plan != nil && weekly == nil
-        goalDay = weekly.flatMap { Day.calendar.date(byAdding: .day, value: $0.horizon, to: Day.date(today)) }.map(Day.key)
+        planLimited = scenarios.planLimited
+        unavailablePlanMessage = scenarios.unavailablePlanMessage
+        goalDay = scenarios.weekly.flatMap { Day.calendar.date(byAdding: .day, value: $0.horizon, to: Day.date(today)) }.map(Day.key)
     }
 }
 
@@ -350,6 +349,30 @@ enum MacroPreset: String, CaseIterable, Identifiable {
         result[keyPath: field.grams] = selected
         result[keyPath: balancing.grams] = other
         return result
+    }
+}
+
+extension MacroTargets {
+    /// Apply the same calorie edit from the keyboard, slider or suggestion.
+    /// Leave partially entered amounts and infeasible locks for manual editing.
+    func adjustedForCalories(_ calories: Int, kg: Double?, preset: MacroPreset?, locked: Set<MacroLever>)
+        -> (targets: DailyTargets, preset: MacroPreset?)? {
+        guard Coach.energyRange.contains(calories) else { return nil }
+        let empty = protein == nil && fat == nil && carbs == nil
+        let choice = preset ?? (empty ? MacroPreset.balanced : nil)
+        if let choice {
+            var result = choice.split(calories: calories, kg: kg)
+            guard let preferred = result.macros,
+                  let fitted = MacroPreset.fit(preferred, preserving: self, locked: locked, calories: calories) else { return nil }
+            result.macros = fitted
+            if result.proteinBasis?.grams != fitted.protein { result.proteinBasis = nil }
+            return (result, choice)
+        }
+        guard protein != nil, fat != nil, carbs != nil else { return nil }
+        let fitted = locked.isEmpty ? WeeklyPlan.adaptingMacros(self, to: calories).macros
+                                    : MacroPreset.fit(self, preserving: self, locked: locked, calories: calories)
+        guard let fitted else { return nil }
+        return (DailyTargets(calories: calories, macros: fitted), nil)
     }
 }
 

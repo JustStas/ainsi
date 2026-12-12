@@ -61,6 +61,7 @@ struct QualityRow: Identifiable {
     let estimated, partial: Bool
     var daysWithData = 0
     var id: QualityMetric { metric }
+    var isEstimatedZero: Bool { value == 0 && estimated }
 
     enum Status: String {
         case met = "Met", within = "Within limit", high = "Over", low = "Below", varies = "Depends", limit = "Limit"
@@ -183,8 +184,9 @@ struct QualityReport {
                 }
             }
             if result == nil { partial = false }
+            let estimated = readings.contains { $0.value != nil && $0.estimated }
             return (metric, QualityRow(metric: metric, value: result,
-                                       estimated: readings.contains(where: \.estimated), partial: partial, daysWithData: values.count))
+                                       estimated: estimated, partial: partial, daysWithData: values.count))
         })
     }
 
@@ -228,7 +230,8 @@ struct QualityReport {
             let kcal = foods.total(\.kcal)
             if kcal.complete && kcal.value > 0 {
                 total *= (metric == .saturated ? 900 : 100) / kcal.value
-                estimated = estimated || foods.contains { $0.isEstimated("kcal") }
+                // An estimated denominator cannot change an explicitly recorded zero.
+                if total > 0 && foods.contains(where: { $0.isEstimated("kcal") }) { estimated = true }
             } else { known = false }
         }
         return QualityRow(metric: metric, value: known && total.isFinite ? total : nil, estimated: estimated, partial: partial)
@@ -377,7 +380,10 @@ extension QualityMetric {
             return "Value unavailable · review this food"
         }
         if value.value == nil { return "No value available" }
-        if self == .plants { return (food.plantFoods ?? []).joined(separator: ", ").capitalized }
+        if self == .plants {
+            if value.isEstimatedZero { return "No plants identified in analysis" }
+            return (food.plantFoods ?? []).joined(separator: ", ").capitalized
+        }
         if food.sourceType == "apple_health" { return food.note }
         if value.estimated {
             let omitted = keys.allSatisfy { food.quality?[$0] == nil && food.publishedQuality?[$0] == nil }

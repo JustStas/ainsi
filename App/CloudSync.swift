@@ -8,6 +8,8 @@ import Combine
 struct CloudVersion: Codable, Equatable, Comparable {
     var time: Date
     var nonce: String
+    // Food rows need a stable position even as the conflict-resolution clock advances.
+    var loggedAt: Date?
     static let legacy = Self(time: .distantPast, nonce: "")
     static func < (a: Self, b: Self) -> Bool { (a.time, a.nonce) < (b.time, b.nonce) }
     static func next(_ previous: Self?) -> Self {
@@ -159,13 +161,21 @@ extension Diary.State {
                 dayDecisions != prior.dayDecisions || dayExceptions != prior.dayExceptions else { return false }
         let old = CloudArchive(prior).values, new = CloudArchive(self).values
         var index = cloud ?? CloudIndex()
+        // All items from one save share a timestamp, preserving their order in the meal.
+        let loggedAt = Date()
         for key in Set(old.keys).union(new.keys) where old[key] != new[key] {
             // Preparing the default plan on launch is not a user edit.
             // A new install must defer to a plan already in iCloud.
             if initializingPlan && key == "plan" {
                 index.versions[key] = index.versions[key] ?? .legacy
             } else {
-                index.versions[key] = .next(index.versions[key])
+                let previous = index.versions[key]
+                var stamp = CloudVersion.next(previous)
+                if key.hasPrefix("food.") {
+                    // Keep the time on the deletion marker too, so Undo restores the position.
+                    stamp.loggedAt = previous?.loggedAt ?? previous?.time ?? (old[key] == nil ? loggedAt : .distantPast)
+                }
+                index.versions[key] = stamp
             }
         }
         cloud = index

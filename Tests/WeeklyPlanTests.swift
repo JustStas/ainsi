@@ -21,6 +21,16 @@ final class NutrientGuideTests: XCTestCase {
 }
 
 final class ProteinTargetInputTests: XCTestCase {
+    func testSelectingVisibleUnitAgainPreservesWeightBasedProtein() {
+        let basis = ProteinBasis(rate: 1.6, usedKg: 75)
+        var input = ProteinTargetInput(grams: basis.grams)
+        XCTAssertFalse(input.select(perKg: false, weight: 75))
+        XCTAssertEqual(input.value, "120")
+        XCTAssertTrue(input.select(perKg: true, weight: 75))
+        XCTAssertEqual(input.value, "1.6")
+        XCTAssertFalse(input.select(perKg: true, weight: 75))
+    }
+
     func testFlippingUnitsPreservesTheLatestExplicitInput() throws {
         var input = ProteinTargetInput()
         input.value = "144,45"
@@ -726,6 +736,43 @@ final class MacroSuggestionTests: XCTestCase {
 }
 
 final class MacroPresetTests: XCTestCase {
+    func testWeeklyReviewShowsFirstMacroTargetsEvenWhenCaloriesAreUnchanged() throws {
+        let current = DailyTargets(calories: 2280, macros: MacroTargets(fiber: 30))
+        let proposed = try XCTUnwrap(current.macros?.adjustedForCalories(2280, kg: 80, preset: nil, locked: [])?.targets)
+        XCTAssertEqual(proposed.reviewChanges(from: current),
+                       "2,280 kcal unchanged\nAdd 128 g protein, 76 g fat, 271 g carbs")
+        XCTAssertEqual(proposed.reviewChanges(from: proposed), "No target changes")
+        var changed = proposed
+        changed.macros?.fat = 76.2
+        changed.macros?.fiber = nil
+        XCTAssertEqual(changed.reviewChanges(from: proposed), "2,280 kcal unchanged\nFat 76 → 76.2 g · Remove fibre")
+    }
+
+    func testCalorieEditSeedsOnlyAnEmptySplitAndRespectsManualValues() throws {
+        let empty = MacroTargets(fiber: 30)
+        let seeded = try XCTUnwrap(empty.adjustedForCalories(2200, kg: 80, preset: nil, locked: []))
+        XCTAssertEqual(seeded.preset, .balanced)
+        XCTAssertEqual(seeded.targets.proteinBasis, ProteinBasis(rate: 1.6, usedKg: 80))
+        XCTAssertEqual(seeded.targets.macros, MacroTargets(protein: 128, fat: 73.3, carbs: 257, fiber: 30))
+        let manual = MacroTargets(protein: 100, fat: 60, carbs: 265, fiber: 31)
+        let adjusted = try XCTUnwrap(manual.adjustedForCalories(2400, kg: 80, preset: nil, locked: []))
+        XCTAssertNil(adjusted.preset)
+        XCTAssertEqual(adjusted.targets.macros, MacroTargets(protein: 100, fat: 75, carbs: 331.3, fiber: 31))
+        let partial = MacroTargets(protein: 120, fiber: 26)
+        XCTAssertNil(partial.adjustedForCalories(2200, kg: 80, preset: nil, locked: []))
+    }
+
+    func testCalorieEditHonoursLocksAndDoesNotForceAnImpossibleSplit() throws {
+        let manual = MacroTargets(protein: 100, fat: 60, carbs: 265, fiber: 31)
+        let adjusted = try XCTUnwrap(manual.adjustedForCalories(2200, kg: 80, preset: nil, locked: [.protein, .fat]))
+        XCTAssertEqual(adjusted.targets.macros, MacroTargets(protein: 100, fat: 60, carbs: 315, fiber: 31))
+        XCTAssertNil(manual.adjustedForCalories(1500, kg: 80, preset: nil, locked: [.fat, .carbs]))
+        let high = try XCTUnwrap(manual.adjustedForCalories(2200, kg: 80, preset: .highCarb, locked: [.protein]))
+        XCTAssertEqual(high.preset, .highCarb)
+        XCTAssertEqual(high.targets.macros?.protein, 100)
+        XCTAssertEqual(high.targets.macros?.fiber, 31)
+    }
+
     func testBalancedRetainsWeightBasisAndUsesGramsWithoutWeight() {
         XCTAssertEqual(MacroPreset.balanced.split(calories: 2200, kg: 80),
                        DailyTargets(calories: 2200, macros: MacroTargets(protein: 128, fat: 73.3, carbs: 257),

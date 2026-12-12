@@ -81,6 +81,20 @@ struct CoachResult: Codable, Equatable {
     var goalReached = false
     var capped = false
     var explanation = ""
+
+    var recentWeighIns: Int { points.filter { (-6...0).contains($0.offset) }.count }
+
+    var supportedExpenditure: Double? {
+        guard let expenditure, (Double(Coach.energyRange.lowerBound)...Double(Coach.energyRange.upperBound)).contains(expenditure)
+        else { return nil }
+        return expenditure
+    }
+
+    // Manual maintenance can still drive a preview when the diary estimate
+    // is unusable. The coach must keep withholding an automatic target.
+    func forecastMaintenance(baseline: Int?) -> Double? {
+        supportedExpenditure ?? baseline.flatMap { Coach.energyRange.contains($0) ? Double($0) : nil }
+    }
 }
 
 enum Coach {

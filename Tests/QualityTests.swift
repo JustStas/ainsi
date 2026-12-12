@@ -162,6 +162,40 @@ final class QualityTests: XCTestCase {
         XCTAssertTrue(sparse.row(.fish).partial)
         XCTAssertEqual(sparse.points.count, 7)
     }
+
+    func testWeeklyLowerBoundUsesAllFourWeeksAndShowsDaysWithData() {
+        var fish = meal()
+        fish.quality?["oilyFishG"] = 15
+        let days = (0..<14).map { day([fish], offset: -$0) }
+        let gaps = (14..<28).map { day([], .unresolved, offset: -$0) }
+        let fortnight = QualityReport(days: days)
+        let month = QualityReport(days: gaps + days)
+        XCTAssertEqual(fortnight.score, month.score)
+        XCTAssertEqual(fortnight.row(.oilyFish).amount, "105 g")
+        XCTAssertEqual(fortnight.row(.oilyFish).coverage(in: 14), "14 of 14 days with data")
+        XCTAssertEqual(month.row(.oilyFish).amount, "≥ 52.5 g")
+        XCTAssertEqual(month.row(.oilyFish).coverage(in: 28), "Lower bound over 4 weeks · 14 of 28 days with data")
+        XCTAssertEqual(month.row(.fibre).coverage(in: 28), "14 of 28 days with data")
+        let missing = QualityReport(days: gaps)
+        XCTAssertEqual(missing.row(.oilyFish).amount, "—")
+        XCTAssertEqual(missing.row(.oilyFish).coverage(in: 14), "0 of 14 days with data")
+    }
+
+    func testEstimatedZerosAreDistinctFromExplicitZerosAndMissingValues() {
+        let estimated = Food(name: "Plate", kcal: 500, quality: [:])
+        let entered = Food(name: "Label", kcal: 100, saturatedFat: 0, estimatedFields: ["kcal"],
+                           quality: [:], publishedQuality: ["potassiumMg": 0])
+        let missing = Food(name: "Unknown", kcal: 100)
+        let analysed = QualityReport(days: [day([estimated])])
+        let explicit = QualityReport(days: [day([entered])])
+        XCTAssertTrue(analysed.row(.potassium).isEstimatedZero)
+        XCTAssertFalse(explicit.row(.potassium).isEstimatedZero)
+        XCTAssertFalse(explicit.row(.saturated).isEstimatedZero)
+        XCTAssertFalse(QualityReport(days: [day([missing])]).row(.potassium).isEstimatedZero)
+        let entries = day([estimated, entered, missing]).mealEntries
+        let rows = MealMetric.quality(.potassium).sections(entries, includeZero: true).flatMap(\.rows)
+        XCTAssertEqual(rows.map(\.detail), ["Counted as zero after analysis", "Diary entry"])
+    }
 }
 
 extension QualityTests {
@@ -287,6 +321,36 @@ extension QualityTests {
 }
 
 extension QualityTests {
+    func testPointLossKeepsZeroFibreDaysAndOmitsUnknownReadings() throws {
+        var zero = meal()
+        zero.fiber = 0
+        let anotherZero = Food(name: "Tea", kcal: 5, fiber: 0, quality: [:])
+        var unknown = meal()
+        unknown.fiber = nil
+        let days = [day([zero, anotherZero], offset: -2), day([unknown], offset: -1), day([meal()])]
+        let focus = QualityFocus(days: days, selected: nil)
+        XCTAssertEqual(focus.priority, .fibre)
+        let fibre = MealMetric.quality(.fibre)
+        let affected = fibre.sections(focus.affectedEntries(.fibre), showStatus: true)
+        XCTAssertEqual(affected.map(\.day), [days[0].id])
+        XCTAssertEqual(affected.first?.total, "0 g · Below")
+        XCTAssertEqual(affected.first?.rows.map(\.entry.food.id), [zero.id, anotherZero.id])
+        XCTAssertTrue(fibre.sections(days[1].mealEntries, showStatus: true).isEmpty)
+        XCTAssertEqual(fibre.sections(focus.entries).map(\.day), [days[2].id])
+    }
+
+    func testPointLossShowsZeroProduceButDoesNotInventMissingProduce() {
+        var empty = meal()
+        empty.quality = [:]
+        let focus = QualityFocus(days: [day([empty])], selected: nil)
+        let produce = MealMetric.quality(.produce)
+        let affected = produce.sections(focus.affectedEntries(.produce), showStatus: true)
+        XCTAssertEqual(affected.first?.rows.first?.amount, "0 portions")
+        XCTAssertEqual(affected.first?.rows.first?.entry.food.id, empty.id)
+        let incomplete = Food(name: "Partial", kcal: 100, publishedQuality: ["fruitVegG": 0])
+        XCTAssertTrue(produce.sections(day([incomplete]).mealEntries, showStatus: true).isEmpty)
+    }
+
     func testContributorsSkipEmptyDaysAndKeepWholeDayDenominator() throws {
         let positive = Food(name: "Plate", kcal: 200, multiplier: 0.5, quality: ["saturatedFatG": 4])
         let zero = Food(name: "Fruit", kcal: 100, quality: [:])

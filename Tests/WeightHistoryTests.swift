@@ -29,6 +29,7 @@ final class WeightHistoryTests: XCTestCase {
 
         XCTAssertEqual(history.days.suffix(3).map(\.weight), [nil, 84, 88])
         XCTAssertEqual(history.days.suffix(3).map(\.average), [90, 88, 84])
+        XCTAssertEqual(history.days.suffix(8).map(\.measurementCount), [1, 1, 2, 2, 2, 2, 3, 3])
     }
 
     func testOnlySegmentsTouchingUnmeasuredDaysAreDashed() {
@@ -188,6 +189,36 @@ final class ForecastSeriesTests: XCTestCase {
 }
 
 final class WeightForecastTests: XCTestCase {
+    func testWeeklyPlanIsNotPromisedForCaloriesMovingAwayFromTheGoal() throws {
+        let scenarios = try XCTUnwrap(ForecastScenarios(weight: 80, maintenance: 2500, calories: 2700,
+                                                        goal: 75, direction: .lose, pace: 0.2))
+        XCTAssertNil(scenarios.weekly)
+        XCTAssertEqual(scenarios.forecast.outcome, .away)
+        XCTAssertNotNil(scenarios.unavailablePlanMessage)
+    }
+
+    func testSavedWeeklyPlanAndFixedIntakeShowTheirOwnDates() throws {
+        let scenarios = try XCTUnwrap(ForecastScenarios(weight: 80, maintenance: 2500, calories: 2280,
+                                                        goal: 75, direction: .lose, pace: 0.2))
+        XCTAssertEqual(scenarios.weekly?.horizon, 175)
+        XCTAssertEqual(scenarios.forecast.outcome, .crossing(287))
+        XCTAssertNil(scenarios.unavailablePlanMessage)
+    }
+
+    func testComparisonDoesNotChangeTheWeeklyGoalDate() throws {
+        let scenarios = try XCTUnwrap(ForecastScenarios(weight: 77, maintenance: 2228.4, calories: 2010,
+                                                        goal: 72, direction: .lose, pace: 0.2))
+        XCTAssertEqual(scenarios.weekly?.horizon, 175)
+        XCTAssertEqual(scenarios.forecast.outcome, .crossing(290))
+        XCTAssertEqual(scenarios.display(showComparison: false).horizon, 175)
+        XCTAssertEqual(scenarios.display(showComparison: true).horizon, 290)
+        let limited = try XCTUnwrap(ForecastScenarios(weight: 77, maintenance: 2000, calories: 1700,
+                                                     goal: 72, direction: .lose, pace: 0.4))
+        XCTAssertTrue(limited.planLimited)
+        XCTAssertNil(limited.weekly)
+        XCTAssertEqual(limited.display(showComparison: false).horizon, limited.forecast.horizon)
+    }
+
     private func forecast(_ calories: Int, goal: Double? = 75, direction: CoachGoal = .lose) throws -> WeightForecast {
         try XCTUnwrap(WeightForecast(weight: 80, maintenance: 3000, calories: calories, goal: goal, direction: direction))
     }

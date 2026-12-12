@@ -22,6 +22,7 @@ struct SettingsScreen: View {
     private var healthStatus: String {
         if !health.available { return "Unavailable" }
         if !store.healthSettings.enabled { return "Not connected" }
+        if store.needsHealthNutritionSource { return "Choose source" }
         return health.needsWriteAccess ? "Check access" : "Connected"
     }
 
@@ -49,6 +50,13 @@ struct SettingsScreen: View {
                 }
                 .accessibilityIdentifier("settings.account")
                 .listRowBackground(theme.panel)
+
+                Label(store.cloudStatus, systemImage: "icloud")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings.icloud")
+                    .listRowBackground(theme.panel)
             }
 
             Section {
@@ -111,6 +119,10 @@ struct SettingsScreen: View {
                     Image(systemName: "hand.raised").foregroundStyle(theme.accent)
                 }
                 .accessibilityIdentifier("settings.privacyPolicy")
+
+                Text("[Food Icon Pack Classic](https://foodiconpack.com) by Michael Bollin · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Icons resized and tinted for Ainsi.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+                    .listRowBackground(theme.panel)
             } header: {
                 Text("About")
             } footer: {
@@ -487,11 +499,12 @@ private struct FoodModelSettings: View {
                     if !model.isEmpty && !catalog.contains(model) {
                         Text("Your selected model is unavailable. Choose another model or Automatic.")
                     } else {
-                        Text("Automatic currently uses \(FoodAnalysisPreferences.modelName(automatic)). Higher reasoning effort can take longer.")
+                        Text("Automatic currently uses \(FoodAnalysisPreferences.modelName(automatic)) for photos. Higher reasoning effort can take longer.")
                     }
                 } else if catalog?.isEmpty == true {
                     Text("Your account has no models available for photo analysis.")
                 }
+                Text("These settings apply to meal analysis and corrections. “Fill missing nutrients” selects its own model and skips web search and additional instructions.")
             }
 
             Section {
@@ -517,7 +530,7 @@ private struct FoodModelSettings: View {
             } header: {
                 Text("Advanced")
             } footer: {
-                Text("Automatic uses search when needed, including for recognised menus and branded products. Always searches for every analysis.")
+                Text("Automatic searches when needed, including for menus and branded products. Always requests a search for each meal analysis or correction.")
             }
         }
         .foregroundStyle(theme.ink)

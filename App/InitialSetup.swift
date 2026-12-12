@@ -6,6 +6,7 @@ struct InitialSetupScreen: View {
 
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var health: HealthService
+    @EnvironmentObject private var store: Diary
     @ObservedObject private var auth = Auth.shared
     @State private var connection: Connection?
 
@@ -31,7 +32,7 @@ struct InitialSetupScreen: View {
                     Text("Set up Ainsi")
                         .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
-                    Text("Choose what to connect. You can also do this later in Settings.")
+                    Text("Connections are optional. You can log food manually and connect later in Settings.")
                         .foregroundStyle(theme.muted)
                 }
 
@@ -43,7 +44,7 @@ struct InitialSetupScreen: View {
                 if health.available {
                     connectionCard("Apple Health", icon: "heart",
                                    detail: "Import weight and nutrition and choose what to share with Apple Health.",
-                                   action: "Configure Apple Health",
+                                   action: store.healthSettings.enabled ? "Manage Apple Health" : "Configure Apple Health",
                                    identifier: "onboarding.health", destination: .health)
                 }
             }

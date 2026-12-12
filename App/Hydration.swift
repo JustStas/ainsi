@@ -77,6 +77,11 @@ private func volume(_ ml: Double) -> String {
 }
 
 struct FluidProgress {
+    enum Bar: Equatable {
+        case consumed(water: Double, other: Double)
+        case remaining(Double)
+    }
+
     static let defaultGoal = 2000
     let water: Double
     let fluids: Double
@@ -88,12 +93,19 @@ struct FluidProgress {
     private var scale: Double { max(1, Double(goal), fluids) }
     var waterFraction: Double { water / scale }
     var otherFraction: Double { other / scale }
+
+    func bar(showRemaining: Bool) -> Bar? {
+        guard goal > 0 else { return nil }
+        if showRemaining { return .remaining(remaining / Double(goal)) }
+        return .consumed(water: waterFraction, other: otherFraction)
+    }
 }
 
 struct HydrationRow: View {
     let day: String
     let progress: FluidProgress
     let showRemaining: Bool
+    var onLoggedDay: ((String) -> Void)? = nil
     @Environment(\.ainsiTheme) private var theme
     @State private var openedDay: String?
 
@@ -116,15 +128,22 @@ struct HydrationRow: View {
                     }
                     VStack(alignment: .leading, spacing: 4) { title; value(caption) }
                 }
-                GeometryReader { proxy in
-                    HStack(spacing: 0) {
-                        waterColor.frame(width: proxy.size.width * progress.waterFraction)
-                        otherColor.frame(width: proxy.size.width * progress.otherFraction)
+                if let bar = progress.bar(showRemaining: showRemaining) {
+                    GeometryReader { proxy in
+                        switch bar {
+                        case .consumed(let water, let other):
+                            HStack(spacing: 0) {
+                                waterColor.frame(width: proxy.size.width * water)
+                                otherColor.frame(width: proxy.size.width * other)
+                            }
+                        case .remaining(let fraction):
+                            theme.lime.frame(width: proxy.size.width * fraction)
+                        }
                     }
+                    .frame(height: 8)
+                    .background(theme.heroInk.opacity(0.12))
+                    .clipShape(Capsule())
                 }
-                .frame(height: 8)
-                .background(theme.heroInk.opacity(0.12))
-                .clipShape(Capsule())
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
                         legend("Water", progress.water, waterColor)
@@ -146,7 +165,7 @@ struct HydrationRow: View {
         .accessibilityValue(remaining ? caption : "")
         .accessibilityHint("Log water or change your daily fluid goal.")
         .sheet(isPresented: Binding(get: { openedDay != nil }, set: { if !$0 { openedDay = nil } })) {
-            if let openedDay { WaterSheet(day: openedDay) }
+            if let openedDay { WaterSheet(day: openedDay, onLoggedDay: onLoggedDay) }
         }
     }
 
@@ -167,7 +186,9 @@ struct HydrationRow: View {
 }
 
 struct WaterSheet: View {
-    let day: String
+    @State private var day: String
+    @State private var pickingDay = false
+    let onLoggedDay: ((String) -> Void)?
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ainsiTheme) private var theme
@@ -180,8 +201,9 @@ struct WaterSheet: View {
     @State private var failed = false
     @FocusState private var focused: Bool
 
-    init(day: String, entry: WaterEntry? = nil) {
-        self.day = day
+    init(day: String, entry: WaterEntry? = nil, onLoggedDay: ((String) -> Void)? = nil) {
+        _day = State(initialValue: day)
+        self.onLoggedDay = onLoggedDay
         _editing = State(initialValue: entry?.id)
         _input = State(initialValue: entry.map { String($0.ml) } ?? "")
     }
@@ -196,8 +218,7 @@ struct WaterSheet: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 18) {
-                        Text(Day.date(day), format: .dateTime.weekday(.wide).day().month(.wide).year())
-                            .font(.subheadline).foregroundStyle(theme.muted).id("water.top")
+                        dateField.id("water.top")
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             TextField("0", text: $input)
                                 .keyboardType(.numberPad).focused($focused)
@@ -215,7 +236,10 @@ struct WaterSheet: View {
                         Button {
                             guard let amount else { return }
                             if store.saveWater(ml: amount, day: day, id: editing) {
-                                if editing == nil { last = amount }
+                                if editing == nil {
+                                    last = amount
+                                    onLoggedDay?(day)
+                                }
                                 dismiss()
                             } else { failed = true }
                         } label: {
@@ -243,12 +267,40 @@ struct WaterSheet: View {
             .navigationTitle(editing == nil ? "Water" : "Edit water").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focused = false } }
+                if focused {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", systemImage: "keyboard.chevron.compact.down") { focused = false }
+                    }
+                }
             }
             .alert("Couldn’t update water", isPresented: $failed) { Button("OK") {} }
+            .sheet(isPresented: $pickingDay) {
+                JournalCalendarPicker(date: Binding(get: { Day.date(day) }, set: { day = Day.key($0) }),
+                                      today: Day.calendar.startOfDay(for: .now), identifier: "water.calendar",
+                                      onClose: { pickingDay = false })
+            }
         }
-        .presentationDetents([.height(editing == nil ? 480 : 390), .large]).presentationDragIndicator(.visible)
+        .presentationDetents([.height(editing == nil ? 510 : 390), .large]).presentationDragIndicator(.visible)
         .onAppear { if input.isEmpty { input = String(last) } }
+    }
+
+    @ViewBuilder private var dateField: some View {
+        let date = Day.date(day).formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(journalLocale))
+        if editing == nil {
+            Button {
+                focused = false
+                pickingDay = true
+            } label: {
+                Label(date, systemImage: "calendar")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(theme.accent)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Logging for " + date)
+            .accessibilityIdentifier("water.date")
+        } else {
+            Text(date).font(.subheadline).foregroundStyle(theme.muted)
+        }
     }
 
     private var presets: some View {

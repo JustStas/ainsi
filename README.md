@@ -4,15 +4,23 @@ Ainsi is a food and weight diary for iPhone, built with SwiftUI. Version **0.1**
 
 You can log meals, water and weight manually while offline. The app shows your weight history, daily targets, and diet quality. It also includes a Lock Screen widget.
 
-Tap **Add → Water** for a glass or bottle, or enter any amount in mL. Each quick entry has its own row in Diary. Tap a row to change the volume, or swipe left to delete it. Tap **Fluids** in Overview or Diary to see totals or set an optional daily goal on this device. Quick water entries leave the food log and fasting status unchanged.
+Tap **Add → Food** to describe a meal, use the camera, choose photos, scan a barcode or enter nutrition manually. Tap the date at the top to choose another day. The **Recent** and **Favorites** lists let you tap a food to change the portion or tap **+** to log its saved portion immediately. Use **Undo** to reverse a quick addition. The search button opens the full list with multiple selection.
 
-**Fluids** includes plain **Water**. A 250 mL glass of water adds 250 mL to both readings. A 200 mL tea adds only to Fluids. Review drink estimates in **More nutrients** before saving. Soup, sauces and moisture in food do not count. Older meals have no drink totals until you enter them. Update all devices before syncing quick water entries through iCloud.
+Food icons use the colors of the macro goals in Overview. The color shows which daily goal the portion contributes the largest percentage to. Plain water is blue. Other icons are coffee brown if all the portion’s macros round to zero grams or no positive contribution can be compared with a known goal. A long food name is shortened in lists. Open the entry to see and edit the original name.
 
-When you open Ainsi after 04:00 local time, it may ask you to review yesterday if the calories logged were below half the average for the seven days before it. The average uses days with known calorie totals, including fasting days at 0 kcal. You can confirm the diary is complete or mark yesterday as incomplete or fasting. In Overview, the menu beside the calorie total lets you change the selected day’s status.
+In **Add → Food → Barcode**, tap the flashlight in the top-right corner of the camera preview to light up a code. The light turns off when scanning stops, including when you type the code instead.
 
-Tap **Protein**, **Fat**, **Carbs** or **Fibre** in Overview to see how much each meal contributed on the selected day. In Diet quality, tap a nutrient to see meals with a positive amount, grouped by date with the latest day first.
+In **Diary**, swipe right on the **Food log** heading or the space around entries to open the previous day. Swipe left to move forward one day, up to today. The date strip and log move together, whether you drag the dates or the log. Swipe directly on an entry to use its row actions.
 
-Open **More nutrients** in a meal to review or edit its nutrition. Overview and Diet quality use the same saved values, including for older meals. Entered and published amounts take priority over estimates. A ≥ sign marks a partial total. When only free sugars are available, they provide a lower bound for total sugars.
+Tap **Add → Water** for a glass or bottle, or enter any amount in mL. Diary shows water alongside food in the order you logged them. Changing a portion or volume keeps its place. Tap a row to change the volume, or swipe left to delete it. Tap **Fluids** in Overview to see totals or set an optional daily goal on this device. Quick water entries leave the food log and fasting status unchanged. You can change the date before saving. Selecting a day on the Diet quality chart sets the date for both **Add → Food** and **Add → Water**.
+
+**Fluids** includes plain **Water**. A 250 mL glass of water adds 250 mL to both readings. A 200 mL tea adds only to Fluids. In manual entry, enter the serving volume and select **Count towards fluids** to count it towards Fluids. A zero-calorie entry explicitly marked as plain water also preserves fasting and imported nutrition totals. Review drink estimates in **More nutrients** before saving. Soup, sauces and moisture in food do not count. Older meals have no drink totals until you enter them. Update all devices before syncing quick water entries through iCloud.
+
+When you open Ainsi after 04:00 local time, it may ask you to review yesterday if the calories logged were below half the average for the seven days before it. The average uses days with known calorie totals, including fasting days at 0 kcal. You can open yesterday, answer later, or mark the day as incomplete or fasting. Only days with food entries can be confirmed as complete. In Overview, the menu beside the calorie total lets you change the selected day’s status.
+
+Tap **Protein**, **Fat**, **Carbs** or **Fibre** in Overview to see how much each meal contributed on the selected day. In Diet quality, tap a nutrient to review meals grouped by date. A day below target remains available for review even when every contribution was zero.
+
+Open **More nutrients** in a meal to review or edit its nutrition. Enter all values for the selected quantity. If you choose half a serving first, enter the calories and nutrients for that half. Overview and Diet quality use the same saved values, including for older meals. Entered and published amounts take priority over estimates. A ≥ sign marks a partial total. When only free sugars are available, they provide a lower bound for total sugars.
 
 In **Settings → Theme**, choose from seven pairs of backgrounds and select **System**, **Light**, or **Dark**. By default, Ainsi follows your iOS appearance and uses Linen in light mode and Charcoal in dark mode. The accent colors and app icon change together with the selected style (Classic, Garden, Coast, or Bloom). Tap the checkmark to apply your selection. Going back without confirming discards the preview.
 
@@ -29,7 +37,7 @@ To run Ainsi on your own iPhone, select your development team under **Signing & 
 Read the [Ainsi Privacy Policy](PRIVACY.md).
 
 - The diary is stored on your device. iCloud sync uses a private CloudKit database. Photos are excluded from iCloud sync.
-- You can enable Apple Health integration in Settings. Reading and writing Health data require separate permissions.
+- You can enable Apple Health integration in Settings. Reading and writing Health data require separate permissions. If several apps supply nutrition data, choose one source. Before a new meal replaces an imported daily total in Ainsi or ends a fast, you can review the change and cancel.
 - Meal analysis sends the description and any selected photos to OpenAI. It requires a ChatGPT sign-in and counts toward your account’s usage limits. Review the estimates before saving.
 - In **Settings → Food analysis → Model settings**, Automatic prefers GPT‑6.1 Terra when your account offers it. You can select an available photo-capable model, set its reasoning effort and choose when to use web search. Additional instructions are stored on this device and sent with meal analyses and corrections. Notes for the current meal take priority.
 - The barcode scanner looks up products in [Open Food Facts](https://world.openfoodfacts.org/). Contributors provide the data under the [Open Database License (ODbL)](https://world.openfoodfacts.org/terms-of-use). If you connect ChatGPT, Ainsi can send product descriptions and ingredients to OpenAI to estimate missing nutrition values.
@@ -41,5 +49,7 @@ Select a simulator in Xcode and press **⌘U**. Unit tests are in [Tests](Tests)
 ## License
 
 The app’s source code is available under the [MIT License](LICENSE).
+
+[Food Icon Pack Classic](https://foodiconpack.com) by Michael Bollin is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Ainsi uses [the original artwork](https://github.com/michaelbollin/food-icons/tree/6ac3ac63cc44fb8ed5b9fa5936a381f214092583/classic) as monochrome templates with its own size, tint and background. See [artwork attribution and license](App/FoodIconPack-LICENSE.txt).
 
 Invertocat is the GitHub logo and is used to link to the repository under the [GitHub logo guidelines](https://brand.github.com/foundations/logo).

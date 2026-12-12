@@ -1,7 +1,57 @@
 import SwiftUI
 import Charts
 
+typealias MinimizeFoodCorrection = (Food, String, CaptureWork) -> Void
+typealias TakeFoodCorrection = (UUID) -> (food: Food, day: String, work: CaptureWork)?
+
+private enum TakeFoodCorrectionKey: EnvironmentKey {
+    static let defaultValue: TakeFoodCorrection = { _ in nil }
+}
+
+extension EnvironmentValues {
+    var takeFoodCorrection: TakeFoodCorrection {
+        get { self[TakeFoodCorrectionKey.self] }
+        set { self[TakeFoodCorrectionKey.self] = newValue }
+    }
+}
+
+// A correction may already be running in another tab. Reuse its original
+// entry as well as its work so Capture can detect intervening edits.
+private struct MealEdit: Identifiable {
+    let food: Food
+    let day: String
+    let work: CaptureWork?
+    var id: UUID { food.id }
+
+    init(_ entry: QualityFocus.Entry, taking take: TakeFoodCorrection) {
+        let pending = take(entry.food.id)
+        food = pending?.food ?? entry.food
+        day = pending?.day ?? entry.day
+        work = pending?.work
+    }
+
+    @MainActor func editor(onMinimize: MinimizeFoodCorrection?, close: @escaping () -> Void) -> Capture {
+        Capture(day: day, manual: true, editing: food, resumedWork: work,
+                onMinimize: onMinimize.map { minimize in
+                    { work in
+                        minimize(food, day, work)
+                        close()
+                    }
+                })
+    }
+}
+
 extension QualityRow {
+    func coverage(in window: Int) -> String {
+        let days = "\(daysWithData) of \(window) days with data"
+        if metric.weekly && partial && value != nil {
+            let weeks = window / 7
+            let period = window.isMultiple(of: 7) ? (weeks == 1 ? "1 week" : "\(weeks) weeks") : "\(window) days"
+            return "Lower bound over \(period) · " + days
+        }
+        return metric == .saturated || metric == .processedEnergy ? days + " · Share of total energy" : days
+    }
+
     func colour(in theme: Theme) -> Color {
         switch status {
         case .met, .within: theme.positive
@@ -74,16 +124,26 @@ struct QualityFoodDetails: View {
 
 struct QualityScreen: View {
     @Environment(\.ainsiTheme) private var theme
+    @Environment(\.takeFoodCorrection) private var takeCorrection
     @EnvironmentObject private var store: Diary
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var scoreSize = 46
     let today: Date
     let onAdd: () -> Void
+    @Binding var selectedDate: Date?
+    let onMinimize: MinimizeFoodCorrection?
     @State private var length = 7
     @State private var showGuide = false
-    @State private var selection: Date?
-    @State private var editing: QualityFocus.Entry?
+    @State private var editing: MealEdit?
     @State private var detail: Detail?
+
+    init(today: Date, onAdd: @escaping () -> Void, selectedDate: Binding<Date?> = .constant(nil),
+         onMinimize: MinimizeFoodCorrection? = nil) {
+        self.today = today
+        self.onAdd = onAdd
+        _selectedDate = selectedDate
+        self.onMinimize = onMinimize
+    }
 
     private enum Detail: Identifiable {
         case missing, meals, metric(QualityMetric), affected(QualityMetric)
@@ -98,6 +158,10 @@ struct QualityScreen: View {
             if case .missing = self { return true }
             return false
         }
+        var affectedOnly: Bool {
+            if case .affected = self { return true }
+            return false
+        }
         var metric: QualityMetric? {
             switch self {
             case .metric(let metric), .affected(let metric): metric
@@ -106,7 +170,7 @@ struct QualityScreen: View {
         }
     }
 
-    private var days: [DayNutrition] {
+    private func days(in store: Diary) -> [DayNutrition] {
         (0..<length).reversed().compactMap { offset in
             guard let date = Day.calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
             let key = Day.key(date)
@@ -115,8 +179,8 @@ struct QualityScreen: View {
     }
 
     var body: some View {
-        let period = days
-        let focus = QualityFocus(days: period, selected: selection)
+        let period = days(in: store)
+        let focus = QualityFocus(days: period, selected: selectedDate)
         let report = focus.visible
         let subtitle = focus.selected.map { dateText($0.date) } ?? "Average per day with data"
         let energySubtitle = focus.selected == nil ? "Daily averages and shares of total energy" : subtitle
@@ -127,7 +191,6 @@ struct QualityScreen: View {
                     .mainTabHeader()
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("quality.period")
-                    .onChange(of: length) { _, _ in selection = nil }
                 scoreCard(focus, start: period.first?.date ?? today)
                 if let metric = focus.priority, let impact = report.contribution(metric) {
                     Button { detail = .affected(metric) } label: {
@@ -145,7 +208,11 @@ struct QualityScreen: View {
                 }
                 section("Daily balance", energySubtitle, QualityMetric.core, focus)
                 if focus.selected == nil {
-                    section("Weekly intake", "Average per week", [.fish, .oilyFish, .redMeat, .processedMeat, .alcohol, .plants], focus)
+                    let weekly: [QualityMetric] = [.fish, .oilyFish, .redMeat, .processedMeat, .alcohol, .plants]
+                    let note = weekly.contains { report.row($0).partial }
+                        ? "The weekly average covers the full period. Intake on missing days is unknown. Choose a period with complete data to compare."
+                        : "Average per week"
+                    section("Weekly intake", note, weekly, focus)
                 }
                 section("Vitamins & minerals", subtitle, [.calcium, .potassium, .iron, .magnesium, .vitaminD, .b12], focus)
                 section("Other foods & drinks", energySubtitle, [.grains, .nuts, .legumes, .juice, .sugaryDrinks, .caffeine, .processedEnergy], focus)
@@ -154,22 +221,27 @@ struct QualityScreen: View {
         }
         .scrollIndicators(.hidden, axes: .vertical)
         .mainTabPage()
+        .onChange(of: length) { _, _ in selectedDate = nil }
+        .onChange(of: today) { _, _ in selectedDate = nil }
+        .onChange(of: focus.period.points.map(\.date), initial: true) { _, dates in
+            if let selectedDate, !dates.contains(selectedDate) { self.selectedDate = nil }
+        }
         .navigationTitle("Diet quality").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button { showGuide = true } label: { Image(systemName: "info.circle") }
                 .accessibilityLabel("About diet quality").accessibilityIdentifier("quality.info")
         }
         .sheet(isPresented: $showGuide) { QualityGuide() }
-        .sheet(item: $editing) { entry in Capture(day: entry.day, manual: true, editing: entry.food) }
+        .sheet(item: $editing) { edit in
+            edit.editor(onMinimize: onMinimize) { editing = nil }
+        }
         .sheet(item: $detail) { active in
-            let current = QualityFocus(days: days, selected: selection)
-            let missing = active.onlyMissing
-            if case .affected(let metric) = active {
-                QualityMeals(title: active.id, metric: .quality(metric), entries: current.affectedEntries(metric),
-                             missing: false, affectedOnly: true)
-            } else {
-                QualityMeals(title: active.id, metric: active.metric.map(MealMetric.quality),
-                             entries: missing ? current.needingReview : current.entries, missing: missing)
+            QualityMeals(title: active.id, metric: active.metric.map(MealMetric.quality),
+                         missing: active.onlyMissing, affectedOnly: active.affectedOnly,
+                         onMinimize: onMinimize) { diary in
+                let current = QualityFocus(days: days(in: diary), selected: selectedDate)
+                if case .affected(let metric) = active { return current.affectedEntries(metric) }
+                return active.onlyMissing ? current.needingReview : current.entries
             }
         }
     }
@@ -243,7 +315,7 @@ struct QualityScreen: View {
             }
             if selected != nil {
                 CardPair(spacing: 0) {
-                    Button("Show average") { selection = nil }
+                    Button("Show average") { selectedDate = nil }
                         .frame(minHeight: 44).accessibilityIdentifier("quality.average")
                 } trailing: {
                     if !focus.entries.isEmpty {
@@ -255,7 +327,9 @@ struct QualityScreen: View {
             if !missing.isEmpty {
                 Text("Review a meal to enter missing values or choose Fill missing nutrients.").font(.subheadline)
                 Button(missing.count == 1 ? "Review 1 meal" : "Review \(missing.count) meals") {
-                    if missing.count == 1 { editing = missing.first } else { detail = .missing }
+                    if missing.count == 1, let entry = missing.first {
+                        editing = MealEdit(entry, taking: takeCorrection)
+                    } else { detail = .missing }
                 }
                 .font(.headline).foregroundStyle(theme.lime).frame(minHeight: 44)
                 .accessibilityIdentifier("quality.review")
@@ -296,7 +370,7 @@ struct QualityScreen: View {
                 let select: (CGFloat) -> Void = { x in
                     let offset = min(max(x - plot.minX, 0), plot.width)
                     guard let date = proxy.value(atX: offset, as: Date.self) else { return }
-                    selection = report.points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.date
+                    selectedDate = report.points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }?.date
                 }
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .onTapGesture { location in select(location.x) }
@@ -314,8 +388,8 @@ struct QualityScreen: View {
             guard last >= 0 else { return }
             let index = report.points.firstIndex { $0.date == selected }
             switch direction {
-            case .increment: selection = report.points[min(last, (index ?? -1) + 1)].date
-            case .decrement: selection = report.points[max(0, (index ?? (last + 1)) - 1)].date
+            case .increment: selectedDate = report.points[min(last, (index ?? -1) + 1)].date
+            case .decrement: selectedDate = report.points[max(0, (index ?? (last + 1)) - 1)].date
             @unknown default: break
             }
         }
@@ -353,9 +427,11 @@ struct QualityScreen: View {
                                 .background(statusColor.opacity(0.09), in: Capsule())
                         }
                         if focus.selected == nil {
-                            let basis = metric == .saturated || metric == .processedEnergy ? " · Share of total energy" : ""
-                            Text("\(row.daysWithData) of \(focus.visible.window) days with data\(basis)")
+                            Text(row.coverage(in: focus.visible.window))
                                 .font(.caption).foregroundStyle(theme.muted)
+                        }
+                        if row.isEstimatedZero {
+                            Text("Includes a zero from food analysis").font(.caption).foregroundStyle(theme.muted)
                         }
                         if let impact = focus.visible.contribution(metric) {
                             Text(impact.loss > 0 ? impact.summary(metric) : "20 / 20 points")
@@ -392,33 +468,36 @@ enum MealMetric {
         var id: String { day }
     }
 
-    func sections(_ entries: [QualityFocus.Entry], showStatus: Bool = false) -> [Group] {
+    func sections(_ entries: [QualityFocus.Entry], showStatus: Bool = false, includeZero: Bool = false) -> [Group] {
         let grouped = Dictionary(grouping: entries, by: \.day)
         return grouped.keys.sorted(by: >).compactMap { day in
             let meals = grouped[day] ?? []
-            let rows = meals.compactMap(contribution)
-            guard !rows.isEmpty else { return nil }
             // Keep every meal in the denominator for energy shares and daily caps.
             let foods = meals.map(\.food)
             let total: String
+            let showZeroMeals: Bool
             switch self {
             case .quality(let metric):
                 let daily = QualityReport.sum(metric, foods)
                 total = daily.amount + (showStatus ? " · " + daily.status.rawValue : "")
+                showZeroMeals = daily.value == 0 && (includeZero || (showStatus && daily.status == .low))
             case .macro(let metric):
                 let daily = foods.total(metric.field)
                 total = (daily.complete ? "" : "≥ ") + grams(daily.value)
+                showZeroMeals = false
             }
+            let rows = meals.compactMap { contribution($0, includeZero: showZeroMeals) }
+            guard !rows.isEmpty else { return nil }
             return Group(day: day, total: total, rows: rows)
         }
     }
 
-    private func contribution(_ entry: QualityFocus.Entry) -> Row? {
+    private func contribution(_ entry: QualityFocus.Entry, includeZero: Bool) -> Row? {
         let food = entry.food
         switch self {
         case .quality(let metric):
             let row = QualityReport.sum(metric, [food])
-            guard let value = row.value, value > 0 else { return nil }
+            guard let value = row.value, value > 0 || (includeZero && value == 0 && !row.partial) else { return nil }
             return Row(entry: entry, amount: row.amount, detail: metric.basis(for: food, value: row))
         case .macro(let metric):
             guard let reading = food.nutrients[metric.field] else { return nil }
@@ -437,36 +516,50 @@ enum MealMetric {
 struct QualityMeals: View {
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.takeFoodCorrection) private var takeCorrection
+    @EnvironmentObject private var store: Diary
     let title: String
     let metric: MealMetric?
-    let entries: [QualityFocus.Entry]
     let missing: Bool
     var affectedOnly = false
-    @State private var editing: QualityFocus.Entry?
+    let onMinimize: MinimizeFoodCorrection?
+    let entries: (Diary) -> [QualityFocus.Entry]
+    @State private var editing: MealEdit?
+    @State private var minimized = false
 
     var body: some View {
+        let current = entries(store)
         NavigationStack {
             List {
                 if let metric {
-                    contributions(metric)
-                } else if entries.isEmpty {
+                    contributions(metric, entries: current)
+                } else if current.isEmpty {
                     Text(missing ? "All meals reviewed" : "No meals in this period")
                 } else {
-                    ForEach(entries) { entry in meal(entry) }
+                    ForEach(current) { entry in meal(entry) }
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
-            .sheet(item: $editing) { entry in
-                Capture(day: entry.day, manual: true, editing: entry.food, onSaved: { dismiss() })
+            .sheet(item: $editing, onDismiss: {
+                // Only minimizing needs to reveal the shared resume banner.
+                if minimized { dismiss() }
+            }) { edit in
+                edit.editor(onMinimize: onMinimize) {
+                    minimized = true
+                    editing = nil
+                }
             }
         }
     }
 
-    @ViewBuilder private func contributions(_ metric: MealMetric) -> some View {
-        let groups = metric.sections(entries, showStatus: affectedOnly)
+    @ViewBuilder private func contributions(_ metric: MealMetric, entries: [QualityFocus.Entry]) -> some View {
+        let contributions = metric.sections(entries, showStatus: affectedOnly)
+        // When the whole measure is zero, show its sources instead of an empty list.
+        let groups = contributions.isEmpty && !affectedOnly ? metric.sections(entries, includeZero: true) : contributions
         if groups.isEmpty {
-            Text("No contributions recorded").foregroundStyle(.secondary)
+            Text(affectedOnly ? "No scored days lost points here." : "No contributions recorded")
+                .foregroundStyle(.secondary)
         } else {
             if case .quality(let quality) = metric {
                 if quality == .saturated || quality == .processedEnergy {
@@ -493,7 +586,7 @@ struct QualityMeals: View {
 
     @ViewBuilder private func meal(_ entry: QualityFocus.Entry, contribution: MealMetric.Row? = nil) -> some View {
         if entry.editable {
-            Button { editing = entry } label: {
+            Button { editing = MealEdit(entry, taking: takeCorrection) } label: {
                 HStack {
                     row(entry, contribution)
                     Spacer()

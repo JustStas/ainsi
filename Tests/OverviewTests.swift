@@ -107,6 +107,35 @@ final class EstimateDisplayTests: XCTestCase {
 }
 
 final class OverviewTests: XCTestCase {
+    func testDiaryColumnUsesTheConsumedMeasurementOnlyOnce() {
+        var meal = Food(name: "Wraps", portion: "2 large wraps with garlic and coriander dressing",
+                        multiplier: 0.25, servingCount: 2, gramsPerServing: 180)
+        XCTAssertEqual(meal.diaryQuantity, "90 g")
+        XCTAssertEqual(meal.portionDisplay, "0.5 servings")
+        meal.portionUnit = .hundredGrams
+        XCTAssertEqual(meal.diaryQuantity, "90 g")
+        let drink = Food(name: "Latte", multiplier: 0.5, servingCount: 2, millilitresPerServing: 160)
+        XCTAssertEqual(drink.diaryQuantity, "160 mL")
+        let legacy = Food(name: "Lasagna", portion: "Large with extra cheese", multiplier: 0.5)
+        XCTAssertEqual(legacy.diaryQuantity, "50%")
+        var percent = legacy
+        percent.portionUnit = .percent
+        XCTAssertEqual(percent.diaryQuantity, "50%")
+        XCTAssertEqual(Food(name: "Apple", portion: "1 medium").diaryQuantity, "1 medium")
+    }
+
+    func testFluidBarFollowsSelectedModeAndDisappearsWithoutAGoal() {
+        let progress = FluidProgress(water: 300, fluids: 500, goal: 2000)
+        XCTAssertEqual(progress.bar(showRemaining: false), .consumed(water: 0.15, other: 0.1))
+        XCTAssertEqual(progress.bar(showRemaining: true), .remaining(0.75))
+        let over = FluidProgress(water: 1800, fluids: 2400, goal: 2000)
+        XCTAssertEqual(over.bar(showRemaining: true), .remaining(0))
+        XCTAssertEqual(over.bar(showRemaining: false), .consumed(water: 0.75, other: 0.25))
+        let off = FluidProgress(water: 100, fluids: 100, goal: 0)
+        XCTAssertNil(off.bar(showRemaining: false))
+        XCTAssertNil(off.bar(showRemaining: true))
+    }
+
     func testFluidSegmentsUseGoalAndPreserveMixAboveGoalOrWhenOff() {
         let partial = FluidProgress(water: 500, fluids: 750, goal: FluidProgress.defaultGoal)
         XCTAssertEqual(partial.waterFraction, 0.25)
@@ -152,22 +181,49 @@ final class OverviewTests: XCTestCase {
         XCTAssertEqual(incomplete.overviewAmount(\.kcal, isToday: true), .partial(0))
     }
 
-    func testPreviewReplacesEditedFoodOrHealthTotalAndKeepsPartialDay() {
+    @MainActor func testPreviewReplacesEditedFoodOrHealthTotalAndKeepsPartialDay() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-01"
         let food = Food(kcal: 400)
         var half = food
         half.multiplier = 0.5
-        let day = DayNutrition(date: .now, foods: [food, Food(kcal: 100)])
-        XCTAssertEqual(day.afterSaving([half]).amount(\.kcal), .complete(300))
-        let health = DayNutrition(date: .now, foods: [Food(kcal: 2200, sourceType: "apple_health")])
-        XCTAssertEqual(health.afterSaving([half]).amount(\.kcal), .complete(200))
-        let incomplete = DayNutrition(date: .now, foods: [food], status: .incomplete)
-        XCTAssertEqual(incomplete.afterSaving([half]).amount(\.kcal), .partial(200))
-        let fast = DayNutrition(date: .now, foods: [], status: .fasting)
-        XCTAssertEqual(fast.afterSaving([half]).status, .recorded)
-        let retained = DayNutrition(date: .now, foods: [food], status: .fasting)
-        XCTAssertEqual(retained.afterSaving([half]).amount(\.kcal), .complete(0))
-        XCTAssertEqual(retained.afterSaving([half, Food(kcal: 20)]).amount(\.kcal), .complete(220))
+        diary.setLogStatus(.fasting, day: day)
+        XCTAssertEqual(diary.nutritionAfterSaving([half], day: day).status, .recorded)
+        diary.save([food], day: day)
+        diary.setLogStatus(.incomplete, day: day)
+        XCTAssertEqual(diary.nutritionAfterSaving([half], day: day).amount(\.kcal), .partial(200))
+        diary.setLogStatus(.fasting, day: day, overridingFood: true)
+        XCTAssertEqual(diary.nutritionAfterSaving([half], day: day).amount(\.kcal), .complete(0))
+        XCTAssertEqual(diary.nutritionAfterSaving([half, Food(kcal: 20)], day: day).amount(\.kcal), .complete(220))
+        diary.save([Food(kcal: 100)], day: day)
+        XCTAssertEqual(diary.nutritionAfterSaving([half], day: day).amount(\.kcal), .complete(300))
+        XCTAssertEqual(diary.dailyCalories[day], 500, "A preview must not change the diary")
     }
+
+    @MainActor func testWaterPreviewPreservesEmptyDayFastingAndImportedTotals() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-01"
+        let water = Food(name: "Still water", kcal: 0, quality: ["waterMl": 250, "fluidsMl": 250])
+        XCTAssertEqual(diary.nutritionAfterSaving([water], day: day).status, .unresolved)
+        diary.setLogStatus(.notLogged, day: day)
+        XCTAssertEqual(diary.nutritionAfterSaving([water], day: day).status, .notLogged)
+        diary.setLogStatus(.fasting, day: day)
+        XCTAssertEqual(diary.nutritionAfterSaving([water], day: day).amount(\.kcal), .complete(0))
+        diary.setHealthSettings(HealthSettings(enabled: true))
+        let imported = HealthSample(id: UUID(), metric: .energy, value: 1800, date: Day.date(day),
+                                    sourceID: "tracker", sourceName: "Test tracker")
+        diary.applyHealthSnapshot([imported], at: Day.date("2026-12-02"))
+        XCTAssertEqual(diary.nutritionAfterSaving([water], day: day).amount(\.kcal), .complete(1800))
+        let breakfast = Food(name: "Toast", kcal: 300, protein: 12)
+        let withMeal = diary.nutritionAfterSaving([water, breakfast], day: day)
+        XCTAssertEqual(withMeal.foods, [breakfast])
+        XCTAssertEqual(withMeal.amount(\.protein), .complete(12))
+    }
+
     func testBudgetDistinguishesRemainingOverAndUnknownIntake() {
         XCTAssertEqual(NutritionBudget(intake: .complete(800), target: 2200), .remaining(1400))
         XCTAssertEqual(NutritionBudget(intake: .complete(2400), target: 2200), .over(200))
@@ -268,6 +324,10 @@ final class OverviewTests: XCTestCase {
         XCTAssertEqual(week.amount(\.kcal).average, .complete(125))
         XCTAssertEqual(week.amount(\.protein).total, .complete(20))
         XCTAssertEqual(week.amount(\.protein).average, .complete(10))
+        XCTAssertEqual(week.elapsedDays, 4)
+        XCTAssertEqual(week.recordedDays, 2)
+        let historical = NutritionWeek(containing: Day.date("2026-11-30"), through: Day.date("2026-12-12")) { foods[$0] ?? [] }
+        XCTAssertEqual(historical.elapsedDays, 7)
     }
 
     func testOnlyUnresolvedEmptyDaysThroughTodayNeedADecision() {
@@ -625,7 +685,7 @@ extension ReviewSnapshotTests {
         let palette = AinsiTheme.emerald.palette
         for (width, size) in [(CGFloat(266), DynamicTypeSize.large), (312, .large), (345, .xxxLarge), (280, .accessibility5)] {
             func render(_ food: Food) throws -> CGImage {
-                let row = DiaryFoodRow(food: food, showsChevron: true)
+                let row = DiaryFoodRow(food: food)
                     .frame(width: width).padding(12).background(palette.panel)
                     .environment(\.ainsiTheme, palette).environment(\.colorScheme, .dark).dynamicTypeSize(size)
                 let renderer = ImageRenderer(content: row)
@@ -639,7 +699,21 @@ extension ReviewSnapshotTests {
             var short = meals[0]
             short.name = "Wrap"
             let compact = try render(short)
-            XCTAssertGreaterThan(long.height, compact.height)
+            // At default size two lines fit under the icon's 44 pt minimum.
+            // Extra words must truncate rather than growing a five-line row.
+            var veryLong = wrapped
+            veryLong.name = String(repeating: "Большой ролл с запечённой курицей, авокадо и томатами ", count: 5)
+            let russian = try render(veryLong)
+            XCTAssertEqual(russian.height, long.height, accuracy: 2)
+            if size == .large {
+                XCTAssertEqual(long.height, compact.height, accuracy: 2)
+                veryLong.restaurant = "Кафе с очень длинным названием и адресом филиала"
+                veryLong.portion = "2 рулета с зеленью и дополнительным чесночным соусом"
+                veryLong.servingCount = nil
+                let verbose = try render(veryLong)
+                // The one-line subtitle is the only extra vertical space allowed.
+                XCTAssertLessThanOrEqual(verbose.height - compact.height, 2 * 22)
+            }
             // A longer title may only change the height and the left column.
             // The calorie and serving text have the same horizontal positions.
             func rightColumn(_ image: CGImage) throws -> [Int] {
@@ -655,7 +729,7 @@ extension ReviewSnapshotTests {
             XCTAssertLessThan(zip(first, second).map { abs($0 - $1) }.reduce(0, +), first.reduce(0, +) / 5)
             let list = VStack(spacing: 0) {
                 ForEach(meals) { meal in
-                    DiaryFoodRow(food: meal, showsChevron: true).padding(.vertical, 12)
+                    DiaryFoodRow(food: meal).padding(.vertical, 12)
                     Divider()
                 }
             }.frame(width: width).padding(16).background(palette.panel)

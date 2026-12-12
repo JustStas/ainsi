@@ -60,6 +60,16 @@ struct Food: Codable, Identifiable, Equatable {
     var productIngredients: String?
     // Keep the original Codable key for saved diaries and synced entries.
     var fromRitmDevice: Bool?
+    // Optional for existing diaries and local additions. Never persist a day-dependent color.
+    var icon: String?
+
+    // Keep the saved entry editable. Only explicit plain water is hydration-only.
+    // A zero calorie drink or a portion measured in mL need not be water.
+    var isPlainWater: Bool {
+        guard kcal == 0, let water = nutrients[.waterMl]?.value, water.isFinite, water > 0,
+              (nutrients[.fluidsMl]?.value ?? 0) <= water else { return false }
+        return [protein, fat, carbs, fiber, sugars, saturatedFat].allSatisfy { ($0 ?? 0) == 0 }
+    }
 
     var sourceLink: URL? {
         guard let sourceURL, let url = URL(string: sourceURL), url.scheme?.lowercased() == "https",
@@ -165,24 +175,51 @@ enum Day {
 enum DayLogStatus: String, Codable {
     case recorded, incomplete, notLogged, fasting, unresolved
 
-    func afterSavingFood(addingNew: Bool) -> Self {
-        if self == .incomplete || (self == .fasting && !addingNew) { return self }
-        return .recorded
-    }
-
     fileprivate var isEmptyDayDecision: Bool { self == .notLogged || self == .fasting }
 }
 
 struct DayLogReview: Identifiable {
     enum Response {
-        case complete, incomplete, fasting
+        case complete, incomplete, fasting, open, later
     }
 
     let day: String
     let calories: Double
     let averageCalories: Double
+    let comparedDays: Int
     let hasFood: Bool
     var id: String { day }
+}
+
+struct FoodSaveWarning: Equatable {
+    let day: String
+    let replacesHealth: Bool
+    let awaitingSource: Bool
+    let endsFast: Bool
+    let before: NutrientAmount
+    let after: NutrientAmount
+
+    var title: String {
+        if endsFast { return "End fasting for this day?" }
+        return awaitingSource ? "Use only Ainsi entries?" : "Replace Apple Health total?"
+    }
+    var confirmTitle: String {
+        if endsFast { return "End fast and save" }
+        return awaitingSource ? "Save in Ainsi" : "Replace and save"
+    }
+    var message: String {
+        func total(_ value: NutrientAmount) -> String {
+            value == .unknown ? "unknown" : value.formatted(unit: "kcal")
+        }
+        var lines = ["The total in Ainsi for \(day) will change from \(total(before)) to \(total(after))."]
+        if awaitingSource {
+            lines.append("Several apps have nutrition data for this day. Choose a source in Apple Health settings to review it first. Saving now will give your Ainsi entries priority.")
+        } else if replacesHealth {
+            lines.append("Ainsi will use its own entries instead of the imported daily total to avoid counting meals twice.")
+        }
+        if endsFast { lines.append("All saved foods for this day will count again.") }
+        return lines.joined(separator: "\n\n")
+    }
 }
 
 struct WaterEntry: Codable, Identifiable, Equatable {
@@ -190,6 +227,18 @@ struct WaterEntry: Codable, Identifiable, Equatable {
     let id: UUID
     var ml: Int
     let loggedAt: Date?
+}
+
+enum JournalEntry: Identifiable, Equatable {
+    case food(Food)
+    case water(WaterEntry)
+
+    var id: String {
+        switch self {
+        case .food(let item): return "food." + item.id.uuidString
+        case .water(let item): return "water." + item.id.uuidString
+        }
+    }
 }
 
 @MainActor final class Diary: ObservableObject {
@@ -229,7 +278,7 @@ struct WaterEntry: Codable, Identifiable, Equatable {
                 health?.recordFood(item, day: day, decision: change)
             }
             // A remote-only day can carry the label on its actual Ainsi energy sample.
-            if local.isEmpty { health?.recordRemoteDecision(change, day: day) }
+            if local.allSatisfy(\.isPlainWater) { health?.recordRemoteDecision(change, day: day) }
         }
 
         mutating func applyDecision(_ change: HealthDayDecision, day: String) {
@@ -250,7 +299,8 @@ struct WaterEntry: Codable, Identifiable, Equatable {
                 guard status.isEmptyDayDecision, imports[day] != nil else { return true }
                 // Only an empty day that just acquired food loses its status.
                 // Refreshing an already populated day must preserve a confirmed fast.
-                return previous.meals[day]?.isEmpty == false || priorDevices[day]?.isEmpty == false || priorImports[day] != nil
+                return previous.meals[day]?.allSatisfy(\.isPlainWater) == false ||
+                    priorDevices[day]?.allSatisfy(\.isPlainWater) == false || priorImports[day] != nil
             }
             for day in existing.keys where remaining[day] == nil { setException(nil, day: day) }
         }
@@ -261,6 +311,7 @@ struct WaterEntry: Codable, Identifiable, Equatable {
     private struct HealthDays {
         let timeZone: TimeZone
         let nutrition: [String: HealthNutrition]
+        let pendingSourceDays: Set<String>
         let deviceMeals: [String: [Food]]
         let weights: [String: HealthSample]
     }
@@ -270,7 +321,12 @@ struct WaterEntry: Codable, Identifiable, Equatable {
         guard let health = state.health, health.displaysData else { return nil }
         let timeZone = Day.calendar.timeZone
         if let cachedHealthDays, cachedHealthDays.timeZone == timeZone { return cachedHealthDays }
-        let days = HealthDays(timeZone: timeZone, nutrition: health.nutritionByDay, deviceMeals: health.deviceMeals, weights: health.weightsByDay)
+        let sources = health.sources
+        let needsSource = health.settings.enabled && health.settings.readNutrition && sources.count > 1 &&
+            health.settings.resolvedNutritionSource(in: sources) == nil
+        let pending = needsSource ? Set(health.samples.filter { $0.metric != .weight }.map { Day.key($0.date) }) : []
+        let days = HealthDays(timeZone: timeZone, nutrition: health.nutritionByDay, pendingSourceDays: pending,
+                              deviceMeals: health.deviceMeals, weights: health.weightsByDay)
         cachedHealthDays = days
         return days
     }
@@ -278,30 +334,52 @@ struct WaterEntry: Codable, Identifiable, Equatable {
     private let url: URL
     private let widgetPublisher: ((AinsiDaySnapshot) -> Void)?
     @Published private(set) var readFailed = false
-    private enum Deletion {
+    private enum UndoableChange {
+        case quickAdd(Food, day: String, decision: HealthDayDecision?, previousStatus: DayLogStatus?, priorIDs: [UUID])
         case entry(Food, day: String, index: Int, decision: HealthDayDecision?, status: DayLogStatus?)
         case draft(CaptureDraftRemoval)
+
+        var title: String {
+            switch self {
+            case .entry: return "Entry deleted"
+            case .draft: return "Draft deleted"
+            case .quickAdd: return "Added to diary"
+            }
+        }
     }
 
-    @Published private var deletion: Deletion?
+    // Each operation needs its own announcement and timer, even for the same food.
+    @Published private(set) var deletionNotice: (id: UUID, title: String)?
+    private var deletion: UndoableChange? {
+        didSet { deletionNotice = deletion.map { (UUID(), $0.title) } }
+    }
 
     var deletedEntry: Food? {
         if case .entry(let food, _, _, _, _) = deletion { return food }
         return nil
     }
 
-    var deletionNotice: (id: UUID, title: String)? {
+    private func invalidateStaleUndo() {
         switch deletion {
-        case .entry(let food, _, _, _, _): return (food.id, "Entry deleted")
-        case .draft(let removal): return (removal.id, "Draft deleted")
-        case nil: return nil
+        case .quickAdd(let item, let day, _, _, _):
+            if state.meals[day]?.contains(item) != true { deletion = nil }
+        case .entry(let item, _, _, _, _):
+            if state.meals.values.contains(where: { $0.contains(where: { $0.id == item.id }) }) { deletion = nil }
+        case .draft, nil: break
         }
     }
 
+    // Recent foods respond to both local saves and incoming edits. Refreshing
+    // this list shouldn't trigger an otherwise unrelated Health synchronization.
+    private(set) var mealRevision: UInt64 = 0
     private var stateRevision: UInt64 = 0
     @Published private var state = State() {
         didSet {
             stateRevision &+= 1
+            if state.meals != oldValue.meals {
+                mealRevision &+= 1
+                if deletion != nil { invalidateStaleUndo() }
+            }
             if state.health?.settings != oldValue.health?.settings || state.health?.samples != oldValue.health?.samples ||
                 state.health?.deviceSamples != oldValue.health?.deviceSamples {
                 cachedHealthDays = nil
@@ -349,6 +427,11 @@ struct WaterEntry: Codable, Identifiable, Equatable {
     var hasHealthConfiguration: Bool { state.health != nil }
     var healthSettings: HealthSettings { state.health?.settings ?? HealthSettings() }
     var healthSources: [HealthSource] { state.health?.sources ?? [] }
+    var needsHealthNutritionSource: Bool { healthDays?.pendingSourceDays.isEmpty == false }
+
+    private func awaitingSource(_ day: String) -> Bool {
+        healthDays?.pendingSourceDays.contains(day) == true && !hasFood(day)
+    }
     var healthSamples: [HealthSample] { state.health?.samples ?? [] }
     var healthPendingWrites: [HealthWrite] {
         state.health?.pending.values.sorted { $0.version < $1.version } ?? []
@@ -369,7 +452,7 @@ struct WaterEntry: Codable, Identifiable, Equatable {
     }
 
     private func knownCalories(on day: String) -> Double? {
-        let local = foods(day)
+        let local = foods(day).filter { !$0.isPlainWater }
         let imported = healthDays?.nutrition[day]
         switch state.logStatus(day, hasFood: !local.isEmpty || imported != nil) {
         case .fasting:
@@ -391,6 +474,20 @@ struct WaterEntry: Codable, Identifiable, Equatable {
 
     func waterEntries(day: String) -> [WaterEntry] {
         state.water?[day] ?? []
+    }
+
+    // Merge only for display. Water never becomes a meal or contributes to day status.
+    func journalEntries(day: String, foods: [Food]) -> [JournalEntry] {
+        let meals = foods.map { food -> (JournalEntry, Date) in
+            let entry = JournalEntry.food(food)
+            // Health summaries have no individual logging time. Keep them after local entries.
+            if food.sourceType == "apple_health" { return (entry, .distantFuture) }
+            let stamp = state.cloud?.versions[entry.id]
+            return (entry, stamp?.loggedAt ?? stamp?.time ?? .distantPast)
+        }
+        let water = waterEntries(day: day).map { (JournalEntry.water($0), $0.loggedAt ?? .distantPast) }
+        // Swift's stable sort preserves the saved order within a meal and for legacy rows.
+        return (meals + water).sorted { $0.1 < $1.1 }.map(\.0)
     }
 
     func hydration(day: String) -> (water: Double, fluids: Double) {
@@ -457,12 +554,16 @@ struct WaterEntry: Codable, Identifiable, Equatable {
     }
 
     func effectiveFoods(_ day: String) -> [Food] {
-        let local = foods(day)
-        if !local.isEmpty { return local }
-        return healthFood(day).map { [$0] } ?? []
+        effectiveFoods(day, local: state.meals[day] ?? [])
+    }
+
+    private func effectiveFoods(_ day: String, local: [Food]) -> [Food] {
+        let meals = (local + (healthDays?.deviceMeals[day] ?? [])).filter { !$0.isPlainWater }
+        if !meals.isEmpty { return meals }
+        return healthDays?.nutrition[day].map { [$0.food] } ?? []
     }
     func healthFood(_ day: String) -> Food? {
-        guard foods(day).isEmpty else { return nil }
+        guard foods(day).allSatisfy(\.isPlainWater) else { return nil }
         return healthDays?.nutrition[day]?.food
     }
     func healthWeightSource(_ day: String) -> String? {
@@ -472,7 +573,7 @@ struct WaterEntry: Codable, Identifiable, Equatable {
     func isHealthWeight(_ day: String) -> Bool { healthWeightSource(day) != nil }
 
     private func hasFood(_ day: String) -> Bool {
-        !foods(day).isEmpty || healthDays?.nutrition[day] != nil
+        foods(day).contains { !$0.isPlainWater } || healthDays?.nutrition[day] != nil
     }
 
     func logStatus(_ day: String) -> DayLogStatus { state.logStatus(day, hasFood: hasFood(day)) }
@@ -489,6 +590,7 @@ struct WaterEntry: Codable, Identifiable, Equatable {
         let calories: Double
         switch status {
         case .unresolved:
+            guard !awaitingSource(day) else { return nil }
             calories = 0
         case .recorded:
             guard let total = knownCalories(on: day), total.isFinite, total >= 0 else { return nil }
@@ -505,15 +607,19 @@ struct WaterEntry: Codable, Identifiable, Equatable {
         guard !previousTotals.isEmpty else { return nil }
         let average = previousTotals.reduce(0, +) / Double(previousTotals.count)
         guard average.isFinite, calories < average / 2 else { return nil }
-        return DayLogReview(day: day, calories: calories, averageCalories: average, hasFood: status == .recorded)
+        return DayLogReview(day: day, calories: calories, averageCalories: average,
+                            comparedDays: previousTotals.count, hasFood: status == .recorded)
     }
 
     func resolveDayLogReview(_ review: DayLogReview, with response: DayLogReview.Response, at now: Date) {
         // Health or iCloud can update yesterday while the review is visible.
-        guard let current = previousDayLogReview(at: now), current.day == review.day else { return }
+        guard response != .open && response != .later,
+              let current = previousDayLogReview(at: now), current.day == review.day else { return }
+        if response == .complete && !current.hasFood { return }
+        if response != .incomplete && (current.hasFood != review.hasFood || current.calories != review.calories) { return }
         update {
             switch response {
-            case .complete:
+            case .complete, .open, .later:
                 break
             case .incomplete:
                 $0.setException(current.hasFood ? .incomplete : .notLogged, day: current.day)
@@ -524,9 +630,15 @@ struct WaterEntry: Codable, Identifiable, Equatable {
         }
     }
 
+    func nutrition(on date: Date) -> DayNutrition {
+        let day = Day.key(date)
+        return DayNutrition(date: date, foods: effectiveFoods(day), status: logStatus(day),
+                            awaitingSource: awaitingSource(day))
+    }
+
     func widgetSnapshot(for date: Date) -> AinsiDaySnapshot {
         let day = Day.key(date)
-        let nutrition = DayNutrition(date: date, foods: effectiveFoods(day), status: logStatus(day))
+        let nutrition = nutrition(on: date)
         let kcal = nutrition.overviewAmount(\.kcal, isToday: true)
         let protein = nutrition.overviewAmount(\.protein, isToday: true)
         let fat = nutrition.overviewAmount(\.fat, isToday: true)
@@ -642,6 +754,44 @@ struct WaterEntry: Codable, Identifiable, Equatable {
         try path.setResourceValues(values)
     }
 
+    // Preview and persistence use the same merge. No writes or day-label
+    // revisions should happen while the user is still editing a portion.
+    private func mealUpdate(_ items: [Food], day: String) -> (entries: [Food], clearsStatus: Bool) {
+        var entries = state.meals[day] ?? []
+        var addsFood = false
+        for item in items {
+            if let index = entries.firstIndex(where: { $0.id == item.id }) {
+                if entries[index].isPlainWater && !item.isPlainWater { addsFood = true }
+                entries[index] = item
+            } else {
+                if !item.isPlainWater { addsFood = true }
+                entries.append(item)
+            }
+        }
+        return (entries, addsFood && state.dayExceptions?[day]?.isEmptyDayDecision == true)
+    }
+
+    func nutritionAfterSaving(_ items: [Food], day: String) -> DayNutrition {
+        let change = mealUpdate(items, day: day)
+        let meals = effectiveFoods(day, local: change.entries)
+        let status = change.clearsStatus ? .recorded : state.logStatus(day, hasFood: !meals.isEmpty)
+        return DayNutrition(date: Day.date(day), foods: meals, status: status)
+    }
+
+    func foodSaveWarning(for items: [Food], day: String) -> FoodSaveWarning? {
+        guard items.contains(where: { !$0.isPlainWater }) else { return nil }
+        let status = logStatus(day)
+        let imported = healthFood(day) != nil
+        let pending = awaitingSource(day)
+        guard imported || pending || status == .fasting else { return nil }
+        let after = nutritionAfterSaving(items, day: day)
+        let endsFast = status == .fasting && after.status != .fasting
+        guard imported || pending || endsFast else { return nil }
+        let before = DayNutrition(date: after.date, foods: effectiveFoods(day), status: status)
+        return FoodSaveWarning(day: day, replacesHealth: imported, awaitingSource: pending, endsFast: endsFast,
+                               before: before.amount(\.kcal), after: after.amount(\.kcal))
+    }
+
     @discardableResult
     func save(_ items: [Food], day: String, movingFrom source: String? = nil) -> Bool {
         guard !items.isEmpty else { return false }
@@ -653,28 +803,33 @@ struct WaterEntry: Codable, Identifiable, Equatable {
                 return false
             }
         }
+        let change = mealUpdate(items, day: day)
         return update { next in
             if let source, source != day {
                 next.meals[source]?.removeAll { $0.id == items[0].id }
             }
-            var entries = next.meals[day] ?? []
-            let previousCount = entries.count
-            for item in items {
-                if let i = entries.firstIndex(where: { $0.id == item.id }) { entries[i] = item }
-                else { entries.append(item) }
-            }
-            next.meals[day] = entries
-            if let decision = next.dayExceptions?[day], decision.isEmptyDayDecision,
-               decision.afterSavingFood(addingNew: entries.count > previousCount) == .recorded {
-                next.setException(nil, day: day)
-            }
+            next.meals[day] = change.entries
+            if change.clearsStatus { next.setException(nil, day: day) }
             for item in items { next.health?.recordFood(item, day: day, decision: next.dayDecisions?[day]) }
         }
     }
+
+    // The caller checks foodSaveWarning before committing the repeat.
+    func quickAdd(_ source: Food, day: String) -> Bool {
+        let item = RecentFoods.repeatFood(source)
+        let previous = state.dayExceptions?[day]
+        let priorIDs = (state.meals[day] ?? []).map(\.id)
+        guard save([item], day: day) else { return false }
+        forgetDeletion()
+        deletion = .quickAdd(item, day: day, decision: state.dayDecisions?[day],
+                             previousStatus: previous, priorIDs: priorIDs)
+        return true
+    }
+
     func delete(_ item: Food, day: String) {
         guard let entries = state.meals[day], let index = entries.firstIndex(where: { $0.id == item.id }) else { return }
         let saved = entries[index]
-        let previous = Deletion.entry(saved, day: day, index: index, decision: state.dayDecisions?[day],
+        let previous = UndoableChange.entry(saved, day: day, index: index, decision: state.dayDecisions?[day],
                                       status: state.dayExceptions?[day])
         guard update({ next in
             next.meals[day]?.remove(at: index)
@@ -703,11 +858,27 @@ struct WaterEntry: Codable, Identifiable, Equatable {
     }
 
     func forgetDeletion() {
+        guard deletion != nil else { return }
         if case .draft(let removal) = deletion { try? captureDraftStore.finishMealRemoval(removal) }
         deletion = nil
     }
 
     func undoDeletion() {
+        if case .quickAdd(let item, let day, let decision, let status, let priorIDs) = deletion {
+            // Never remove the user's newer edits, including a moved or synced entry.
+            guard let index = state.meals[day]?.firstIndex(of: item) else {
+                forgetDeletion()
+                return
+            }
+            if update({ next in
+                next.meals[day]?.remove(at: index)
+                next.health?.recordFood(item, day: day, deleted: true)
+                if next.dayDecisions?[day] == decision, next.meals[day]?.map(\.id) == priorIDs {
+                    next.setException(status, day: day)
+                }
+            }) { forgetDeletion() }
+            return
+        }
         if case .draft(let removal) = deletion {
             do {
                 try captureDraftStore.undoMealRemoval(removal)
@@ -1028,7 +1199,7 @@ struct WaterEntry: Codable, Identifiable, Equatable {
                 next.applyDecision(change, day: meal.day)
             }
             next.health = health
-            for day in health.deviceMeals.keys where priorDays[day] == nil && next.meals[day]?.isEmpty != false && !labelled.contains(day) {
+            for day in health.deviceMeals.keys where priorDays[day] == nil && next.meals[day]?.allSatisfy(\.isPlainWater) != false && !labelled.contains(day) {
                 if next.dayExceptions?[day]?.isEmptyDayDecision == true { next.setException(nil, day: day) }
             }
         }

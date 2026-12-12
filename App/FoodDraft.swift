@@ -36,6 +36,20 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         }
     }
 
+    enum AdditionalNutrient: Equatable {
+        case sugars, saturatedFat, salt, sodium, quality(MealSchema.QualityKey)
+
+        var id: String {
+            switch self {
+            case .sugars: "sugars"
+            case .saturatedFat: "saturatedFat"
+            case .salt: "salt"
+            case .sodium: "sodium"
+            case .quality(let key): key.rawValue
+            }
+        }
+    }
+
     let original: Food
     var id: UUID { original.id }
     // A non-nil flag keeps order controls visible even after removing rows.
@@ -61,6 +75,29 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     private var saturatedFatEdit: String?
     private var qualityEdits: [String: String]?
     private var discardIngredients: Bool?
+    private var drinkUsesServingVolume: Bool?
+
+    // A volume alone can describe soup or sauce. Only link it to fluids by
+    // explicit choice, and never replace an existing manual or estimated drink.
+    var canUseServingVolumeForDrink: Bool {
+        countAsDrink || (original.sourceType == "manual" && servingVolume != nil &&
+            (additionalValue(.quality(.fluidsMl)) ?? 0) == 0 &&
+            (additionalValue(.quality(.waterMl)) ?? 0) == 0 &&
+            self[quality: .fluidsMl].isEmpty && self[quality: .waterMl].isEmpty)
+    }
+
+    var countAsDrink: Bool {
+        get { drinkUsesServingVolume == true }
+        set {
+            // Enrichment may already have copied this linked volume into
+            // the new baseline while the editor was open.
+            if countAsDrink && !newValue && original.nutrients[.fluidsMl] != nil {
+                self[quality: .fluidsMl] = ""
+            }
+            drinkUsesServingVolume = newValue ? true : nil
+            portionNutritionEdits?[MealSchema.QualityKey.fluidsMl.rawValue] = nil
+        }
+    }
 
     // A cleared estimate is an explicit unknown. An untouched estimate must
     // never be promoted to a published value just by opening the editor.
@@ -70,8 +107,12 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     }
 
     subscript(quality key: MealSchema.QualityKey) -> String {
-        get { qualityEdits?[key.rawValue] ?? Self.format(original.publishedQuality?[key.rawValue]) }
+        get {
+            if key == .fluidsMl && countAsDrink { return Self.format(baselineQuantity(for: .millilitres)) }
+            return qualityEdits?[key.rawValue] ?? Self.format(original.publishedQuality?[key.rawValue])
+        }
         set {
+            if key == .fluidsMl { drinkUsesServingVolume = nil }
             let field = key.rawValue
             var edits = qualityEdits ?? [:]
             edits[field] = overrideText(newValue, for: key, published: original.publishedQuality?[field])
@@ -137,6 +178,7 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         updated.convertedAmount = convertedAmount
         updated.isExcluded = isExcluded
         updated.correctionComments = correctionComments
+        updated.drinkUsesServingVolume = drinkUsesServingVolume
         return updated
     }
 
@@ -254,6 +296,61 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         else { return }
         if portionNutritionEdits == nil { portionNutritionEdits = [:] }
         portionNutritionEdits?[nutrient.rawValue] = PortionNutritionEdit(text: text, multiplier: multiplier)
+    }
+
+    // Older drafts, labels and analysis results store the full line. The
+    // editor always shows and accepts amounts for the selected quantity.
+    private func additionalValue(_ field: AdditionalNutrient) -> Double? {
+        switch field {
+        case .sugars: return number(sugars, preserving: original.sugars)
+        case .saturatedFat:
+            if let saturatedFatEdit { return number(saturatedFatEdit) }
+            return original.nutrients[.saturatedFatG]?.value
+        case .salt, .sodium:
+            let value = saltEdit == nil ? original.nutrients[.sodiumMg]?.value : sodiumMg
+            return field == .salt ? value.map { $0 / SaltEquivalent.sodiumMgPerGram } : value
+        case .quality(let key):
+            if key == .fluidsMl && countAsDrink { return baselineQuantity(for: .millilitres) }
+            if let input = qualityEdits?[key.rawValue] { return number(input) }
+            return original.nutrients[key]?.value
+        }
+    }
+
+    func additionalNutritionText(for field: AdditionalNutrient) -> String {
+        guard let multiplier = consumedMultiplier else { return "" }
+        let edit = portionNutritionEdits?[field.id]
+        if let edit, edit.multiplier == multiplier { return edit.text }
+        guard let value = additionalValue(field) else { return edit?.text ?? "" }
+        return Self.format(value * multiplier)
+    }
+
+    mutating func setAdditionalNutrition(_ text: String, for field: AdditionalNutrient) {
+        guard let multiplier = consumedMultiplier else { return }
+        let old = portionNutritionEdits?[field.id]
+        guard text != additionalNutritionText(for: field) ||
+            (old != nil && old?.multiplier != multiplier && additionalValue(field) == nil) else { return }
+
+        // Keep incomplete input as entered and retain enough precision for
+        // amounts like 1 g entered against a 30% portion.
+        let base = number(text).map { amount -> String in
+            let value = amount / multiplier
+            let display = Self.format(value)
+            if Double(display) == value { return display }
+            return value.formatted(.number.locale(journalLocale).grouping(.never).precision(.significantDigits(1...17)))
+        } ?? text
+        switch field {
+        case .sugars: sugars = base
+        case .saturatedFat: saturatedFat = base
+        case .salt:
+            salt = base
+            portionNutritionEdits?[AdditionalNutrient.sodium.id] = nil
+        case .sodium:
+            sodium = base
+            portionNutritionEdits?[AdditionalNutrient.salt.id] = nil
+        case .quality(let key): self[quality: key] = base
+        }
+        if portionNutritionEdits == nil { portionNutritionEdits = [:] }
+        portionNutritionEdits?[field.id] = PortionNutritionEdit(text: text, multiplier: multiplier)
     }
 
     private func primaryValue(_ nutrient: PrimaryNutrient) -> Double? {
@@ -412,6 +509,25 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         return min(max(multiplier, bounds.lowerBound), bounds.upperBound)
     }
 
+    var canDefineManualServing: Bool {
+        original.sourceType == "manual" && original.servingCount == nil &&
+        original.gramsPerServing == nil && original.millilitresPerServing == nil
+    }
+
+    /// A new meal's first weight or volume describes the selected amount.
+    /// Preserve the number of servings the nutrition was entered for.
+    mutating func defineManualServing(_ amount: String, in measurement: PortionUnit, servings: Double = 1) {
+        guard canDefineManualServing, measurement == .grams || measurement == .millilitres,
+              servings.isFinite, servings > 0 else { return }
+        if measurement == .grams && countAsDrink { countAsDrink = false }
+        let reference = number(amount).map { Self.format($0 / servings) } ?? amount
+        gramsPerServing = measurement == .grams ? reference : ""
+        millilitresPerServing = measurement == .millilitres ? reference : ""
+        unit = measurement
+        quantity = amount
+        convertedAmount = baselineQuantity(for: measurement).map { Amount(multiplier: servings, baseline: $0) }
+    }
+
     @discardableResult
     mutating func selectUnit(_ next: PortionUnit) -> Bool {
         guard let multiplier = consumedMultiplier, let baseline = baselineQuantity(for: next) else { return false }
@@ -440,6 +556,9 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         if let qualityEdits, qualityEdits.values.contains(where: {
             !trimmed($0).isEmpty && number($0, limit: 10_000) == nil
         }) { return "Enter a value between 0 and 10,000 in More nutrients or leave it blank." }
+        if countAsDrink, !(baselineQuantity(for: .millilitres).map { $0 <= 10_000 } ?? false) {
+            return "Enter a drink volume up to 10,000 mL or turn off Count towards fluids."
+        }
         if let nutrientConflict { return nutrientConflict }
         if !trimmed(sodium).isEmpty || !trimmed(salt).isEmpty {
             guard let sodiumMg, (0...4_000_000).contains(sodiumMg) else {
@@ -467,6 +586,7 @@ struct FoodDraft: Identifiable, Codable, Equatable {
               let multiplier = consumedMultiplier else { return nil }
         var item = original
         item.name = trimmed(name)
+        if item.name.caseInsensitiveCompare(trimmed(original.name)) != .orderedSame { item.icon = nil }
         item.portion = trimmed(portion)
         for nutrient in PrimaryNutrient.allCases {
             item[keyPath: nutrient.fields.value] = primaryValue(nutrient)
@@ -477,14 +597,18 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         if saturatedFatEdit != nil { item.clearAlternateValues(for: .saturatedFatG) }
         if saltEdit != nil { item.clearAlternateValues(for: .sodiumMg) }
         if removeIngredients || recipeNutritionChanged { item.ingredients = nil }
-        if let qualityEdits {
+        if qualityEdits != nil || countAsDrink {
             var published = item.publishedQuality ?? [:]
             var rejected = Set(item.rejectedQuality ?? [])
-            for (field, input) in qualityEdits {
+            for (field, input) in qualityEdits ?? [:] {
                 published[field] = number(input, limit: 10_000)
                 item.quality?[field] = nil
                 // An analysed food otherwise treats an omitted key as zero.
                 if published[field] == nil && item.quality != nil { rejected.insert(field) }
+            }
+            if countAsDrink {
+                published["fluidsMl"] = baselineQuantity(for: .millilitres)
+                item.quality?["fluidsMl"] = nil
             }
             item.publishedQuality = published.isEmpty ? nil : published
             item.rejectedQuality = rejected.isEmpty ? nil : rejected.sorted()

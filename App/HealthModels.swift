@@ -304,12 +304,13 @@ struct HealthState: Codable, Equatable {
 
     mutating func recordFood(_ food: Food, day: String, deleted: Bool = false, decision: HealthDayDecision? = nil) {
         let date = Day.date(day)
+        let exportNutrition = !deleted && !food.isPlainWater
         var fields = [String: Int]()
         // Queue the energy sample last so it can identify the exact macro revisions.
         for metric in HealthMetric.nutrition.filter({ $0 != .energy }) + [.energy] {
             let id = "food.\(food.id.uuidString).\(metric.rawValue)"
             var value: Double?
-            if !deleted, let amount = metric.value(in: food), metric.accepts(amount),
+            if exportNutrition, let amount = metric.value(in: food), metric.accepts(amount),
                food.multiplier.isFinite, food.multiplier > 0 {
                 let portionValue = amount * food.multiplier
                 if metric.accepts(portionValue) { value = portionValue }

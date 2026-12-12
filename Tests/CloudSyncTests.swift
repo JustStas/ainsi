@@ -63,6 +63,59 @@ import CloudKit
         XCTAssertEqual(b.logStatus(day), .unresolved)
     }
 
+    func testOfflineWaterFallsBetweenRemoteMealsAndPreservesBatchOrder() async throws {
+        let a = try diary(), b = try diary()
+        let sync = CloudSync(transport: MemoryCloud())
+        let toast = Food(name: "Toast", kcal: 80)
+        let soup = Food(name: "Soup", kcal: 220)
+        let rice = Food(name: "Rice", kcal: 160)
+        let apple = Food(name: "Apple", kcal: 70)
+        XCTAssertTrue(a.save([toast], day: day))
+        XCTAssertTrue(b.saveWater(ml: 250, day: day))
+        let water = try XCTUnwrap(b.waterEntries(day: day).first)
+        XCTAssertTrue(a.save([soup, rice], day: day))
+        // B's local food arrives first in its merged storage order, but was logged last.
+        XCTAssertTrue(b.save([apple], day: day))
+        try await sync.exchange(a)
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        let expected: [JournalEntry] = [.food(toast), .water(water), .food(soup), .food(rice), .food(apple)]
+        for device in [a, b] {
+            XCTAssertEqual(device.journalEntries(day: day, foods: device.foods(day)), expected)
+        }
+    }
+
+    func testMixedJournalEditsAndUndoKeepPositionsAndQuickRepeatAppends() async throws {
+        let a = try diary(), b = try diary()
+        let sync = CloudSync(transport: MemoryCloud())
+        var toast = Food(name: "Toast", kcal: 80)
+        let soup = Food(name: "Soup", kcal: 220)
+        XCTAssertTrue(a.save([toast], day: day))
+        XCTAssertTrue(a.saveWater(ml: 250, day: day))
+        var water = try XCTUnwrap(a.waterEntries(day: day).first)
+        XCTAssertTrue(a.save([soup], day: day))
+        try await sync.exchange(a)
+        try await sync.exchange(b)
+
+        toast.kcal = 95
+        XCTAssertTrue(b.save([toast], day: day))
+        water.ml = 330
+        XCTAssertTrue(b.saveWater(ml: water.ml, day: day, id: water.id))
+        let updated: [JournalEntry] = [.food(toast), .water(water), .food(soup)]
+        XCTAssertEqual(b.journalEntries(day: day, foods: b.foods(day)), updated)
+        b.delete(toast, day: day)
+        XCTAssertEqual(b.journalEntries(day: day, foods: b.foods(day)), [.water(water), .food(soup)])
+        b.undoDeletion()
+        XCTAssertEqual(b.journalEntries(day: day, foods: b.foods(day)), updated)
+        XCTAssertTrue(b.quickAdd(toast, day: day))
+        let repeated = try XCTUnwrap(b.foods(day).last)
+        XCTAssertNotEqual(repeated.id, toast.id)
+        XCTAssertEqual(repeated.name, toast.name)
+        try await sync.exchange(b)
+        try await sync.exchange(a)
+        XCTAssertEqual(a.journalEntries(day: day, foods: a.foods(day)), updated + [.food(repeated)])
+    }
+
     func testFirstLaunchMergeOfflineEditsAndDeletion() async throws {
         let a = try diary(), b = try diary(), db = MemoryCloud()
         let sync = CloudSync(transport: db)

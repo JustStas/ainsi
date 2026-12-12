@@ -127,6 +127,22 @@ final class CoachTests: XCTestCase {
         XCTAssertFalse(result.isAdaptive)
     }
 
+    func testOutOfRangeExpenditureAllowsManualForecastButNoAutomaticTarget() {
+        let result = run(CoachSettings(baseline: 2300), calories: { _ in 5500 })
+        XCTAssertEqual(result.expenditure, 5500)
+        XCTAssertNil(result.target)
+        XCTAssertNil(result.supportedExpenditure)
+        XCTAssertNil(result.forecastMaintenance(baseline: nil))
+        XCTAssertEqual(result.forecastMaintenance(baseline: 2300), 2300)
+        XCTAssertNil(result.forecastMaintenance(baseline: 5500))
+        XCTAssertEqual(run().forecastMaintenance(baseline: 2300), 2400)
+    }
+
+    func testReferenceWeightCountsOnlyRecentRecordedWeighIns() {
+        let result = run(weights: { [-7, -3, 1].contains($0) ? 80 : nil })
+        XCTAssertEqual(result.recentWeighIns, 1)
+    }
+
     func testSmoothingResetsAfterLongWeighInBreak() {
         var weights = [String: Double]()
         var calories = [String: Double]()

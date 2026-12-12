@@ -1,6 +1,43 @@
 import XCTest
 @testable import Ainsi
 
+@MainActor final class BarcodeTorchTests: XCTestCase {
+    func testOnlyReleaseLightEnabledByThisScanner() {
+        var requests = [Bool]()
+        let torch = BarcodeTorch { requests.append($0) }
+        torch.turnOff()
+        XCTAssertTrue(requests.isEmpty)
+        torch.toggle()
+        XCTAssertTrue(torch.isOn)
+        torch.turnOff()
+        torch.turnOff()
+        XCTAssertFalse(torch.isOn)
+        XCTAssertEqual(requests, [true, false])
+    }
+
+    func testConfigurationFailureKeepsLastKnownStateAndAllowsRetry() {
+        var blocked = true
+        let torch = BarcodeTorch { _ in
+            if blocked { throw CocoaError(.userCancelled) }
+        }
+        torch.toggle()
+        XCTAssertFalse(torch.isOn)
+        XCTAssertTrue(torch.failed)
+        blocked = false
+        torch.toggle()
+        XCTAssertTrue(torch.isOn)
+        XCTAssertFalse(torch.failed)
+        blocked = true
+        torch.turnOff()
+        XCTAssertTrue(torch.isOn)
+        XCTAssertTrue(torch.failed)
+        blocked = false
+        torch.turnOff()
+        XCTAssertFalse(torch.isOn)
+        XCTAssertFalse(torch.failed)
+    }
+}
+
 final class BarcodeProductTests: XCTestCase {
     private let code = "5010029000016"
 

@@ -93,6 +93,50 @@ final class PiecePortionTests: XCTestCase {
 }
 
 final class PortionTests: XCTestCase {
+    func testMeasuringAManualPortionPreservesTheSelectedServingsAndNutrition() throws {
+        var draft = FoodDraft(Food(name: "Soup"))
+        draft.quantity = "2"
+        draft.setPortionNutrition("360", for: .kcal)
+        let servings = try XCTUnwrap(draft.consumedMultiplier)
+        draft.defineManualServing("", in: .grams, servings: servings)
+        XCTAssertNil(draft.consumedMultiplier)
+        draft.defineManualServing("510", in: .grams, servings: servings)
+        XCTAssertEqual(draft.gramsPerServing, "255")
+        XCTAssertEqual(draft.food?.portionDisplay, "510 g")
+        XCTAssertEqual(draft.portionNutritionText(for: .kcal, editing: false), "360")
+        XCTAssertTrue(draft.selectUnit(.serving))
+        XCTAssertEqual(draft.quantity, "2")
+        draft.quantity = "1"
+        XCTAssertEqual(draft.portionNutritionText(for: .kcal, editing: false), "180")
+    }
+
+    func testNewManualVolumeDefinesServingWithoutRescalingNutrition() throws {
+        var draft = FoodDraft(Food(name: "Flat white"))
+        draft.setPortionNutrition("110", for: .kcal)
+        draft.defineManualServing("", in: .millilitres)
+        XCTAssertNil(draft.food)
+        draft.defineManualServing("200", in: .millilitres)
+        XCTAssertTrue(draft.canUseServingVolumeForDrink)
+        XCTAssertNil(draft.food?.publishedQuality?["fluidsMl"])
+        draft.countAsDrink = true
+        draft.defineManualServing("220", in: .millilitres)
+        let saved = try XCTUnwrap(draft.food)
+        XCTAssertEqual(saved.kcal, 110)
+        XCTAssertEqual(saved.multiplier, 1)
+        XCTAssertEqual(saved.portionDisplay, "220 mL")
+        XCTAssertEqual(saved.publishedQuality?["fluidsMl"], 220)
+        var reopened = FoodDraft(saved)
+        reopened.quantity = "110"
+        XCTAssertEqual(reopened.portionNutritionText(for: .kcal, editing: false), "55")
+        XCTAssertEqual(reopened.additionalNutritionText(for: .quality(.fluidsMl)), "110")
+
+        draft.defineManualServing("100", in: .grams)
+        XCTAssertFalse(draft.countAsDrink)
+        XCTAssertFalse(draft.canUseServingVolumeForDrink)
+        XCTAssertEqual(draft.food?.portionDisplay, "100 g")
+        XCTAssertNil(draft.food?.publishedQuality?["fluidsMl"])
+    }
+
     func testQualityEstimatePreservesLatestPortionAndPublishedValues() throws {
         let product = Food(name: "Oat drink", portion: "2 cups", kcal: 240, protein: 4, fat: 6, carbs: 36,
                            sodium: 240, sourceType: "openfoodfacts", multiplier: 0.25,
@@ -706,5 +750,130 @@ extension PortionTests {
         XCTAssertEqual(revised.food?.multiplier, 0.5)
         XCTAssertEqual(revised.food?.nutrients[.fluidsMl]?.value, 400)
         XCTAssertEqual(revised.food?.nutrients[.waterMl]?.value, 400)
+    }
+}
+
+extension PortionTests {
+    func testEnteringCaloriesAndSugarAfterChoosingHalfAServing() throws {
+        var draft = FoodDraft(Food(name: "Yogurt", servingCount: 1))
+        draft.percent = "50"
+        draft.setPortionNutrition("100", for: .kcal)
+        draft.setAdditionalNutrition("10", for: .sugars)
+        let saved = try XCTUnwrap(draft.food)
+        XCTAssertEqual([saved].total(\.kcal).value, 100)
+        XCTAssertEqual([saved].total(\.sugars).value, 10)
+        let reopened = FoodDraft(saved)
+        XCTAssertEqual(reopened.additionalNutritionText(for: .sugars), "10")
+    }
+
+    func testExtraNutrientFieldsDescribeTheSameQuantityAsCalories() throws {
+        var draft = FoodDraft(Food(name: "Lunch", kcal: 600, fat: 30, carbs: 45, sugars: 18,
+                                   saturatedFat: 12, sodium: 800, multiplier: 0.5, servingCount: 2,
+                                   gramsPerServing: 200, quality: ["freeSugarsG": 8, "fruitVegG": 160]))
+        XCTAssertEqual(draft.portionNutritionText(for: .kcal, editing: true), "300")
+        XCTAssertEqual(draft.additionalNutritionText(for: .saturatedFat), "6")
+        XCTAssertEqual(draft.additionalNutritionText(for: .sugars), "9")
+        XCTAssertEqual(draft.additionalNutritionText(for: .salt), "1")
+        XCTAssertEqual(draft.additionalNutritionText(for: .sodium), "400")
+        XCTAssertEqual(draft.additionalNutritionText(for: .quality(.freeSugarsG)), "4")
+        XCTAssertEqual(draft.food, draft.original)
+
+        draft.setAdditionalNutrition("0,6", for: .salt)
+        XCTAssertEqual(draft.additionalNutritionText(for: .sodium), "240")
+        draft.setAdditionalNutrition("7", for: .sugars)
+        draft.setAdditionalNutrition("3", for: .saturatedFat)
+        draft.setAdditionalNutrition("2", for: .quality(.freeSugarsG))
+        draft.setAdditionalNutrition("", for: .quality(.legumesG))
+        draft.setAdditionalNutrition("0", for: .quality(.legumesG))
+        draft.setAdditionalNutrition("40", for: .quality(.fruitVegG))
+        draft.setAdditionalNutrition("125", for: .quality(.juiceMl))
+        draft.setAdditionalNutrition("250", for: .quality(.fluidsMl))
+        draft.setAdditionalNutrition("125", for: .quality(.waterMl))
+
+        draft = try JSONDecoder().decode(FoodDraft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(draft.additionalNutritionText(for: .salt), "0,6")
+        let item = try XCTUnwrap(draft.food)
+        XCTAssertEqual(item.sodium, 480)
+        XCTAssertEqual(item.sugars, 14)
+        XCTAssertEqual(item.saturatedFat, 6)
+        XCTAssertEqual(item.publishedQuality, ["freeSugarsG": 4, "fruitVegG": 80, "legumesG": 0,
+                                                "juiceMl": 250, "fluidsMl": 500, "waterMl": 250])
+        XCTAssertEqual([item].total(\.sodium).value, 240)
+        XCTAssertTrue(draft.selectUnit(.grams))
+        draft.quantity = "100"
+        XCTAssertEqual(draft.additionalNutritionText(for: .sugars), "3.5")
+        XCTAssertEqual(draft.additionalNutritionText(for: .salt), "0.3")
+        XCTAssertEqual(draft.additionalNutritionText(for: .quality(.waterMl)), "62.5")
+        draft.setAdditionalNutrition("200", for: .sodium)
+        XCTAssertEqual(draft.additionalNutritionText(for: .salt), "0.5")
+        XCTAssertEqual(draft.food?.sodium, 800)
+        draft.percent = "50"
+        XCTAssertEqual(draft.additionalNutritionText(for: .salt), "1")
+        XCTAssertEqual(draft.additionalNutritionText(for: .sodium), "400")
+    }
+
+    func testAdditionalNutritionHandlesPartialEditsEstimatesAndReset() throws {
+        var draft = FoodDraft(Food(name: "Toast", kcal: 150, fat: 9, multiplier: 0.3,
+                                   quality: ["sodiumMg": 300, "saturatedFatG": 4, "freeSugarsG": 7]))
+        XCTAssertEqual(draft.additionalNutritionText(for: .salt), "0.225")
+        XCTAssertEqual(draft.additionalNutritionText(for: .saturatedFat), "1.2")
+        draft.setAdditionalNutrition("1,", for: .saturatedFat)
+        XCTAssertEqual(draft.additionalNutritionText(for: .saturatedFat), "1,")
+        XCTAssertEqual(try XCTUnwrap(draft.food?.saturatedFat) * 0.3, 1, accuracy: 1e-12)
+        draft.setAdditionalNutrition("3", for: .saturatedFat)
+        XCTAssertNotNil(draft.nutrientConflict)
+        draft.setAdditionalNutrition("", for: .saturatedFat)
+        draft.setAdditionalNutrition("", for: .quality(.freeSugarsG))
+        draft.setAdditionalNutrition(",", for: .salt)
+        XCTAssertNil(draft.food)
+        XCTAssertEqual(draft.additionalNutritionText(for: .salt), ",")
+        draft.setAdditionalNutrition("", for: .salt)
+        let saved = try XCTUnwrap(draft.food)
+        XCTAssertNil(saved.nutrients[.sodiumMg])
+        XCTAssertNil(saved.nutrients[.saturatedFatG])
+        XCTAssertNil(saved.nutrients[.freeSugarsG])
+        let reopened = FoodDraft(saved)
+        XCTAssertEqual(reopened.additionalNutritionText(for: .salt), "")
+        XCTAssertEqual(reopened.additionalNutritionText(for: .sodium), "")
+        XCTAssertEqual(reopened.additionalNutritionText(for: .saturatedFat), "")
+        XCTAssertEqual(reopened.additionalNutritionText(for: .quality(.freeSugarsG)), "")
+    }
+
+    func testManualDrinkCanBeUnlinkedAfterFillingMissingNutrients() throws {
+        var draft = FoodDraft(Food(name: "Tea", kcal: 2, millilitresPerServing: 225))
+        draft.countAsDrink = true
+        var result = try XCTUnwrap(draft.food)
+        result.quality = ["caffeineMg": 20]
+        draft = try XCTUnwrap(draft.enriched(with: result, requestedFor: draft))
+        XCTAssertTrue(draft.countAsDrink)
+        draft.countAsDrink = false
+        XCTAssertNil(try XCTUnwrap(draft.food).nutrients[.fluidsMl])
+        XCTAssertTrue(draft.canUseServingVolumeForDrink)
+        draft.countAsDrink = true
+        XCTAssertEqual(draft.food?.publishedQuality?["fluidsMl"], 225)
+    }
+
+    func testManualServingVolumeCountsOnlyWhenExplicitlyMarkedAsDrink() throws {
+        var draft = FoodDraft(Food(name: "Tea", kcal: 0, multiplier: 0.5, servingCount: 2))
+        draft.millilitresPerServing = "250"
+        XCTAssertTrue(draft.canUseServingVolumeForDrink)
+        XCTAssertFalse(draft.countAsDrink)
+        XCTAssertNil(try XCTUnwrap(draft.food).nutrients[.fluidsMl])
+        draft.countAsDrink = true
+        XCTAssertEqual(draft.additionalNutritionText(for: .quality(.fluidsMl)), "250")
+        XCTAssertEqual(draft.food?.publishedQuality?["fluidsMl"], 500)
+        XCTAssertNil(draft.food?.publishedQuality?["waterMl"])
+        draft = try JSONDecoder().decode(FoodDraft.self, from: JSONEncoder().encode(draft))
+        draft.millilitresPerServing = "300"
+        draft.quantity = "0.5"
+        XCTAssertEqual(draft.additionalNutritionText(for: .quality(.fluidsMl)), "150")
+        draft.countAsDrink = false
+        XCTAssertNil(try XCTUnwrap(draft.food).nutrients[.fluidsMl])
+        draft.countAsDrink = true
+        draft.setAdditionalNutrition("100", for: .quality(.fluidsMl))
+        XCTAssertFalse(draft.countAsDrink)
+        draft.millilitresPerServing = "400"
+        XCTAssertEqual(draft.additionalNutritionText(for: .quality(.fluidsMl)), "100")
+        XCTAssertEqual(draft.food?.publishedQuality?["fluidsMl"], 400)
     }
 }

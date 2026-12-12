@@ -9,7 +9,7 @@ enum RecentFoods {
         var day: String?
     }
 
-    static func entries(in history: [LoggedFood], favourites: [Food] = [], query: String = "") -> [Entry] {
+    static func entries(in history: [LoggedFood], favourites: [Food] = [], query: String = "", limit: Int? = nil) -> [Entry] {
 
         var entries = [Entry]()
         var positions = [Identity: Int]()
@@ -35,7 +35,10 @@ enum RecentFoods {
         let newestFirst = history.enumerated().sorted {
             $0.element.day == $1.element.day ? $0.offset < $1.offset : $0.element.day > $1.element.day
         }
-        for (_, entry) in newestFirst { include(entry.food, day: entry.day) }
+        for (_, entry) in newestFirst {
+            if let limit, entries.count >= limit, query.isEmpty { break }
+            include(entry.food, day: entry.day)
+        }
         return matches(entries, query: query)
     }
 
@@ -118,9 +121,11 @@ enum RecentFoods {
 
 private extension Food {
     var repeatDetails: String {
-        let portion = portionDisplay.isEmpty ? "1 serving" : portionDisplay
-        guard let kcal else { return portion }
-        return portion + " · " + FoodDraft.format(kcal * multiplier) + " kcal"
+        let amount = diaryQuantity
+        let serving = multiplier == 1 && !portion.isEmpty ? portion : portionDisplay
+        let measurement = amount.isEmpty ? (serving.isEmpty ? "1 serving" : serving) : amount
+        guard let kcal else { return measurement }
+        return measurement + " · " + FoodDraft.format(kcal * multiplier) + " kcal"
     }
 }
 
@@ -150,6 +155,178 @@ struct FavouriteButton: View {
     }
 }
 
+/// Common compact summary for history, favorites and search. Keep the full
+/// strings for accessibility, searching and the portion editor.
+private struct RepeatFoodSummary: View {
+    @Environment(\.ainsiTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let food: Food
+    let targets: MacroTargets?
+    var detailed = false
+
+    private var portion: String {
+        let quantity = food.diaryQuantity
+        let description = food.multiplier == 1 && !food.portion.isEmpty ? food.portion : food.portionDisplay
+        if quantity.isEmpty { return description.isEmpty ? "1 serving" : description }
+        if description.hasSuffix(" · " + quantity) { return description }
+        if description.isEmpty || description == quantity || description == "1 serving" { return quantity }
+        return description + " · " + quantity
+    }
+
+    var body: some View {
+        let energy = food.kcal.map { NutrientAmount.complete($0 * food.multiplier).formatted(unit: "kcal") } ?? "—"
+        let stacked = typeSize.isAccessibilitySize || detailed
+        HStack(spacing: 11) {
+            FoodIconBadge(food: food, targets: targets, size: detailed ? 38 : 44)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: food.name)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(2).truncationMode(.tail)
+                if detailed && !food.restaurant.isEmpty {
+                    Text(verbatim: food.restaurant).font(.footnote).foregroundStyle(theme.muted).lineLimit(1)
+                }
+                Text(verbatim: stacked ? food.repeatDetails : portion)
+                    .font(.footnote).foregroundStyle(theme.muted).lineLimit(stacked ? 2 : 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !stacked {
+                Text(energy).font(.subheadline.weight(.medium)).monospacedDigit().fixedSize()
+            }
+        }
+        .foregroundStyle(theme.ink).multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([food.name, food.restaurant, portion, energy].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
+struct MealShortcuts: View {
+    @Environment(\.ainsiTheme) private var theme
+    @EnvironmentObject private var store: Diary
+    let day: String
+    @Binding var isPresenting: Bool
+    let onSearch: (Bool) -> Void
+    let onLoggedDay: ((String) -> Void)?
+    let onSaved: (() -> Void)?
+    @State private var favorites = false
+    @State private var recent: [RecentFoods.Entry] = []
+    @State private var editing: RecentFoods.Entry?
+    @State private var pending: Food?
+    @State private var warning: FoodSaveWarning?
+    @State private var failure: String?
+
+    var body: some View {
+        let entries = favorites ? Array(store.favourites.prefix(6)).map {
+            RecentFoods.Entry(id: $0.id, searchText: "", food: $0)
+        } : recent
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Picker("Food history", selection: $favorites) {
+                    Text("Recent").tag(false)
+                    Text("Favorites").tag(true)
+                }.pickerStyle(.segmented)
+                    .accessibilityIdentifier("scan.history")
+                Button { onSearch(favorites) } label: {
+                    Image(systemName: "magnifyingglass").font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44).background(theme.panel, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(favorites ? "Search and select favorites" : "Search and select recent foods")
+                .accessibilityIdentifier("scan.search")
+            }
+            if entries.isEmpty {
+                VStack(spacing: 6) {
+                    Text(favorites ? "No favorites yet" : "No recent foods").font(.headline)
+                    Text(favorites ? "Tap the heart in your diary to save a food here." : "Foods you log will appear here for next time.")
+                        .font(.subheadline).foregroundStyle(theme.muted)
+                }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 22)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(entries) { entry in
+                        if entry.id != entries.first?.id { Divider().padding(.leading, 55) }
+                        shortcut(entry)
+                    }
+                    Divider()
+                    Button { onSearch(favorites) } label: {
+                        Label("See all and select multiple", systemImage: "checklist")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(theme.positive)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .accessibilityIdentifier("scan.selectMultiple")
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 16).padding(.trailing, 10)
+                .background(theme.panel, in: Theme.panelShape)
+            }
+        }
+        .onChange(of: store.mealRevision, initial: true) {
+            recent = RecentFoods.entries(in: store.loggedFoods, limit: 6)
+        }
+        .onChange(of: editing != nil || warning != nil) { _, presented in
+            isPresenting = presented
+        }
+        .sheet(item: $editing) { entry in
+            Capture(day: day, manual: false, reusing: entry.food,
+                    onLoggedDay: onLoggedDay, onSaved: { editing = nil; onSaved?() })
+        }
+        .foodSaveConfirmation($warning) { confirmed in
+            guard let pending, day == confirmed.day else { return }
+            add(pending, confirmed: confirmed)
+        }
+        .alert("Unable to add food", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(failure ?? "") }
+    }
+
+    private func shortcut(_ entry: RecentFoods.Entry) -> some View {
+        let food = entry.food
+        return HStack(spacing: 8) {
+            Button { editing = entry } label: {
+                RepeatFoodSummary(food: food, targets: store.targets(on: day)?.macros)
+                    .padding(.vertical, 8).contentShape(Rectangle())
+            }
+            .accessibilityHint("Review and change the portion")
+            .accessibilityIdentifier("shortcut.food")
+            .contextMenu { FavouriteButton(food: food) }
+            Button { add(food) } label: {
+                Image(systemName: "plus").font(.body.bold()).foregroundStyle(theme.positive)
+                    .frame(width: 35, height: 35).background(theme.positive.opacity(0.12), in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel([food.kcal == nil ? "Review " + food.name : "Add " + food.name,
+                                 food.restaurant, food.repeatDetails,
+                                 "Logging for " + Day.date(day).formatted(.dateTime.day().month(.wide).locale(journalLocale))]
+                                .filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityIdentifier("shortcut.add")
+        }
+    }
+
+    private func add(_ food: Food, confirmed: FoodSaveWarning? = nil) {
+        // Compare against a new identity even when repeating a food on its original day.
+        let copy = RecentFoods.repeatFood(food)
+        guard FoodDraft(copy).food != nil else {
+            editing = RecentFoods.Entry(id: copy.id, searchText: "", food: copy)
+            return
+        }
+        if let notice = store.foodSaveWarning(for: [copy], day: day), notice != confirmed {
+            pending = food
+            warning = notice
+            return
+        }
+        pending = nil
+        guard store.quickAdd(food, day: day) else {
+            failure = store.error ?? "Changes couldn’t be saved."
+            store.error = nil
+            return
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        onLoggedDay?(day)
+        onSaved?()
+    }
+}
+
 // MARK: - Recent foods and favorites
 
 struct RecentFoodsSheet: View {
@@ -168,6 +345,7 @@ struct RecentFoodsSheet: View {
     @State private var manual = false
     @State private var additions: [RecentFoods.Entry] = []
     @State private var saveError: String?
+    @State private var saveWarning: FoodSaveWarning?
     @FocusState private var searching: Bool
 
     private func addToSelection(_ foods: [Food]) {
@@ -194,9 +372,13 @@ struct RecentFoodsSheet: View {
         else { selectedFoods.append(food) }
     }
 
-    private func saveFavorites() {
+    private func saveFavorites(confirmed: FoodSaveWarning? = nil) {
         guard !selectedFoods.isEmpty else { return }
         let foods = selectedFoods.map { RecentFoods.repeatFood($0.food) }
+        if let warning = store.foodSaveWarning(for: foods, day: day), warning != confirmed {
+            saveWarning = warning
+            return
+        }
         guard store.save(foods, day: day) else {
             saveError = store.error ?? "Changes couldn't be saved."
             store.error = nil
@@ -249,7 +431,7 @@ struct RecentFoodsSheet: View {
                 }.padding()
             }
             .clipped().contentShape(Rectangle())
-            .onChange(of: store.localRevision, initial: true) { reloadCatalogue() }
+            .onChange(of: store.mealRevision, initial: true) { reloadCatalogue() }
             .onChange(of: store.favourites) { if favoritesOnly { reloadCatalogue() } }
             .scrollDismissesKeyboard(.interactively)
             .background(theme.bg).foregroundStyle(theme.ink)
@@ -279,6 +461,7 @@ struct RecentFoodsSheet: View {
                         .padding().background(theme.bg)
                 }
             }
+            .foodSaveConfirmation($saveWarning) { saveFavorites(confirmed: $0) }
             .alert("Unable to add foods", isPresented: Binding(
                 get: { saveError != nil }, set: { if !$0 { saveError = nil } }
             )) {
@@ -343,12 +526,8 @@ struct RecentFoodsSheet: View {
     }
 
     private func row(_ entry: RecentFoods.Entry) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(entry.food.name).font(.headline)
-            if !entry.food.restaurant.isEmpty {
-                Text(entry.food.restaurant).font(.subheadline).foregroundStyle(theme.muted)
-            }
-            Text(entry.food.repeatDetails).font(.caption).foregroundStyle(theme.muted)
+        VStack(alignment: .leading, spacing: 5) {
+            RepeatFoodSummary(food: entry.food, targets: store.targets(on: day)?.macros, detailed: true)
             if let day = entry.day {
                 Text("Last logged " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB"))))
                     .font(.caption2).foregroundStyle(theme.muted)
@@ -356,5 +535,21 @@ struct RecentFoodsSheet: View {
         }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    func foodSaveConfirmation(_ pending: Binding<FoodSaveWarning?>,
+                              onConfirm: @escaping (FoodSaveWarning) -> Void) -> some View {
+        alert(pending.wrappedValue?.title ?? "Save changes?", isPresented: Binding(
+            get: { pending.wrappedValue != nil },
+            set: { if !$0 { pending.wrappedValue = nil } }
+        ), presenting: pending.wrappedValue) { warning in
+            Button(warning.confirmTitle) { onConfirm(warning) }
+                .accessibilityIdentifier("food.confirmSave")
+            Button("Cancel", role: .cancel) {}
+        } message: { warning in
+            Text(warning.message)
+        }
     }
 }

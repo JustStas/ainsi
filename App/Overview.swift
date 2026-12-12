@@ -93,11 +93,13 @@ struct DayNutrition: Identifiable {
     let date: Date
     let foods: [Food]
     let status: DayLogStatus
+    let awaitingSource: Bool
     var id: String { Day.key(date) }
     var qualifiesForAverage: Bool { status == .recorded || status == .fasting }
     var energyDescription: String { amount(\.kcal).formatted(unit: "kcal") }
 
-    init(date: Date, foods: [Food], status: DayLogStatus? = nil) {
+    init(date: Date, foods: [Food], status: DayLogStatus? = nil, awaitingSource: Bool = false) {
+        self.awaitingSource = awaitingSource
         self.date = date
         self.foods = foods
         self.status = status ?? (foods.isEmpty ? .unresolved : .recorded)
@@ -116,7 +118,7 @@ struct DayNutrition: Identifiable {
 
     // Today's running count starts at zero without recording a fast in the weekly history.
     func overviewAmount(_ field: KeyPath<Food, Double?>, isToday: Bool) -> NutrientAmount {
-        if isToday && status == .unresolved && foods.isEmpty { return .complete(0) }
+        if isToday && !awaitingSource && status == .unresolved && foods.isEmpty { return .complete(0) }
         return amount(field)
     }
 
@@ -127,14 +129,6 @@ struct DayNutrition: Identifiable {
     var mealEntries: [QualityFocus.Entry] {
         guard status != .fasting else { return [] }
         return foods.map { QualityFocus.Entry(day: id, food: $0) }
-    }
-
-    func afterSaving(_ items: [Food]) -> DayNutrition {
-        let replacing = Set(items.map(\.id))
-        let retained = foods.filter { ($0.sourceType != "apple_health" || $0.fromRitmDevice == true) && !replacing.contains($0.id) }
-        guard !items.isEmpty else { return self }
-        let adding = !replacing.isSubset(of: foods.map(\.id))
-        return DayNutrition(date: date, foods: retained + items, status: status.afterSavingFood(addingNew: adding))
     }
 }
 
@@ -163,6 +157,7 @@ struct NutritionWeek {
     let today: Date
     var analysisDays: [DayNutrition] { days.filter(\.qualifiesForAverage) }
     var recordedDays: Int { analysisDays.count }
+    var elapsedDays: Int { days.filter { $0.date <= today }.count }
     var emptyDays: [DayNutrition] { days.filter { $0.date <= today && $0.foods.isEmpty } }
     var unresolvedDays: [DayNutrition] { emptyDays.filter { $0.status == .unresolved } }
 
@@ -199,6 +194,7 @@ struct OverviewScreen: View {
     let today: Date
     @Binding var selectedDate: Date
     let onAdd: () -> Void
+    var onMinimize: MinimizeFoodCorrection? = nil
 
     private struct WeightEntry: Identifiable {
         let id: String
@@ -208,8 +204,7 @@ struct OverviewScreen: View {
         let todayKey = Day.key(today)
         let selectedKey = Day.key(selectedDate)
         let isToday = selectedKey == todayKey
-        let nutrition = DayNutrition(date: selectedDate, foods: store.effectiveFoods(selectedKey),
-                                     status: store.logStatus(selectedKey))
+        let nutrition = store.nutrition(on: selectedDate)
         let week = NutritionWeek(containing: selectedDate, through: today, statusForDay: { store.logStatus($0) },
                                  foodsForDay: store.effectiveFoods)
         let targets = store.targets(on: selectedKey)
@@ -230,7 +225,8 @@ struct OverviewScreen: View {
                                  onSetStatus: { status in
                                      store.setLogStatus(status, day: selectedKey, overridingFood: status == .fasting)
                                  },
-                                 showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil)
+                                 showMacroSetup: !nutrition.foods.isEmpty || !store.weights.isEmpty || targets != nil,
+                                 onMinimize: onMinimize, onWaterLogged: { selectedDate = Day.date($0) })
                 if isToday { ProgrammeCard(today: todayKey) }
                 if !isToday || !store.weights.isEmpty || store.settings.goalWeight != nil {
                     ProgressScreen(day: selectedKey, today: todayKey) { weightEntry = WeightEntry(id: selectedKey) }
@@ -300,18 +296,17 @@ struct MealBudgetPreview: View {
     let foods: [Food]
 
     var body: some View {
-        let before = DayNutrition(date: Day.date(day), foods: store.effectiveFoods(day), status: store.logStatus(day))
-        let after = before.afterSaving(foods)
-        if before.foods.first?.sourceType == "apple_health", before.foods.first?.fromRitmDevice != true {
+        let after = store.nutritionAfterSaving(foods, day: day)
+        if store.healthFood(day) != nil && foods.contains(where: { !$0.isPlainWater }) {
             Text("Saving replaces this day’s imported total in Ainsi.")
                 .font(.caption).foregroundStyle(theme.muted)
         }
         if let targets = store.targets(on: day), targets.calories != nil || targets.macros?.isEmpty == false {
             let balance = NutritionBudget(intake: after.amount(\.kcal), target: targets.calories.map(Double.init))
             let summary = CardPair {
-                Text("After saving")
+                Text(targets.calories == nil ? "Daily total after saving" : "After saving")
             } trailing: {
-                if targets.calories != nil { Text(balance.caption(unit: "kcal")) }
+                Text(targets.calories == nil ? after.energyDescription : balance.caption(unit: "kcal"))
             }
             Group {
                 if let macros = targets.macros, !macros.isEmpty {
@@ -382,6 +377,8 @@ struct DayNutritionCard: View {
     var onLogWeight: (() -> Void)? = nil
     let onSetStatus: (DayLogStatus?) -> Void
     var showMacroSetup = true
+    var onMinimize: MinimizeFoodCorrection? = nil
+    var onWaterLogged: ((String) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var review: ReviewDay?
@@ -442,7 +439,7 @@ struct DayNutritionCard: View {
                     }
                 }
             }
-            HydrationRow(day: nutrition.id, progress: fluids, showRemaining: showRemaining)
+            HydrationRow(day: nutrition.id, progress: fluids, showRemaining: showRemaining, onLoggedDay: onWaterLogged)
             if isToday && showMacroSetup && needsMacroTargets {
                 Button { review = ReviewDay(id: nutrition.id) } label: {
                     Label("Set macro targets", systemImage: "target")
@@ -509,7 +506,11 @@ struct DayNutritionCard: View {
         } message: { Text("Your entries will stay in the diary.") }
         .onChange(of: nutrition.id) { _, _ in askFasting = false }
         .sheet(item: $selectedMacro) { metric in
-            QualityMeals(title: metric.name, metric: .macro(metric), entries: nutrition.mealEntries, missing: false)
+            QualityMeals(title: metric.name, metric: .macro(metric), missing: false, onMinimize: onMinimize) { diary in
+                let day = nutrition.id
+                return DayNutrition(date: nutrition.date, foods: diary.effectiveFoods(day),
+                                    status: diary.logStatus(day)).mealEntries
+            }
         }
         .sheet(item: $review) { day in
             NavigationStack { WeeklyReview(today: day.id, intent: .macros) }
@@ -710,6 +711,11 @@ private struct WeekNutritionCard: View {
                 Text("No calorie data this week.").font(.subheadline).foregroundStyle(theme.muted)
             }
             if !week.analysisDays.isEmpty {
+                if week.recordedDays < week.elapsedDays {
+                    Text("\(week.recordedDays) of \(week.elapsedDays) days included. Missing and incomplete days are skipped.")
+                        .font(.caption).foregroundStyle(theme.muted)
+                        .accessibilityIdentifier("overview.week.coverage")
+                }
                 Divider()
                 DisclosureGroup("Calories & macros") {
                     weeklyTotals.padding(.top, 8)

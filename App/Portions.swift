@@ -76,9 +76,13 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
     }
 
     /// Round the final displayed amount only. Keep portion calculations and daily sums precise.
+    static func roundedMacroGrams(_ value: Double?) -> Double? {
+        guard let value, value.isFinite else { return nil }
+        return value.rounded()
+    }
+
     static func macroGrams(_ value: Double?) -> String {
-        guard let value, value.isFinite else { return "" }
-        let whole = value.rounded()
+        guard let whole = roundedMacroGrams(value) else { return "" }
         return whole == 0 ? "0" : format(whole)
     }
 

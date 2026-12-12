@@ -6,6 +6,8 @@ struct WeightHistory {
         let day: String
         let weight: Double?
         let average: Double?
+        let measurementCount: Int
+        var averageTitle: String { measurementCount == 1 ? "1 weigh-in in 7 days" : "7-day average" }
         var id: String { day }
     }
 
@@ -39,7 +41,7 @@ struct WeightHistory {
         days = keys.indices.dropFirst(previousDaysInAverage).map { index in
             let window = measurements[(index - previousDaysInAverage)...index].compactMap { $0 }
             let average = window.isEmpty ? nil : window.reduce(0, +) / Double(window.count)
-            return DayValue(day: keys[index], weight: measurements[index], average: average)
+            return DayValue(day: keys[index], weight: measurements[index], average: average, measurementCount: window.count)
         }
         segments = zip(days, days.dropFirst()).compactMap { start, end in
             guard start.average != nil, end.average != nil else { return nil }
@@ -242,6 +244,46 @@ struct ForecastSeries {
     }
 }
 
+/// Both the goal summary and the editor derive the saved date from the
+/// weekly plan. Inspecting fixed calories only changes the displayed graph.
+struct ForecastScenarios {
+    let forecast: WeightForecast
+    let weekly: ForecastSeries?
+    let planLimited: Bool
+    private let fixed: ForecastSeries
+
+    init?(weight: Double?, maintenance: Double?, calories: Int?, goal: Double?, direction: CoachGoal, pace: Double) {
+        guard let maintenance, let calories,
+              let forecast = WeightForecast(weight: weight, maintenance: maintenance, calories: calories,
+                                            goal: goal, direction: direction) else { return nil }
+        let aligned = IntakePace(maintenance: maintenance, calories: calories)?.direction == direction
+        let plan = aligned ? GoalTimeline(weight: weight, goal: goal, direction: direction, pace: pace) : nil
+        guard let fixed = ForecastSeries(forecast: forecast, plan: plan, maintenance: maintenance, calories: calories,
+                                        pace: pace, direction: direction, planned: false) else { return nil }
+        self.forecast = forecast
+        self.fixed = fixed
+        weekly = ForecastSeries(forecast: forecast, plan: plan, maintenance: maintenance, calories: calories,
+                                pace: pace, direction: direction, planned: true)
+        planLimited = plan != nil && weekly == nil
+    }
+
+    func display(showComparison: Bool) -> ForecastSeries {
+        showComparison ? fixed : (weekly ?? fixed)
+    }
+
+    var unavailablePlanMessage: String? {
+        guard weekly == nil, forecast.goal != nil else { return nil }
+        if planLimited { return "No plan date at this pace. Weekly targets would exceed the calorie or adjustment limits." }
+        switch forecast.outcome {
+        case .away: return "At this intake, weight moves away from your goal."
+        case .steady: return "At this intake, weight is likely to stay steady."
+        case .plateau: return "At this intake, weight levels off before your goal."
+        case .crossing, .later, .shortTerm: return "No weekly plan date is available at this intake."
+        case .open, .reached: return nil
+        }
+    }
+}
+
 /// A reversal can pass through the original x with a nonzero y offset.
 /// Decide the axis once per contact, then track absolute positions to the last sample.
 struct ForecastDrag {
@@ -348,19 +390,19 @@ struct WeightForecastView<GoalField: View>: View {
     @Binding var showPlan: Bool
     @ViewBuilder let goalField: () -> GoalField
     @State private var showDetails = false
-    @State private var planned = false
+    @State private var showComparison = false
     @State private var inspectedDay: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let forecast = WeightForecast(weight: weight, maintenance: maintenance, calories: calories,
-                                      goal: goal, direction: direction)
+        let scenarios = ForecastScenarios(weight: weight, maintenance: maintenance, calories: calories,
+                                          goal: goal, direction: direction, pace: pace)
         VStack(alignment: .leading, spacing: 8) {
             let header = typeSize >= .xxLarge
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                 : AnyLayout(HStackLayout(spacing: 4))
             header {
-                Text("Weight forecast").font(.subheadline.weight(.semibold))
+                Text(scenarios?.weekly == nil ? "Weight forecast" : "Compare forecasts").font(.subheadline.weight(.semibold))
                 if typeSize < .xxLarge { Spacer(minLength: 0) }
                 HStack(spacing: 4) {
                     Button {
@@ -392,29 +434,34 @@ struct WeightForecastView<GoalField: View>: View {
                 Text("Plan adjusts calories each week to maintain your chosen pace. Fixed intake uses [Chow and Hall’s model](https://pmc.ncbi.nlm.nih.gov/articles/PMC4127345/) to project weight at constant calories and activity. The grey line has its own calorie scale.")
                     .font(.footnote).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             }
-            let plan = GoalTimeline(weight: weight, goal: goal, direction: direction, pace: pace)
-            let weekly = series(forecast, plan: plan, planned: true)
-            let fixed = series(forecast, plan: plan, planned: false)
-            let isPlan = planned && weekly != nil
+            let isPlan = !showComparison && scenarios?.weekly != nil
             let dates = typeSize >= .xxLarge
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                 : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
             dates {
-                if let weekly {
+                if let weekly = scenarios?.weekly {
                     scenario(true, selected: isPlan) { estimate("Plan", days: weekly.horizon, selected: isPlan) }
                 }
-                if let forecast {
+                if let forecast = scenarios?.forecast {
                     scenario(false, selected: !isPlan) { headline(forecast.outcome, selected: !isPlan) }
                 }
             }
-            if let forecast, let display = isPlan ? weekly : fixed {
+            if let scenarios {
+                let forecast = scenarios.forecast
+                if scenarios.weekly != nil {
+                    Text("My goal uses the weekly plan. Fixed intake is for comparison.")
+                        .font(.footnote).foregroundStyle(theme.muted)
+                } else if !isPlan, case .crossing = forecast.outcome {
+                    Text("Fixed intake is a comparison. No weekly plan date is available.")
+                        .font(.footnote).foregroundStyle(theme.muted)
+                }
                 if !isPlan && forecast.outcome == .shortTerm {
                     Text("At over 1% body weight change per week, forecasts beyond seven days are unreliable.")
                         .font(.footnote).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("forecast.warning")
                 }
-                graph(display, forecast: forecast, isPlan: isPlan)
-                if plan != nil && weekly == nil {
+                graph(scenarios.display(showComparison: showComparison), forecast: forecast, isPlan: isPlan)
+                if scenarios.planLimited {
                     Text("Weekly steps exceed the calorie or adjustment limits. Try a slower pace.")
                         .font(.footnote).foregroundStyle(theme.muted)
                 }
@@ -427,14 +474,8 @@ struct WeightForecastView<GoalField: View>: View {
             }
         }
         .foregroundStyle(theme.ink)
-        .onChange(of: calories) { _, _ in planned = false; inspectedDay = nil }
+        .onChange(of: calories) { _, _ in inspectedDay = nil }
         .onChange(of: [weight, goal, maintenance, pace]) { _, _ in inspectedDay = nil }
-    }
-
-    private func series(_ forecast: WeightForecast?, plan: GoalTimeline?, planned: Bool) -> ForecastSeries? {
-        guard let forecast, let maintenance, let calories else { return nil }
-        return ForecastSeries(forecast: forecast, plan: plan, maintenance: maintenance,
-                              calories: calories, pace: pace, direction: direction, planned: planned)
     }
 
     private var missingMessage: String {
@@ -458,7 +499,7 @@ struct WeightForecastView<GoalField: View>: View {
         let value = date(after: days)
         return VStack(alignment: .leading, spacing: 2) {
             Text(title)
-            if selected { Text(value).font(.subheadline.bold()).monospacedDigit() }
+            Text(value).font(.subheadline.weight(selected ? .bold : .regular)).monospacedDigit()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title + ", " + value)
@@ -479,7 +520,7 @@ struct WeightForecastView<GoalField: View>: View {
 
     private func scenario<Content: View>(_ plan: Bool, selected: Bool, @ViewBuilder content: () -> Content) -> some View {
         Button {
-            planned = plan
+            showComparison = !plan
             inspectedDay = nil
         } label: {
             HStack(spacing: 5) {

@@ -3,6 +3,66 @@ import SwiftUI
 import Vision
 import VisionKit
 
+// VisionKit owns the camera session. Change only the rear LED, and release
+// the configuration lock immediately so scanning and autofocus can continue.
+@MainActor @Observable final class BarcodeTorch {
+    private(set) var isOn = false
+    private(set) var isAvailable = true
+    private(set) var failed = false
+    private let setPower: (Bool) throws -> Void
+    private var observations: [NSKeyValueObservation] = []
+
+    init(setPower: @escaping (Bool) throws -> Void) {
+        self.setPower = setPower
+    }
+
+    static func backCamera() -> BarcodeTorch? {
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              device.hasTorch else { return nil }
+        let torch = BarcodeTorch { on in
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            let mode: AVCaptureDevice.TorchMode = on ? .on : .off
+            guard device.isTorchModeSupported(mode), !on || device.isTorchAvailable else {
+                throw AVError(.torchLevelUnavailable)
+            }
+            device.torchMode = mode
+        }
+        // iOS can temporarily take the torch away, for example when the device gets hot.
+        torch.isAvailable = device.isTorchAvailable
+        torch.observations = [
+            device.observe(\.isTorchAvailable) { [weak torch] device, _ in
+                Task { @MainActor in
+                    torch?.isAvailable = device.isTorchAvailable
+                    if !device.isTorchAvailable { torch?.turnOff() }
+                }
+            },
+            device.observe(\.torchMode) { [weak torch] device, _ in
+                Task { @MainActor in
+                    if device.torchMode == .off { torch?.isOn = false }
+                }
+            }
+        ]
+        return torch
+    }
+
+    func toggle() {
+        guard isAvailable || isOn else { return }
+        do {
+            try setPower(!isOn)
+            isOn.toggle()
+            failed = false
+        } catch {
+            failed = true
+        }
+    }
+
+    func turnOff() {
+        if isOn { toggle() }
+        if !isOn { failed = false }
+    }
+}
+
 struct BarcodeScannerSheet: View {
     @Environment(\.ainsiTheme) private var theme
     let onCode: (String) -> Void
@@ -13,6 +73,12 @@ struct BarcodeScannerSheet: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.openURL) private var openURL
     @State private var camera = Camera.checking
+    @State private var torch: BarcodeTorch?
+    #if DEBUG && targetEnvironment(simulator)
+    private var simulatedScanner: Bool {
+        UserDefaults.standard.string(forKey: "testDiary") != nil && UserDefaults.standard.bool(forKey: "testBarcodeTorch")
+    }
+    #endif
     @State private var digits = ""
     @State private var finished = false
     @FocusState private var enteringCode: Bool
@@ -56,8 +122,12 @@ struct BarcodeScannerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { finished = true; dismiss() }
-                        .accessibilityIdentifier("barcode.cancel")
+                    Button("Cancel") {
+                        torch?.turnOff()
+                        finished = true
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("barcode.cancel")
                 }
                 if enteringCode {
                     ToolbarItem(placement: .confirmationAction) {
@@ -67,7 +137,17 @@ struct BarcodeScannerSheet: View {
                 }
             }
             .task(id: scenePhase) {
-                guard scenePhase == .active, !finished else { return }
+                guard scenePhase == .active, !finished else {
+                    torch?.turnOff()
+                    return
+                }
+                #if DEBUG && targetEnvironment(simulator)
+                if simulatedScanner {
+                    if torch == nil { torch = BarcodeTorch { _ in } }
+                    camera = .scanning
+                    return
+                }
+                #endif
                 guard DataScannerViewController.isSupported,
                       UIImagePickerController.isSourceTypeAvailable(.camera) else {
                     camera = .unavailable
@@ -76,7 +156,10 @@ struct BarcodeScannerSheet: View {
                 let granted = await AVCaptureDevice.requestAccess(for: .video)
                 guard !Task.isCancelled else { return }
                 if !granted { camera = AVCaptureDevice.authorizationStatus(for: .video) == .restricted ? .unavailable : .denied }
-                else { camera = DataScannerViewController.isAvailable ? .scanning : .unavailable }
+                else if DataScannerViewController.isAvailable {
+                    if torch == nil { torch = .backCamera() }
+                    camera = .scanning
+                } else { camera = .unavailable }
             }
             .onDisappear { finished = true }
         }
@@ -92,12 +175,19 @@ struct BarcodeScannerSheet: View {
                 Button("Resume scanning", systemImage: "barcode.viewfinder") { enteringCode = false }
                     .ainsiActionStyle()
             } else if scenePhase == .active && !finished {
-                LiveBarcodeCamera(onCode: { code in
-                    guard !enteringCode, scenePhase == .active else { return }
-                    submit(code)
-                }, onFailure: { camera = .unavailable })
+                preview
                     .frame(height: verticalSizeClass == .compact ? 160 : 252)
                     .clipShape(RoundedRectangle(cornerRadius: 24))
+                    .overlay(alignment: .topTrailing) {
+                        if let torch, torch.isAvailable || torch.isOn {
+                            torchButton(torch).padding(12)
+                        }
+                    }
+                    .onDisappear { torch?.turnOff() }
+                if torch?.failed == true {
+                    Text("Couldn’t switch the flashlight. Try again.")
+                        .font(.footnote).foregroundStyle(theme.muted)
+                }
                 Text("Scan a barcode or GS1 product QR code.")
                     .font(.subheadline).foregroundStyle(theme.muted)
             }
@@ -116,8 +206,40 @@ struct BarcodeScannerSheet: View {
         }
     }
 
+    @ViewBuilder private var preview: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if simulatedScanner { Color(white: 0.18) } else { liveCamera }
+        #else
+        liveCamera
+        #endif
+    }
+
+    private var liveCamera: some View {
+        LiveBarcodeCamera(torch: torch, onCode: { code in
+            guard !enteringCode, scenePhase == .active else { return }
+            submit(code)
+        }, onFailure: { camera = .unavailable })
+    }
+
+    private func torchButton(_ torch: BarcodeTorch) -> some View {
+        Button { torch.toggle() } label: {
+            Image(systemName: torch.isOn ? "flashlight.on.fill" : "flashlight.off.fill")
+                .font(.title2)
+                .foregroundStyle(torch.isOn ? Color.black : .white)
+                .frame(width: 46, height: 46)
+                .background(torch.isOn ? Color.yellow : .black.opacity(0.72), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("barcode.torch")
+        .accessibilityLabel("Flashlight")
+        .accessibilityValue(torch.isOn ? "On" : "Off")
+        .sensoryFeedback(.selection, trigger: torch.isOn)
+    }
+
     private func submit(_ raw: String) {
         guard !finished, let code = BarcodeCode.validated(raw) else { return }
+        torch?.turnOff()
         finished = true
         enteringCode = false
         onCode(code)
@@ -126,6 +248,7 @@ struct BarcodeScannerSheet: View {
 }
 
 private struct LiveBarcodeCamera: UIViewControllerRepresentable {
+    let torch: BarcodeTorch?
     let onCode: (String) -> Void
     let onFailure: () -> Void
 
@@ -152,6 +275,7 @@ private struct LiveBarcodeCamera: UIViewControllerRepresentable {
     }
 
     static func dismantleUIViewController(_ controller: DataScannerViewController, coordinator: Coordinator) {
+        coordinator.parent.torch?.turnOff()
         controller.delegate = nil
         controller.stopScanning()
     }
@@ -164,6 +288,7 @@ private struct LiveBarcodeCamera: UIViewControllerRepresentable {
                          allItems: [RecognizedItem]) {
             for case .barcode(let barcode) in addedItems {
                 guard let raw = barcode.payloadStringValue, let code = BarcodeCode.validated(raw) else { continue }
+                parent.torch?.turnOff()
                 scanner.delegate = nil
                 scanner.stopScanning()
                 parent.onCode(code)
@@ -173,6 +298,7 @@ private struct LiveBarcodeCamera: UIViewControllerRepresentable {
 
         func dataScanner(_ scanner: DataScannerViewController,
                          becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            parent.torch?.turnOff()
             parent.onFailure()
         }
     }

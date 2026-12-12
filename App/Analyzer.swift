@@ -276,6 +276,7 @@ enum Analyzer {
         var piecesPerServing: Int?
         var quality: QualityEstimates?
         var plantFoods: [String]?
+        var icon: String?
 
         func applyQuality(to item: inout Food) {
             item.quality = quality?.values
@@ -729,6 +730,7 @@ enum Analyzer {
         }
         var item = Food()
         item.name = line.name
+        item.icon = FoodIcon.validated(line.icon)
         item.portion = line.portion ?? ""
         item.restaurant = restaurant.isEmpty ? line.restaurant ?? "" : restaurant
         item.note = line.note ?? ""

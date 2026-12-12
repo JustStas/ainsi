@@ -2,6 +2,75 @@ import XCTest
 @testable import Ainsi
 
 final class DiaryStripTests: XCTestCase {
+    @MainActor func testCalendarAndLogShareFractionalDaysAcrossMonthBoundaryAndReversal() {
+        let today = Day.date("2024-04-01")
+        let days = DiaryStripDays(around: today, through: today)
+        let motion = DiaryDayMotion()
+        let width: CGFloat = 56
+        let inset: CGFloat = 112
+        let todayX = CGFloat(days.lastIndex) * width - inset
+        func drag(_ dx: CGFloat, time: TimeInterval) {
+            motion.track(days.position(x: todayX - dx, width: width, inset: inset), in: days, time: time)
+        }
+        drag(28, time: 0)
+        XCTAssertEqual(motion.pages.map(Day.key), ["2024-03-31", "2024-04-01"])
+        XCTAssertEqual(motion.fraction, 0.5, accuracy: 0.001)
+        drag(70, time: 0.4)
+        XCTAssertEqual(motion.pages.map(Day.key), ["2024-03-30", "2024-03-31"])
+        XCTAssertEqual(motion.fraction, 0.75, accuracy: 0.001)
+        drag(14, time: 1)
+        XCTAssertEqual(motion.pages.map(Day.key), ["2024-03-31", "2024-04-01"])
+        XCTAssertEqual(motion.fraction, 0.75, accuracy: 0.001)
+        XCTAssertFalse(motion.fast)
+        drag(-50, time: 1.5)
+        XCTAssertEqual(motion.pages, [today])
+        XCTAssertEqual(motion.fraction, 0)
+    }
+
+    @MainActor func testFastCalendarGlideIsBoundedAndClearsWhenSettled() {
+        let today = Day.date("2026-12-12")
+        let days = DiaryStripDays(around: today, through: today)
+        let motion = DiaryDayMotion()
+        let start = CGFloat(days.lastIndex)
+        motion.track(start, in: days, time: 0)
+        motion.track(start - 20.25, in: days, time: 0.25)
+        XCTAssertTrue(motion.fast)
+        XCTAssertTrue(motion.showsEntries(for: today, selected: today))
+        XCTAssertTrue(motion.showsEntries(for: Day.date("2026-12-11"), selected: today))
+        XCTAssertFalse(motion.showsEntries(for: Day.date("2026-12-10"), selected: today))
+        XCTAssertFalse(motion.showsEntries(for: Day.date("2026-11-22"), selected: today))
+        XCTAssertEqual(motion.pages.map(Day.key), ["2026-11-21", "2026-11-22"])
+        XCTAssertEqual(motion.fraction, 0.75, accuracy: 0.001)
+        motion.track(start - 21, in: days, time: 0.55)
+        XCTAssertFalse(motion.fast)
+        motion.reset()
+        XCTAssertTrue(motion.pages.isEmpty)
+        XCTAssertTrue(motion.showsEntries(for: Day.date("2026-11-21"), selected: Day.date("2026-11-21")))
+        XCTAssertEqual(motion.fraction, 0)
+        motion.track(start - 21.5, in: days, time: 1)
+        XCTAssertEqual(motion.pages.count, 2)
+        XCTAssertEqual(motion.fraction, 0.5, accuracy: 0.001)
+    }
+
+    func testLogSwipeStepsByOneCalendarDayAndStopsAtToday() {
+        let today = Day.date("2024-04-01")
+        let yesterday = Day.date("2024-03-31")
+        XCTAssertEqual(DiaryDaySwipe.neighbor(from: today, through: today, dx: 900), yesterday)
+        XCTAssertEqual(DiaryDaySwipe.neighbor(from: yesterday, through: today, dx: -80), today)
+        XCTAssertNil(DiaryDaySwipe.neighbor(from: today, through: today, dx: -900))
+        XCTAssertNil(DiaryDaySwipe.neighbor(from: yesterday, through: today, dx: 0))
+        XCTAssertEqual(DiaryDaySwipe.neighbor(from: Day.date("2024-03-01"), through: today, dx: 80),
+                       Day.date("2024-02-29"))
+    }
+
+    func testLogSwipeAcceptsFlickOrLongDragButIgnoresJitterAndReversal() {
+        XCTAssertTrue(DiaryDaySwipe.commits(dx: 135, projected: 135, width: 400))
+        XCTAssertTrue(DiaryDaySwipe.commits(dx: -45, projected: -235, width: 400))
+        XCTAssertFalse(DiaryDaySwipe.commits(dx: 18, projected: 300, width: 400))
+        XCTAssertFalse(DiaryDaySwipe.commits(dx: -78, projected: -80, width: 400))
+        XCTAssertFalse(DiaryDaySwipe.commits(dx: 130, projected: -60, width: 400))
+    }
+
     func testFeedbackTracksOnlyDayCrossingsDuringDragAndGlide() {
         let today = Day.date("2026-12-03")
         let days = DiaryStripDays(around: today, through: today)
@@ -58,6 +127,154 @@ final class DiaryStripTests: XCTestCase {
 }
 
 @MainActor final class DiaryTests: XCTestCase {
+    func testLegacyMealOrderSurvivesEditingAndReloadingAlongsideWater() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let day = "2026-12-12"
+        let first = Food(name: "First", kcal: 100)
+        var second = Food(name: "Second", kcal: 200)
+        let last = Food(name: "Last", kcal: 300)
+        let glass = WaterEntry(id: UUID(), ml: 250, loggedAt: Date(timeIntervalSince1970: 200))
+        var old = Diary.State()
+        old.meals[day] = [first, second, last]
+        old.water = [day: [glass]]
+        old.cloud = CloudIndex(versions: [
+            "food." + second.id.uuidString: CloudVersion(time: Date(timeIntervalSince1970: 100), nonce: "b"),
+            "food." + last.id.uuidString: CloudVersion(time: Date(timeIntervalSince1970: 300), nonce: "c")
+        ])
+        try JSONEncoder().encode(old).write(to: url)
+        let diary = Diary(url: url)
+        XCTAssertEqual(diary.journalEntries(day: day, foods: diary.foods(day)),
+                       [.food(first), .food(second), .water(glass), .food(last)])
+        second.kcal = 210
+        XCTAssertTrue(diary.save([second], day: day))
+        let restored = Diary(url: url)
+        XCTAssertEqual(restored.journalEntries(day: day, foods: restored.foods(day)),
+                       [.food(first), .food(second), .water(glass), .food(last)])
+        XCTAssertEqual(restored.hydration(day: day).water, 250)
+        XCTAssertEqual(restored.dailyCalories[day], 610)
+    }
+
+    func testCloudMealChangesRefreshRecentFoodsWithoutHealthWrites() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-12"
+        XCTAssertTrue(diary.quickAdd(Food(name: "Soup", kcal: 400), day: day))
+        var item = try XCTUnwrap(diary.foods(day).first)
+        let revision = diary.mealRevision
+        let healthRevision = diary.localRevision
+        var synced = diary.cloudState
+        item.kcal = 500
+        synced.meals[day] = [item]
+        try diary.commitCloud(synced)
+        XCTAssertEqual(diary.mealRevision, revision + 1)
+        XCTAssertEqual(RecentFoods.entries(in: diary.loggedFoods).first?.food, item)
+        XCTAssertNil(diary.deletionNotice)
+        synced.meals[day] = nil
+        try diary.commitCloud(synced)
+        XCTAssertEqual(diary.mealRevision, revision + 2)
+        XCTAssertEqual(diary.localRevision, healthRevision)
+        XCTAssertTrue(diary.loggedFoods.isEmpty)
+        XCTAssertTrue(diary.healthPendingWrites.isEmpty)
+    }
+
+    func testDeletingQuickAddStartsANewUndoNoticeAndCloudRestoreEndsIt() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-12"
+        XCTAssertTrue(diary.quickAdd(Food(name: "Soup", kcal: 400), day: day))
+        let item = try XCTUnwrap(diary.foods(day).first)
+        let added = try XCTUnwrap(diary.deletionNotice)
+        XCTAssertEqual(diary.deletionNotice?.id, added.id)
+        diary.delete(item, day: day)
+        let deleted = try XCTUnwrap(diary.deletionNotice)
+        XCTAssertNotEqual(added.id, deleted.id)
+        XCTAssertNotEqual(added.title, deleted.title)
+        XCTAssertEqual(diary.deletedEntry, item)
+        var synced = diary.cloudState
+        synced.meals["2026-12-11"] = [item]
+        try diary.commitCloud(synced)
+        XCTAssertNil(diary.deletionNotice)
+        diary.undoDeletion()
+        XCTAssertTrue(diary.foods(day).isEmpty)
+        XCTAssertEqual(diary.foods("2026-12-11"), [item])
+    }
+
+    func testUndoQuickAddRestoresOnlyTheAffectedMealAndDayStatus() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-12"
+        let food = Food(name: "Soup", kcal: 400, multiplier: 0.5)
+        diary.setLogStatus(.fasting, day: day)
+        XCTAssertNotNil(diary.foodSaveWarning(for: [food], day: day))
+        XCTAssertTrue(diary.quickAdd(food, day: day))
+        XCTAssertEqual(diary.dailyCalories[day], 200)
+        XCTAssertNotEqual(diary.foods(day).first?.id, food.id)
+        diary.undoDeletion()
+        XCTAssertEqual(diary.logStatus(day), .fasting)
+        XCTAssertTrue(diary.foods(day).isEmpty)
+        XCTAssertTrue(diary.quickAdd(food, day: day))
+        let notice = try XCTUnwrap(diary.deletionNotice)
+        diary.save([food], day: day)
+        XCTAssertEqual(diary.deletionNotice?.id, notice.id)
+        diary.undoDeletion()
+        XCTAssertEqual(diary.foods(day), [food])
+        XCTAssertEqual(diary.logStatus(day), .recorded)
+        XCTAssertTrue(diary.quickAdd(food, day: day))
+        var edited = try XCTUnwrap(diary.foods(day).last)
+        edited.kcal = 500
+        diary.save([edited], day: day)
+        XCTAssertNil(diary.deletionNotice)
+        diary.undoDeletion()
+        XCTAssertEqual(diary.foods(day), [food, edited])
+        XCTAssertTrue(diary.quickAdd(food, day: day))
+        let moved = try XCTUnwrap(diary.foods(day).last)
+        XCTAssertTrue(diary.save([moved], day: "2026-12-11", movingFrom: day))
+        XCTAssertNil(diary.deletionNotice)
+        diary.undoDeletion()
+        XCTAssertEqual(diary.foods("2026-12-11"), [moved])
+    }
+
+    func testPlainWaterFromFoodPreservesFastingAndCannotCompleteAnEmptyDay() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-09"
+        diary.save([Food(name: "Lunch", kcal: 1300, protein: 40)], day: day)
+        diary.setLogStatus(.fasting, day: day, overridingFood: true)
+        let water = Food(name: "Still", kcal: 0, multiplier: 0.5, publishedQuality: ["waterMl": 500, "fluidsMl": 500])
+        XCTAssertTrue(diary.save([water], day: day))
+        XCTAssertEqual(diary.logStatus(day), .fasting)
+        XCTAssertEqual(diary.dailyCalories[day], 0)
+        XCTAssertEqual(diary.hydration(day: day).water, 250)
+        let other = "2026-12-08"
+        let second = Food(name: "Sparkling", kcal: 0, quality: ["waterMl": 250])
+        diary.save([second], day: other)
+        XCTAssertEqual(diary.logStatus(other), .unresolved)
+        XCTAssertNil(diary.dailyCalories[other])
+        XCTAssertEqual(Diary(url: url).hydration(day: other).water, 250)
+        diary.save([Food(name: "Rice", kcal: 100, protein: 2)], day: other)
+        XCTAssertTrue(diary.effectiveFoods(other).total(\.protein).complete)
+        XCTAssertEqual(diary.dailyCalories[other], 100)
+        diary.save([Food(name: "Soup", kcal: 100, millilitresPerServing: 300)], day: day)
+        XCTAssertEqual(diary.dailyCalories[day], 1400)
+        XCTAssertEqual(diary.hydration(day: day).fluids, 250)
+    }
+
+    func testEmptyYesterdayCannotBeConfirmedAsLogged() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        diary.save([Food(kcal: 2000)], day: "2026-12-08")
+        let review = try XCTUnwrap(diary.previousDayLogReview(at: reviewMorning))
+        diary.resolveDayLogReview(review, with: .complete, at: reviewMorning)
+        XCTAssertNotNil(diary.previousDayLogReview(at: reviewMorning))
+        XCTAssertNil(diary.dailyCalories[review.day])
+    }
+
     func testWaterEditAndDeleteTargetOnlyTheSelectedEntry() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

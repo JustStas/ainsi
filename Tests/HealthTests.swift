@@ -78,9 +78,16 @@ import XCTest
 
             XCTAssertEqual(diary.healthSources.map(\.id), ["tracker.a", "tracker.b"])
             XCTAssertNil(diary.healthFood(day))
+            XCTAssertTrue(diary.needsHealthNutritionSource)
+            XCTAssertNil(diary.widgetSnapshot(for: Day.date(day)).kcal)
+            XCTAssertNil(diary.nutrition(on: Day.date(day)).overviewAmount(\.kcal, isToday: true).value)
+            XCTAssertEqual(diary.widgetSnapshot(for: Day.date(otherDay)).kcal, 0)
+            XCTAssertEqual(diary.foodSaveWarning(for: [Food(kcal: 100)], day: day)?.before, .unknown)
             var settings = diary.healthSettings
             settings.nutritionSourceID = "tracker.b"
             diary.setHealthSettings(settings)
+            XCTAssertFalse(diary.needsHealthNutritionSource)
+            XCTAssertEqual(diary.widgetSnapshot(for: Day.date(day)).kcal, 100)
             XCTAssertEqual(diary.healthFood(day)?.kcal, 100)
             XCTAssertNil(diary.healthFood(day)?.protein)
             XCTAssertEqual(diary.dailyCalories[day], 100)
@@ -103,6 +110,78 @@ import XCTest
             XCTAssertNil(diary.healthFood(day))
             diary.applyHealthSnapshot([trackerA, trackerB], at: syncDate)
             XCTAssertEqual(diary.healthFood(day)?.kcal, 240)
+        }
+    }
+
+    func testSharingRoundTripDoesNotGrantExtraPermissions() async {
+        var draft = HealthSettings(enabled: true)
+        draft.readWeight = false
+        draft.writeWeight = false
+        draft.writeNutrition = false
+        var sharing = HealthSharingDraft()
+        var expected = draft
+        sharing.setSharing(true, in: &draft)
+        XCTAssertTrue(draft.syncAinsi)
+        draft.nutritionSourceID = "tracker.b"
+        expected.nutritionSourceID = draft.nutritionSourceID
+        sharing.setSharing(false, in: &draft)
+        XCTAssertFalse(draft.syncAinsi)
+        XCTAssertEqual(draft.readWeight, expected.readWeight)
+        XCTAssertEqual(draft.readNutrition, expected.readNutrition)
+        XCTAssertEqual(draft.writeWeight, expected.writeWeight)
+        XCTAssertEqual(draft.writeNutrition, expected.writeNutrition)
+        XCTAssertEqual(draft.nutritionSourceID, expected.nutritionSourceID)
+        sharing.setSharing(true, in: &draft)
+        draft.shareDayLabels = false
+        sharing.setOption(\.writeNutrition, to: false, in: &draft)
+        XCTAssertFalse(draft.syncAinsi)
+        XCTAssertFalse(draft.readWeight)
+        XCTAssertFalse(draft.writeNutrition)
+        sharing.setSharing(true, in: &draft)
+        XCTAssertFalse(draft.shareDayLabels)
+    }
+
+    func testSavePreviewMatchesFinalTotalForImportFastAndWaterConversion() async {
+        withDiary { diary, _ in
+            enable(diary)
+            diary.applyHealthSnapshot([sample(.energy, 1800)], at: syncDate)
+            let apple = Food(name: "Apple", kcal: 160, multiplier: 0.5)
+            let water = Food(id: apple.id, name: "Water", kcal: 0, quality: ["waterMl": 250])
+            XCTAssertNil(diary.foodSaveWarning(for: [water], day: day))
+            let warning = diary.foodSaveWarning(for: [apple], day: day)
+            XCTAssertEqual(warning?.before, .complete(1800))
+            XCTAssertEqual(warning?.after, .complete(80))
+            XCTAssertEqual(warning?.replacesHealth, true)
+            XCTAssertEqual(diary.dailyCalories[day], 1800)
+            diary.save([apple], day: day)
+            XCTAssertEqual(diary.dailyCalories[day], warning?.after.value)
+            XCTAssertNil(diary.foodSaveWarning(for: [apple], day: day))
+            diary.setLogStatus(.fasting, day: day, overridingFood: true)
+            XCTAssertNil(diary.foodSaveWarning(for: [apple], day: day))
+            XCTAssertNil(diary.foodSaveWarning(for: [water], day: day))
+            let next = diary.foodSaveWarning(for: [Food(kcal: 25)], day: day)
+            XCTAssertEqual(next?.endsFast, true)
+            XCTAssertEqual(next?.before, .complete(0))
+            XCTAssertEqual(next?.after, .complete(105))
+            diary.setLogStatus(nil, day: day)
+            let after = diary.nutritionAfterSaving([water], day: day)
+            XCTAssertEqual(after.amount(\.kcal), .complete(1800))
+            diary.save([water], day: day)
+            XCTAssertEqual(diary.dailyCalories[day], 1800)
+            XCTAssertFalse(diary.healthPendingWrites.contains { $0.value != nil })
+        }
+    }
+
+    func testWaterDoesNotHideHealthOrGenerateANutritionWrite() async {
+        withDiary { diary, _ in
+            enable(diary)
+            diary.applyHealthSnapshot([sample(.energy, 1800)], at: syncDate)
+            let water = Food(name: "Water", kcal: 0, quality: ["waterMl": 250, "fluidsMl": 250])
+            diary.save([water], day: day)
+            XCTAssertEqual(diary.hydration(day: day).water, 250)
+            XCTAssertEqual(diary.dailyCalories[day], 1800)
+            XCTAssertEqual(diary.effectiveFoods(day).first?.sourceType, "apple_health")
+            XCTAssertTrue(diary.healthPendingWrites.isEmpty)
         }
     }
 

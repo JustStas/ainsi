@@ -43,7 +43,7 @@ struct ProgressScreen: View {
                     .font(.subheadline).foregroundStyle(theme.muted)
                 let current = Text("\(kg(value)) kg")
                     .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
-                let caption = Text("7-day average").font(.subheadline).foregroundStyle(theme.muted)
+                let caption = Text(history.days.last?.averageTitle ?? "7-day average").font(.subheadline).foregroundStyle(theme.muted)
                 let average = Text(history.days.last?.average.map { "\(kg($0)) kg" } ?? "—")
                     .font(.headline.monospacedDigit()).foregroundStyle(theme.accent)
                     .accessibilityIdentifier("weight.average")
@@ -75,7 +75,9 @@ struct ProgressScreen: View {
             }
             if let change = history.weeklyDifference {
                 let value = abs(change) < 0.005 ? "Unchanged" : (change > 0 ? "+" : "−") + kg(abs(change)) + " kg"
-                Text(value + " vs previous 7-day average")
+                let previous = history.days.dropLast(7).last?.measurementCount == 1
+                    ? " vs one weigh-in last week" : " vs previous 7-day average"
+                Text(value + previous)
                     .font(.subheadline).foregroundStyle(theme.muted)
                     .accessibilityIdentifier("weight.change")
             }
@@ -143,7 +145,7 @@ private struct WeightGraph: View {
                             .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .butt,
                                                    dash: segment.isDashed ? [3, 3] : []))
                             .accessibilityLabel(shortDate(point.day) + (point.weight == nil ? ", no weigh-in" : ""))
-                            .accessibilityValue("7-day average: \(kg(average)) kg")
+                            .accessibilityValue("\(point.averageTitle), \(kg(average)) kg")
                     }
                 }
             }
@@ -152,7 +154,7 @@ private struct WeightGraph: View {
                     PointMark(x: .value("Date", Day.date(point.day)), y: .value("7-day average", average))
                         .symbol(.diamond).symbolSize(35)
                         .foregroundStyle(theme.accent)
-                        .accessibilityLabel("7-day average, " + shortDate(point.day))
+                        .accessibilityLabel(point.averageTitle + ", " + shortDate(point.day))
                         .accessibilityValue("\(kg(average)) kg")
                 }
             }

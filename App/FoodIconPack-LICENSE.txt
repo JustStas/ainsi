@@ -1,0 +1,25 @@
+Food Icon Pack Classic by Michael Bollin
+https://foodiconpack.com
+Source: https://github.com/michaelbollin/food-icons/tree/6ac3ac63cc44fb8ed5b9fa5936a381f214092583/classic
+
+Ainsi uses the dish, beverage and ingredient SVGs as monochrome templates.
+The templates specify black instead of currentColor. The app applies its own
+tint, background and size. Duplicate names use the dish or beverage artwork.
+The artwork is distributed under CC BY 4.0 separately from the app code.
+Original license follows.
+
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+
+Copyright (c) Michael Bollin
+
+SVG and PNG files in the `icons/` directory are licensed under the Creative
+Commons Attribution 4.0 International License.
+
+https://creativecommons.org/licenses/by/4.0/
+
+Attribution and FAQ: https://foodiconpack.com/license
+
+Suggested attribution:
+  Icons by Food Icon Pack (https://foodiconpack.com), CC BY 4.0
+
+Scripts in `scripts/` are MIT licensed (see file headers).

@@ -200,6 +200,20 @@ final class CaptureDraftTests: XCTestCase {
         XCTAssertEqual(session.destination(for: "2026-12-02"), "2026-12-02")
     }
 
+    func testCountryChosenBeforeTypingBelongsToThisMeal() {
+        var session = CaptureSession()
+        session.draftCountry = "FR"
+        let empty = session.snapshot(for: "2026-12-01", country: "FR", analysing: false)
+        session.record(empty)
+        XCTAssertEqual(session.draftCountry, "FR")
+        XCTAssertFalse(session.pinned)
+        session.note = "Bagel"
+        session.record(session.snapshot(for: "2026-12-01", country: session.draftCountry ?? "GB", analysing: false))
+        XCTAssertEqual(session.draftCountry, "FR")
+        session.record(empty)
+        XCTAssertNil(session.draftCountry)
+    }
+
     func testCountryStaysWithDraftUntilItIsEmpty() {
         var session = CaptureSession()
         XCTAssertNil(session.draftCountry)
@@ -471,5 +485,47 @@ extension CaptureDraftTests {
         let saved = try XCTUnwrap(local.parked().first)
         XCTAssertEqual(try saved.photos(for: draft).first?.jpeg, photo.jpeg)
         XCTAssertEqual(try local.cloudEntries(), try remote.cloudEntries())
+    }
+}
+
+extension CaptureDraftTests {
+    func testOnlyAnUnchangedPlainTextDraftCanBeConsumedAfterManualEntry() throws {
+        defer { try? store.clear() }
+        let tea = CaptureDraft(day: "2026-12-01", note: "  Tea  ")
+        XCTAssertEqual(tea.manualName, "Tea")
+        try store.save(tea, photos: [])
+        XCTAssertEqual(try store.load(), tea)
+        for other in [
+            CaptureDraft(day: tea.day, note: "Tea", restaurant: "Cafe"),
+            CaptureDraft(day: tea.day, note: "Tea", photoIDs: [UUID()]),
+            CaptureDraft(day: tea.day, note: "Tea", foods: [FoodDraft(Food(name: "Tea"))]),
+            CaptureDraft(day: tea.day, note: "Tea", analysing: true),
+            CaptureDraft(day: tea.day, note: "Tea\nToast"),
+            CaptureDraft(day: tea.day, note: "Tea, toast"),
+            CaptureDraft(day: tea.day, note: "  ")
+        ] {
+            XCTAssertNil(other.manualName)
+        }
+        let edited = CaptureDraft(day: tea.day, note: "Black tea")
+        try store.save(edited, photos: [])
+        XCTAssertFalse(try store.consumeManualDraft(matching: tea, saved: [Food(name: "Tea", kcal: 0)]))
+        XCTAssertEqual(try store.load(), edited)
+        XCTAssertFalse(try store.consumeManualDraft(matching: edited, saved: [Food(name: "Coffee", kcal: 0)]))
+        XCTAssertEqual(try store.load(), edited)
+        XCTAssertTrue(try store.consumeManualDraft(matching: edited, saved: [Food(name: "Black Tea", kcal: 0)]))
+        XCTAssertFalse(try store.hasDraftManifest())
+    }
+
+    func testManualEntryDoesNotConsumeRestaurantOrPhotoDrafts() throws {
+        defer { try? store.clear() }
+        let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in })
+        let original = CaptureDraft(day: "2026-12-01", note: "Tea", photoIDs: [photo.id])
+        try store.save(original, photos: [photo])
+        XCTAssertFalse(try store.consumeManualDraft(matching: original, saved: [Food(name: "Tea", kcal: 0)]))
+        XCTAssertEqual(try store.photos(for: original).first?.jpeg, photo.jpeg)
+        let restaurant = CaptureDraft(day: original.day, note: "Tea", restaurant: "Cafe")
+        try store.save(restaurant, photos: [])
+        XCTAssertFalse(try store.consumeManualDraft(matching: restaurant, saved: [Food(name: "Tea", kcal: 0)]))
+        XCTAssertEqual(try store.load(), restaurant)
     }
 }

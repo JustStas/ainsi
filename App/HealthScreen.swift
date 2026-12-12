@@ -1,11 +1,59 @@
 import SwiftUI
 
+/// Only the draft changes while the user explores multi-device sharing.
+/// Keep a separate snapshot of the options that this switch overrides.
+struct HealthSharingDraft {
+    private var beforeSharing: HealthSettings?
+    private var lastLabelChoice: Bool?
+    private var resumeSharing = false
+
+    mutating func setSharing(_ value: Bool, in draft: inout HealthSettings) {
+        guard value != draft.syncAinsi else { return }
+        if value {
+            beforeSharing = draft
+            draft.readWeight = true
+            draft.readNutrition = true
+            draft.writeWeight = true
+            draft.writeNutrition = true
+            draft.syncAinsi = true
+            if let lastLabelChoice { draft.shareDayLabels = lastLabelChoice }
+        } else {
+            lastLabelChoice = draft.shareDayLabels
+            draft.syncAinsi = false
+            if let previous = beforeSharing {
+                draft.readWeight = previous.readWeight
+                draft.readNutrition = previous.readNutrition
+                draft.writeWeight = previous.writeWeight
+                draft.writeNutrition = previous.writeNutrition
+                beforeSharing = nil
+            }
+        }
+    }
+
+    mutating func setOption(_ path: WritableKeyPath<HealthSettings, Bool>, to value: Bool, in draft: inout HealthSettings) {
+        guard draft[keyPath: path] != value else { return }
+        if path == \.syncAinsi {
+            setSharing(value, in: &draft)
+            return
+        }
+        if path == \.enabled {
+            if !value { resumeSharing = draft.syncAinsi }
+            setSharing(value && resumeSharing, in: &draft)
+        } else if !value && path != \.shareDayLabels {
+            // Restore the original choices before applying the explicit edit.
+            setSharing(false, in: &draft)
+        }
+        draft[keyPath: path] = value
+    }
+}
+
 struct HealthScreen: View {
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @EnvironmentObject private var health: HealthService
     @Environment(\.dismiss) private var dismiss
     @State private var draft = HealthSettings()
+    @State private var sharing = HealthSharingDraft()
     @State private var loaded = false
     @State private var applying = false
     @State private var confirmSharing = false
@@ -22,8 +70,12 @@ struct HealthScreen: View {
                     if connected {
                         Toggle("Sync enabled", isOn: setting(\.enabled))
                             .accessibilityIdentifier("health.enabled")
+                    } else {
+                        Label("Not connected", systemImage: "heart")
+                            .font(.headline)
+                            .accessibilityIdentifier("health.notConnected")
+                        Text("Apple Health is optional. Ainsi only reads or shares Health data after you connect and grant access.")
                     }
-                    Text("Read up to 90 days from other apps and share your Ainsi entries with Health.")
                     if !health.available {
                         Text("Apple Health is unavailable on this device.").foregroundStyle(.secondary)
                     }
@@ -40,7 +92,7 @@ struct HealthScreen: View {
                         Toggle("Calories, macros and fibre", isOn: setting(\.readNutrition))
                             .accessibilityIdentifier("health.readNutrition")
                     } header: { Text("Read from Health") }
-                    footer: { Text("Your Ainsi meals take priority over other apps’ totals for the same day.") }
+                    footer: { Text("Read up to 90 days from other apps. Your Ainsi meals take priority over other apps’ totals for the same day.") }
 
                     if draft.readNutrition && connected { sources }
 
@@ -174,19 +226,11 @@ struct HealthScreen: View {
 
     private var deviceSync: some View {
         Section {
-            Toggle(isOn: Binding(get: { draft.syncAinsi }, set: { value in
-                if value {
-                    draft.readWeight = true
-                    draft.readNutrition = true
-                    draft.writeWeight = true
-                    draft.writeNutrition = true
-                }
-                draft.syncAinsi = value
-            })) {
+            Toggle(isOn: setting(\.syncAinsi)) {
                 Label("Share meals and weight via Health", systemImage: "arrow.triangle.2.circlepath.icloud")
             }.accessibilityIdentifier("health.syncAinsi")
             if draft.syncAinsi {
-                Toggle("Share day labels on Ainsi meals", isOn: $draft.shareDayLabels)
+                Toggle("Share day labels on Ainsi meals", isOn: setting(\.shareDayLabels))
                     .accessibilityIdentifier("health.shareDayLabels")
             }
         } footer: {
@@ -237,6 +281,7 @@ struct HealthScreen: View {
         guard !busy else { return }
         if connected && !draft.enabled {
             store.setHealthSettings(draft)
+            if store.healthSettings == draft { sharing = HealthSharingDraft() }
             return
         }
         applying = true
@@ -245,15 +290,15 @@ struct HealthScreen: View {
             var proposed = draft
             proposed.enabled = true
             await health.requestPermissions(store, applying: proposed)
-            if store.healthSettings == proposed { draft = proposed }
+            if store.healthSettings == proposed {
+                draft = proposed
+                sharing = HealthSharingDraft()
+            }
         }
     }
 
     private func setting(_ path: WritableKeyPath<HealthSettings, Bool>) -> Binding<Bool> {
-        Binding(get: { draft[keyPath: path] }, set: { value in
-            draft[keyPath: path] = value
-            if !value { draft.syncAinsi = false }
-        })
+        Binding(get: { draft[keyPath: path] }, set: { sharing.setOption(path, to: $0, in: &draft) })
     }
 }
 
