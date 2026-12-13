@@ -46,6 +46,7 @@ final class AinsiUITests: XCTestCase {
         let close = app.buttons["Close"]
         let food = app.buttons["add.food"]
         let water = app.buttons["add.water"]
+        let weight = app.buttons["add.weight"]
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         let original = add.frame
         XCTAssertFalse(original.isEmpty)
@@ -55,6 +56,7 @@ final class AinsiUITests: XCTestCase {
         point.tap()
         XCTAssertTrue(water.waitForExistence(timeout: 4))
         XCTAssertTrue(food.exists)
+        XCTAssertTrue(weight.isHittable)
         snapshot(app, "Expanded Add tab")
         XCTAssertTrue(close.waitForExistence(timeout: 3), app.debugDescription)
         XCTAssertFalse(add.exists)
@@ -66,12 +68,16 @@ final class AinsiUITests: XCTestCase {
         XCTAssertEqual(close.frame.midY, original.midY, accuracy: 1, "Add \(original), Close \(close.frame)")
         XCTAssertFalse(food.frame.intersects(close.frame))
         XCTAssertFalse(water.frame.intersects(close.frame))
+        XCTAssertFalse(weight.frame.intersects(close.frame))
+        XCTAssertEqual(weight.frame.maxX, food.frame.maxX, accuracy: 1)
+        XCTAssertLessThanOrEqual(weight.frame.maxY, food.frame.minY)
         XCTAssertFalse(food.frame.intersects(water.frame))
         XCTAssertEqual(food.frame.maxX, water.frame.maxX, accuracy: 1)
         XCTAssertLessThanOrEqual(food.frame.maxY, water.frame.minY)
         point.tap()
         XCTAssertTrue(water.waitForNonExistence(timeout: 3))
         XCTAssertFalse(food.exists)
+        XCTAssertFalse(weight.exists)
         XCTAssertTrue(add.waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Today"].isSelected)
         tap(add)
@@ -1041,9 +1047,11 @@ final class AinsiUITests: XCTestCase {
         drag(-150)
         snapshot(app, "Today scrolled")
         XCTAssertFalse(app.buttons["overview.today.protein"].exists)
+        XCTAssertFalse(app.buttons["overview.weight.log"].exists)
         XCTAssertTrue(toggle.isHittable)
         tap(toggle)
         XCTAssertTrue(app.buttons["overview.today.protein"].isHittable)
+        XCTAssertTrue(app.buttons["overview.weight.log"].isHittable)
         XCTAssertEqual(balance.frame.height, initial, accuracy: 1)
         tap(toggle)
         XCTAssertFalse(app.buttons["overview.today.protein"].exists)
@@ -2129,6 +2137,38 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["goal.edit"])
         XCTAssertTrue(app.textFields["goal.fiber"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["goal.fiber"].value as? String, grams)
+    }
+
+    func testTodayWeightReminderWithFoodAndAddMenu() {
+        continueAfterFailure = false
+        let app = layoutApp(["testSummary"])
+        let reminder = app.buttons["overview.weight.log"]
+        let log = app.staticTexts["Food log"]
+        let value = app.textFields["weight.value"]
+        let date = app.buttons["weight.date"]
+        XCTAssertTrue(log.waitForExistence(timeout: 6))
+        XCTAssertTrue(reminder.isHittable)
+        XCTAssertLessThanOrEqual(reminder.frame.maxY, log.frame.minY)
+        snapshot(app, "Today weight reminder with lunch")
+        tap(reminder)
+        XCTAssertEqual(date.value as? String, dayKey(Date()))
+        enter("81", into: value)
+        tap(app.buttons["weight.save"])
+        XCTAssertTrue(log.waitForExistence(timeout: 5))
+        XCTAssertTrue(reminder.waitForNonExistence(timeout: 3))
+
+        tap(app.buttons["Add"])
+        tap(app.buttons["add.weight"])
+        XCTAssertTrue(value.waitForExistence(timeout: 5))
+        XCTAssertEqual(value.value as? String, "81.0")
+        tap(app.buttons["Cancel"])
+        selectDay(-1, in: app)
+        tap(app.buttons["Add"])
+        tap(app.buttons["add.weight"])
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        XCTAssertEqual(date.value as? String, dayKey(yesterday))
+        tap(app.buttons["Cancel"])
+        XCTAssertTrue(dayButton(-1, in: app).isSelected)
     }
 
     func testWeightAndGoal() {
@@ -4025,6 +4065,11 @@ extension AinsiUITests {
         let selected = dates.first { (chart.value as? String ?? "").hasPrefix($0.formatted(.dateTime.day().month(.abbreviated).locale(locale)) + ",") }
         guard let selected else { return XCTFail("Expected an earlier day in the chart") }
         let expected = selected.formatted(.dateTime.day().month(.wide).year().locale(locale))
+        tap(app.buttons["Add"])
+        tap(app.buttons["add.weight"])
+        XCTAssertTrue(app.buttons["weight.date"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["weight.date"].value as? String, dayKey(selected))
+        tap(app.buttons["Cancel"])
         tap(app.buttons["Add"])
         tap(app.buttons["add.water"])
         XCTAssertTrue(app.buttons["water.date"].waitForExistence(timeout: 4))

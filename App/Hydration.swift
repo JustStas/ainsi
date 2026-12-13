@@ -4,6 +4,7 @@ struct AddFan: View {
     let expanded: Bool
     let onFood: () -> Void
     let onWater: () -> Void
+    let onWeight: () -> Void
     let onCancel: () -> Void
 
     @Namespace private var glass
@@ -35,6 +36,7 @@ struct AddFan: View {
     private var actions: some View {
         VStack(alignment: .trailing, spacing: 14) {
             if expanded {
+                action("Weight", icon: "scalemass.fill", id: "weight", perform: onWeight)
                 action("Food", icon: "fork.knife", id: "food", perform: onFood)
                 action("Water", icon: "drop.fill", id: "water", perform: onWater)
             }

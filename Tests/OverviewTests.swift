@@ -402,7 +402,7 @@ final class ReviewSnapshotTests: XCTestCase {
                                         fluids: FluidProgress(water: 750, fluids: 1200, goal: 2000),
                                         target: 1860,
                                         macroTargets: MacroTargets(protein: 123, fat: 62, carbs: 202, fiber: 30),
-                                        isToday: true, compact: false, onToggle: {})
+                                        isToday: true, compact: false, onToggle: {}, onLogWeight: {})
                 .dynamicTypeSize(size).environment(\.locale, journalLocale)
                 .environment(\.ainsiTheme, theme.palette).background(theme.palette.bg)
             let host = UIHostingController(rootView: card)

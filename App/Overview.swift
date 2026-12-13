@@ -337,6 +337,7 @@ struct NutritionProgressBar: View {
 struct DayNutritionCard: View {
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var balanceSize: CGFloat = 38
     @ScaledMetric(relativeTo: .title2) private var compactSize: CGFloat = 23
     @ScaledMetric(relativeTo: .title3) private var unitSize: CGFloat = 20
@@ -350,6 +351,7 @@ struct DayNutritionCard: View {
     var onToggle: () -> Void
     var onMinimize: MinimizeFoodCorrection? = nil
     var onWaterLogged: ((String) -> Void)? = nil
+    var onLogWeight: (() -> Void)? = nil
 
     @State private var review: ReviewDay?
     @State private var selectedMacro: NutritionMetric?
@@ -387,7 +389,7 @@ struct DayNutritionCard: View {
             if compact {
                 collapsed(energy, budget: budget)
             } else if emptyWithoutGoals {
-                headline(energy, budget: budget).padding(.top, 12)
+                header(energy, budget: budget).padding(.top, 12)
                 hydration
                 Divider()
                 setupButton.frame(minHeight: 52)
@@ -414,15 +416,39 @@ struct DayNutritionCard: View {
         }
     }
 
+    private var inlineWeight: Bool { onLogWeight != nil && !compact && typeSize <= .xxLarge }
+
+    @ViewBuilder private var weightButton: some View {
+        if let onLogWeight {
+            Button(action: onLogWeight) {
+                ViewThatFits(in: .horizontal) {
+                    Text("Log weight").font(.subheadline.weight(.semibold))
+                    Image(systemName: "scalemass.fill")
+                }
+                .frame(minHeight: 30)
+            }
+            .modifier(ProminentAction(palette: .positive))
+            .accessibilityLabel("Log weight")
+            .accessibilityIdentifier("overview.weight.log")
+            .fadingOut(progress, over: 0.22...0.55)
+        }
+    }
+
+    @ViewBuilder private func header(_ energy: NutrientAmount, budget: NutritionBudget) -> some View {
+        HStack(spacing: 6) {
+            headline(energy, budget: budget)
+                .offset(y: (target == nil ? -3 : -12) * progress)
+            Spacer(minLength: 0)
+            if inlineWeight { weightButton.layoutPriority(1) }
+            if !emptyWithoutGoals { toggle.offset(y: -3 * progress) }
+        }
+        .frame(minHeight: 48)
+        if typeSize > .xxLarge { weightButton.padding(.top, 6) }
+    }
+
     private func expanded(_ energy: NutrientAmount, budget: NutritionBudget) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                headline(energy, budget: budget)
-                    .offset(y: (target == nil ? -3 : -12) * progress)
-                Spacer(minLength: 0)
-                toggle.offset(y: -3 * progress)
-            }
-            .frame(minHeight: 48)
+            header(energy, budget: budget)
             if let target {
                 energyBar(energy)
                     .padding(.trailing, 52 * progress)
@@ -538,9 +564,20 @@ struct DayNutritionCard: View {
         let suffix = Text(unit)
             .font(emptyWithoutGoals ? .headline : .system(size: unitFont, weight: .semibold))
             .accessibilityHidden(true)
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 8 - 2 * fraction) { number; suffix }.fixedSize()
-            VStack(alignment: .leading, spacing: 0) { number; suffix }
+        return Group {
+            if inlineWeight {
+                // Keep the header on one line throughout the fold, even as the font shrinks.
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    number
+                    suffix.lineLimit(1).minimumScaleFactor(0.55)
+                }
+                .frame(minWidth: 130, alignment: .leading)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8 - 2 * fraction) { number; suffix }.fixedSize()
+                    VStack(alignment: .leading, spacing: 0) { number; suffix }
+                }
+            }
         }
     }
 

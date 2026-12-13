@@ -697,12 +697,13 @@ struct Home: View {
     }
 
     private enum Sheet: Identifiable {
-        case water(String), settings, health, copy(Food), edit(Food, day: String, work: CaptureWork? = nil), repeatFood(Food, day: String)
+        case water(String), weight(String), settings, health, copy(Food), edit(Food, day: String, work: CaptureWork? = nil), repeatFood(Food, day: String)
 
         var id: String {
             switch self {
             case .copy(let food): return "copy-" + food.id.uuidString
             case .water(let day): return "water-" + day
+            case .weight(let day): return "weight-" + day
             case .settings: return "settings"
             case .health: return "health"
             case .edit(let food, _, _): return food.id.uuidString
@@ -792,6 +793,10 @@ struct Home: View {
                 WaterSheet(day: day, onLoggedDay: { logged in
                     if tab == .today { date = Day.date(logged) }
                 })
+            case .weight(let day):
+                NavigationStack { WeightEditor(day: day, weight: store.weights[day]) }
+                    .tint(theme.accent)
+                    .environment(\.locale, journalLocale)
             case .health:
                 HealthScreen()
             case .copy(let food):
@@ -882,6 +887,9 @@ struct Home: View {
                 }, onWater: {
                     showingAdd = false
                     screen = .water(Day.key(addDate))
+                }, onWeight: {
+                    showingAdd = false
+                    screen = .weight(Day.key(addDate))
                 }, onCancel: { showingAdd = false })
             }
     }
@@ -968,7 +976,8 @@ struct Home: View {
             DiaryScreen(date: $date, today: today,
                         onEdit: editFood,
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) },
-                        onOpenDraft: openMeal, onAdd: startMeal, onMinimize: minimizeCorrection)
+                        onOpenDraft: openMeal, onAdd: startMeal,
+                        onLogWeight: { screen = .weight($0) }, onMinimize: minimizeCorrection)
                 .navigationTitle("Today")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(theme.bg, for: .navigationBar)
@@ -1630,6 +1639,7 @@ struct DiaryScreen: View {
     let onCopy: (Food) -> Void
     var onOpenDraft: (CaptureDraftStore) -> Void = { _ in }
     var onAdd: () -> Void = {}
+    var onLogWeight: (String) -> Void = { _ in }
     var onMinimize: MinimizeFoodCorrection? = nil
 
     private struct WaterSelection: Identifiable {
@@ -1641,7 +1651,6 @@ struct DiaryScreen: View {
     @State private var editingWater: WaterSelection?
     @State private var deletingWater: WaterSelection?
     @State private var pickingDate = false
-    @State private var loggingWeight = false
     @State private var compactDay: String?
     @State private var inspected: UUID?
     // A drag that ends inside the same plain button can otherwise open its editor.
@@ -1700,11 +1709,6 @@ struct DiaryScreen: View {
         }
         .sheet(item: $editingWater) { selection in
             WaterSheet(day: selection.day, entry: selection.entry)
-        }
-        .sheet(isPresented: $loggingWeight) {
-            NavigationStack { WeightEditor(day: day, weight: store.weights[day]) }
-                .tint(theme.accent)
-                .environment(\.locale, journalLocale)
         }
         .alert("Delete water entry?", isPresented: Binding(
             get: { deletingWater != nil },
@@ -1789,7 +1793,8 @@ struct DiaryScreen: View {
                                        fluids: FluidProgress(water: drinks.water, fluids: drinks.fluids, goal: fluidGoal),
                                        target: goals?.calories, macroTargets: targets, isToday: isToday,
                                        compact: compact, onToggle: { setSummary(compact: !compact, for: key) },
-                                       onMinimize: onMinimize, onWaterLogged: { date = Day.date($0) })
+                                       onMinimize: onMinimize, onWaterLogged: { date = Day.date($0) },
+                                       onLogWeight: isToday && store.weights[key] == nil ? { onLogWeight(key) } : nil)
         let empty = journal.isEmpty && unfinished.isEmpty && nutrition.status == .unresolved
         let log = List {
             if !pinSummary {
@@ -1830,26 +1835,6 @@ struct DiaryScreen: View {
                         .listRowSeparator(.hidden)
                 }
                 .listSectionSeparator(.hidden)
-                if isToday && store.weights[key] == nil {
-                    Section {
-                        Button { loggingWeight = true } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "scalemass").foregroundStyle(theme.muted)
-                                Text("Log weight").fontWeight(.medium)
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(theme.muted)
-                            }
-                            .frame(minHeight: 64)
-                            .padding(.horizontal, 18).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("overview.weight.log")
-                        .listRowBackground(Theme.panelShape.fill(theme.panel))
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                    }
-                    .listSectionSeparator(.hidden)
-                }
             } else {
                 Section {
                     logHeader(nutrition, count: journal.count)
