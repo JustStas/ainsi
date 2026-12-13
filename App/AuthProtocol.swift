@@ -4,7 +4,11 @@ import Security
 
 struct AuthFailure: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    let httpStatus: Int?
+    init(_ message: String, httpStatus: Int? = nil) {
+        self.message = message
+        self.httpStatus = httpStatus
+    }
     var errorDescription: String? { message }
     static let validation = AuthFailure("Could not verify your ChatGPT account. Sign in again.")
     static let permission = AuthFailure("Access to your ChatGPT plan was denied. Check your feature access and permissions in ChatGPT.")

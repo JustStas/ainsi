@@ -182,26 +182,28 @@ enum BarcodeProduct {
 extension Analyzer {
     static func readProductLabel(images: [Data], note: String, country: String,
                                  preview: Preview? = nil, progress: Progress? = nil) async throws -> Analysis {
-        guard !images.isEmpty else { throw LabelFailure() }
-        let description = """
-        Read exactly one packaged product from its visible nutrition table. Use the printed serving basis, or
-        100 g / 100 ml when no serving is specified. Do not use the entire package as the portion unless stated.
-        Use sourceType label. Preserve printed values. If energy is absent but protein, fat and carbohydrate
-        are readable, estimate calories from those macros and mark kcal estimated. If neither energy nor
-        all three macros are legible, return no items. Infer all other relevant nutrients using the product,
-        ingredients and serving, even when the label only lists macros.
-        User's optional product description: \(note)
-        """
-        let result = try await analyze(images: images, note: description, restaurant: "", country: country,
-                                       city: "", website: "", preview: preview, progress: progress)
-        guard result.items.count == 1, let item = result.items.first, item.sourceType == "label",
-              item.kcal != nil else { throw LabelFailure() }
-        if item.isEstimated("kcal") {
-            guard item.protein != nil, item.fat != nil, item.carbs != nil,
-                  !item.isEstimated("protein"), !item.isEstimated("fat"), !item.isEstimated("carbs")
-            else { throw LabelFailure() }
+        try await AnalysisDiagnostics.track(.label, preferred: FoodAnalysisPreferences.current().model) {
+            guard !images.isEmpty else { throw LabelFailure() }
+            let description = """
+            Read exactly one packaged product from its visible nutrition table. Use the printed serving basis, or
+            100 g / 100 ml when no serving is specified. Do not use the entire package as the portion unless stated.
+            Use sourceType label. Preserve printed values. If energy is absent but protein, fat and carbohydrate
+            are readable, estimate calories from those macros and mark kcal estimated. If neither energy nor
+            all three macros are legible, return no items. Infer all other relevant nutrients using the product,
+            ingredients and serving, even when the label only lists macros.
+            User's optional product description: \(note)
+            """
+            let result = try await analyze(images: images, note: description, restaurant: "", country: country,
+                                           city: "", website: "", preview: preview, progress: progress)
+            guard result.items.count == 1, let item = result.items.first, item.sourceType == "label",
+                  item.kcal != nil else { throw LabelFailure() }
+            if item.isEstimated("kcal") {
+                guard item.protein != nil, item.fat != nil, item.carbs != nil,
+                      !item.isEstimated("protein"), !item.isEstimated("fat"), !item.isEstimated("carbs")
+                else { throw LabelFailure() }
+            }
+            return result
         }
-        return result
     }
 
     private struct LabelFailure: LocalizedError {

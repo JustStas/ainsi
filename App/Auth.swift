@@ -169,8 +169,10 @@ final class Auth: ObservableObject {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
             if let payload = try? JSONSerialization.jsonObject(with: data) as? [String:Any],
-               payload["error"] as? String == "invalid_grant" { throw AuthFailure.grant }
-            throw AuthFailure("OpenAI sign-in returned code \(code). Try again.")
+               payload["error"] as? String == "invalid_grant" {
+                throw AuthFailure(AuthFailure.grant.message, httpStatus: code)
+            }
+            throw AuthFailure("OpenAI sign-in returned code \(code). Try again.", httpStatus: code)
         }
         return data
     }

@@ -65,13 +65,17 @@ struct CaptureMealRequest: Equatable {
         name = correction.current.name
         task = Task {
             do {
-                let result = try await AnalysisPause.$current.withValue(pause) {
-                    let result = try await analyze(correction, saved: saved, country: country, id: id)
-                    try await AnalysisPause.checkpoint()
-                    return result
+                try await AnalysisDiagnostics.track(.correction, preferred: FoodAnalysisPreferences.current().model) { @MainActor in
+                    let result = try await AnalysisPause.$current.withValue(pause) {
+                        let result = try await analyze(correction, saved: saved, country: country, id: id)
+                        try await AnalysisPause.checkpoint()
+                        return result
+                    }
+                    guard runID == id else { throw CancellationError() }
+                    AnalysisDiagnostics.step(.applying)
+                    try apply(result, to: correction)
                 }
                 guard runID == id else { return }
-                try apply(result, to: correction)
                 finish(success: true)
                 checkpoint()
                 if UIApplication.shared.applicationState == .active {
@@ -214,7 +218,12 @@ struct Capture: View {
     @State private var showingRestaurant = false
     @State private var confirmingDelete = false
     @State private var error: String?
-    @State private var analysisInterruption: String?
+    private struct AnalysisIssue {
+        let message: String
+        var interrupted = false
+    }
+    @State private var analysisIssue: AnalysisIssue?
+    @State private var diagnostics: DiagnosticReport?
     private static let analysisLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Ainsi", category: "MealAnalysis")
     @State private var task: Task<Void, Never>?
 
@@ -331,7 +340,7 @@ struct Capture: View {
                 // Keyboard notifications also reach the form underneath a sheet.
                 guard !showingBarcodeScanner, scannedBarcode == nil, !showingManual,
                       foodList == nil, !shortcutPresented, correcting == nil, !pickingPlace, !pickingRegion,
-                      !showingLogin, !pickingDay else { return }
+                      !showingLogin, !pickingDay, diagnostics == nil else { return }
                 keyboardVisible = true
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
@@ -436,6 +445,7 @@ struct Capture: View {
                 }
             }
             .sheet(item: $previewPhoto) { AnalysisPhotoPreview(photo: $0) }
+            .sheet(item: $diagnostics) { DiagnosticShareSheet(report: $0) }
             .fullScreenCover(isPresented: $showingCamera) { CameraView(image: $cameraImage).ignoresSafeArea() }
             .onChange(of: cameraImage) { _, image in
                 if let image, session.photos.count < Analyzer.maximumImages {
@@ -472,13 +482,14 @@ struct Capture: View {
             } message: {
                 Text("After each scan, Ainsi can send the product name, ingredients, serving and nutrition to OpenAI. Change this in Settings or Barcode.")
             }
-            .alert("Analysis interrupted", isPresented: Binding(
-                get: { scenePhase == .active && analysisInterruption != nil },
-                set: { if !$0 && scenePhase == .active { analysisInterruption = nil } }
-            )) {
-                Button("Try again", action: startAnalysis)
-                Button("Keep editing", role: .cancel) {}
-            } message: { Text(analysisInterruption ?? "") }
+            .alert(analysisIssue?.interrupted == true ? "Analysis interrupted" : "Analysis failed", isPresented: Binding(
+                get: { scenePhase == .active && analysisIssue != nil },
+                set: { if !$0 && scenePhase == .active { analysisIssue = nil } }
+            ), presenting: analysisIssue) { issue in
+                if issue.interrupted { Button("Try again", action: startAnalysis) }
+                diagnosticsButton
+                Button(issue.interrupted ? "Keep editing" : "Close", role: .cancel) {}
+            } message: { Text($0.message) }
             .alert("Unable to continue", isPresented: Binding(
                 get: { error != nil }, set: { if !$0 { error = nil } }
             )) {
@@ -953,20 +964,29 @@ struct Capture: View {
             if !Task.isCancelled, qualityRequest == request { qualityRequest = nil }
         }
         do {
-            let result = try await Analyzer.enrichQuality(food)
-            guard !Task.isCancelled, qualityRequest == request,
-                  let index = session.drafts.firstIndex(where: { $0.id == request.id }) else { return }
-            guard let updated = session.drafts[index].enriched(with: result, requestedFor: request) else {
-                failedQualityID = request.id
-                return
-            }
-            session.drafts[index] = updated
-            if let barcode, initialDrafts == [request] {
-                initialDrafts = [FoodDraft(result)]
-                if barcodeAttempt == 0 { try? store.barcodeStore.save(result, code: barcode) }
+            try await AnalysisDiagnostics.track(.nutrients) { @MainActor in
+                let result = try await Analyzer.enrichQuality(food)
+                guard !Task.isCancelled, qualityRequest == request,
+                      let index = session.drafts.firstIndex(where: { $0.id == request.id }) else { throw CancellationError() }
+                AnalysisDiagnostics.step(.applying)
+                guard let updated = session.drafts[index].enriched(with: result, requestedFor: request) else {
+                    throw CorrectionError()
+                }
+                session.drafts[index] = updated
+                if let barcode, initialDrafts == [request] {
+                    initialDrafts = [FoodDraft(result)]
+                    if barcodeAttempt == 0 { try? store.barcodeStore.save(result, code: barcode) }
+                }
             }
         } catch {
             if !Task.isCancelled, qualityRequest == request { failedQualityID = request.id }
+        }
+    }
+
+    private var diagnosticsButton: some View {
+        Button("Share diagnostics") {
+            hideKeyboard()
+            diagnostics = DiagnosticReport()
         }
     }
 
@@ -976,6 +996,7 @@ struct Capture: View {
                 if failedQualityID == draft.id {
                     Text("Couldn’t fill in missing nutrients. You can still save this food.")
                         .font(.footnote).foregroundStyle(theme.muted)
+                    diagnosticsButton.frame(minHeight: 44)
                 }
                 Button {
                     hideKeyboard()
@@ -1004,6 +1025,7 @@ struct Capture: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(failure).font(.subheadline).accessibilityIdentifier("correction.error")
                 Button("Review correction") { correcting = draft }.frame(minHeight: 44)
+                diagnosticsButton.frame(minHeight: 44)
             }.frame(maxWidth: .infinity, alignment: .leading).panel()
         }
         if let barcode {
@@ -1040,6 +1062,7 @@ struct Capture: View {
             Label(session.summary, systemImage: "exclamationmark.triangle")
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("food.partialAnalysis")
+            diagnosticsButton.frame(minHeight: 44)
         } else if !session.summary.isEmpty {
             DisclosureGroup("Analysis notes") {
                 Text(session.summary).font(.subheadline).foregroundStyle(theme.muted)
@@ -1435,7 +1458,7 @@ struct Capture: View {
             return
         }
         previewNames = []
-        analysisInterruption = nil
+        analysisIssue = nil
         let id = UUID()
         analysisID = id
         analysisProgress = session.photos.isEmpty ? "Reading your description…" : "Preparing photos…"
@@ -1504,7 +1527,7 @@ struct Capture: View {
         expandedFood = nil
         correcting = nil
         showingRestaurant = false
-        analysisInterruption = nil
+        analysisIssue = nil
         switchAfterAnalysis = nil
     }
 
@@ -1629,7 +1652,8 @@ struct Capture: View {
             try await AnalysisPause.checkpoint()
             guard !Task.isCancelled, analysisID == id else { return }
             guard !result.items.isEmpty else {
-                error = result.summary.isEmpty ? "No food found. Add more detail or choose different photos." : result.summary
+                analysisIssue = AnalysisIssue(message: result.summary.isEmpty
+                    ? "No food found. Add more detail or choose different photos." : result.summary)
                 return
             }
             session.summary = result.summary
@@ -1638,15 +1662,16 @@ struct Capture: View {
             guard !Task.isCancelled, analysisID == id else { return }
             Self.analysisLog.error("Analysis failed, error code \((error as NSError).code, privacy: .public)")
             if error is InterruptedResponse {
-                analysisInterruption = error.localizedDescription
+                analysisIssue = AnalysisIssue(message: error.localizedDescription, interrupted: true)
             } else if let connection = error as? URLError,
                [.timedOut, .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost,
                 .cannotFindHost, .dnsLookupFailed].contains(connection.code) {
-                analysisInterruption = connection.code == .timedOut
+                let message = connection.code == .timedOut
                     ? "The request timed out. Your meal is still here."
                     : "The connection was interrupted. Your meal is still here."
+                analysisIssue = AnalysisIssue(message: message, interrupted: true)
             } else {
-                self.error = error.localizedDescription
+                analysisIssue = AnalysisIssue(message: error.localizedDescription)
             }
         }
     }
@@ -1753,7 +1778,7 @@ private extension Capture {
 
 
     var snapshot: CaptureDraft {
-        session.snapshot(for: day, country: country, analysing: task != nil || analysisInterruption != nil)
+        session.snapshot(for: day, country: country, analysing: task != nil || analysisIssue?.interrupted == true)
     }
 
     @ViewBuilder var recoveryPanel: some View {
@@ -1837,7 +1862,8 @@ private extension Capture {
         session.drafts = draft.foods
         recovery = .ready
         if embedded, draft.analysing {
-            analysisInterruption = "Your analysis was interrupted. Check your draft before trying again."
+            analysisIssue = AnalysisIssue(message: "Your analysis was interrupted. Check your draft before trying again.",
+                                          interrupted: true)
         }
         if session.photos.count != draft.photoIDs.count {
             error = "Some photos are missing. Check your meal and add them again if needed."

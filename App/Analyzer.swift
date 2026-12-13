@@ -28,9 +28,13 @@ struct InterruptedResponse: LocalizedError {
     var errorDescription: String? { "The response was interrupted. Nothing was added to your diary." }
 }
 
-private struct AnalysisFailure: LocalizedError {
+struct AnalysisFailure: LocalizedError {
     let reason: String
-    init(_ reason: String) { self.reason = reason }
+    let issue: AnalysisDiagnostics.Issue
+    init(_ reason: String, issue: AnalysisDiagnostics.Issue = .other) {
+        self.reason = reason
+        self.issue = issue
+    }
     var errorDescription: String? { reason }
 }
 
@@ -94,7 +98,14 @@ struct ResponseStream {
             stage = "Checking the results…"
         case "error","response.failed","response.incomplete","response.refusal.done":
             rejected = true
-            throw AnalysisFailure("OpenAI could not complete the analysis. Check your usage limit and try again.")
+            let issue: AnalysisDiagnostics.Issue
+            switch event["type"] as? String {
+            case "response.failed": issue = .responseFailed
+            case "response.incomplete": issue = .incomplete
+            case "response.refusal.done": issue = .refused
+            default: issue = .streamError
+            }
+            throw AnalysisFailure("OpenAI could not complete the request. Try again.", issue: issue)
         default: break
         }
     }
@@ -163,9 +174,21 @@ struct ResponseStream {
         return usable(candidate) ? candidate : nil
     }
 
+    func verifyOK() throws {
+        guard done else {
+            throw AnalysisFailure("The connection was interrupted before the model finished replying.", issue: .incomplete)
+        }
+        guard !text.isEmpty else {
+            throw AnalysisFailure("The model returned an empty reply.", issue: .emptyResponse)
+        }
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines) == "OK" else {
+            throw AnalysisFailure("The model responded but didn’t reply with “OK”.", issue: .unexpectedReply)
+        }
+    }
+
     func finish() throws -> String {
         guard done else { throw InterruptedResponse() }
-        guard !text.isEmpty else { throw AnalysisFailure("The response was empty. Nothing was added to your diary.") }
+        guard !text.isEmpty else { throw AnalysisFailure("The response was empty. Nothing was added to your diary.", issue: .emptyResponse) }
         return text
     }
 }
@@ -396,7 +419,7 @@ enum Analyzer {
             let choices = try Analyzer.availableModels(in: catalog, requiresImageSupport: requiresImageSupport)
             if !preferred.isEmpty {
                 guard choices.contains(preferred) else {
-                    throw AnalysisFailure("The model you selected is unavailable. Choose another model or Automatic in Model Settings.")
+                    throw AnalysisFailure("The model you selected is unavailable. Choose another model or Automatic in Model Settings.", issue: .unavailableModel)
                 }
                 return preferred
             }
@@ -405,7 +428,7 @@ enum Analyzer {
             guard let model = automatic else {
                 throw AnalysisFailure(requiresImageSupport
                     ? "No model on your plan can analyse photos."
-                    : "No model on your plan can analyse descriptions.")
+                    : "No model on your plan can analyse descriptions.", issue: .unavailableModel)
             }
             return model
         }
@@ -462,10 +485,8 @@ enum Analyzer {
     }
 
     @MainActor static func foodAnalysisModels() async throws -> [String] {
-        let token = try await Auth.shared.token()
-        let (data, response) = try await http.data(for: request("models", token: token))
-        try check(response)
-        return try availableModels(in: data)
+        let (_, catalog) = try await loadCatalog()
+        return try availableModels(in: catalog)
     }
 
     static func requestInput(images: [Data], note: String, restaurant: String, country: String, city: String, website: String,
@@ -566,14 +587,15 @@ enum Analyzer {
     }
 
     @MainActor static func enrichQuality(_ food: Food) async throws -> Food {
-        let input = try qualityInput(food)
-        let token = try await Auth.shared.token()
-        let (catalog, response) = try await http.data(for: request("models", token: token))
-        try check(response)
-        let model = try input.modelSlug(from: catalog)
-        let (parsed, _) = try await run(input, model: model, token: token, progress: nil)
-        try Task.checkCancellation()
-        return try mergeQuality(parsed.items, into: food)
+        try await AnalysisDiagnostics.track(.nutrients) {
+            let input = try qualityInput(food)
+            let (token, catalog) = try await loadCatalog()
+            let model = try input.modelSlug(from: catalog)
+            let (parsed, _) = try await run(input, model: model, token: token, progress: nil)
+            try Task.checkCancellation()
+            AnalysisDiagnostics.step(.reviewing)
+            return try mergeQuality(parsed.items, into: food)
+        }
     }
 
     private static let http = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue:nil)
@@ -583,14 +605,15 @@ enum Analyzer {
         req.setValue("Bearer " + token,forHTTPHeaderField:"Authorization")
         return req
     }
-    private static func check(_ response: URLResponse) throws {
+    static func check(_ response: URLResponse, stage: AnalysisDiagnostics.Stage) async throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        await AnalysisDiagnostics.step(stage, httpStatus: status)
         switch status {
         case 200: break
         case 401: throw AuthFailure.grant
         case 403: throw AuthFailure.permission
-        case 429: throw AnalysisFailure("You’ve reached your ChatGPT usage limit. Check your account settings.")
-        default: throw AnalysisFailure("OpenAI returned an error (\(status)). Check that your plan allows access to the model and web search.")
+        case 429: throw AnalysisFailure("You’ve reached your ChatGPT usage limit. Check your account settings.", issue: .http)
+        default: throw AnalysisFailure("OpenAI returned an error (\(status)). Try again later.", issue: .http)
         }
     }
     static func analyze(image: Data, note: String, restaurant: String, country: String, city: String, website: String) async throws -> Analysis {
@@ -603,43 +626,100 @@ enum Analyzer {
     static func analyze(images: [Data], note: String, restaurant: String, country: String, city: String, website: String,
                         correction: FoodCorrection? = nil, preview: Preview? = nil, progress: Progress? = nil) async throws -> Analysis {
         let preferences = FoodAnalysisPreferences.current()
-        var prepared = [Data]()
-        for image in images {
+        let kind: AnalysisDiagnostics.Kind = correction != nil ? .correction : (images.isEmpty ? .description : .photo)
+        return try await AnalysisDiagnostics.track(kind, preferred: preferences.model) {
+            var prepared = [Data]()
+            for image in images {
+                try await AnalysisPause.checkpoint()
+                prepared.append(await ReceiptPrivacy.prepare(image))
+            }
             try await AnalysisPause.checkpoint()
-            prepared.append(await ReceiptPrivacy.prepare(image))
+            let input = try requestInput(images: prepared, note: note, restaurant: restaurant, country: country,
+                                         city: city, website: website, correction: correction,
+                                         additionalInstructions: preferences.instructions)
+            await progress?(correction == nil ? "Identifying the food…" : "Updating the food…", 0)
+            let (token, catalog) = try await loadCatalog()
+            let model = try input.modelSlug(from: catalog, preferred: preferences.model)
+            // One generation per Analyze. Preliminary names and the final validated
+            // nutrition come from this same response, even for multi-item orders.
+            let (parsed, stream) = try await run(input, model: model, token: token, preview: preview, progress: progress, allowRecovery: correction == nil, preferences: preferences)
+            await AnalysisDiagnostics.step(.reviewing)
+            let items = try await reviewItems(parsed.items, restaurant: restaurant, country: country, stream: stream,
+                                              website: website, hasImages: input.requiresImageSupport,
+                                              isCorrection: correction != nil, progress: progress)
+            try Task.checkCancellation()
+            if items.isEmpty { await AnalysisDiagnostics.noFood() }
+            return Analysis(items: items, summary: parsed.summary ?? "", searched: stream.searched,
+                            quantityChanged: correction != nil && parsed.items.first?.quantityChanged == true)
         }
-        try await AnalysisPause.checkpoint()
-        let input = try requestInput(images: prepared, note: note, restaurant: restaurant, country: country,
-                                     city: city, website: website, correction: correction,
-                                     additionalInstructions: preferences.instructions)
-        await progress?(correction == nil ? "Identifying the food…" : "Updating the food…", 0)
-        let token = try await Auth.shared.token()
-        try await AnalysisPause.checkpoint()
-        let (catalog, result) = try await http.data(for:request("models",token:token))
-        try check(result)
-        let model = try input.modelSlug(from: catalog, preferred: preferences.model)
-        // One generation per Analyze. Preliminary names and the final validated
-        // nutrition come from this same response, even for multi-item orders.
-        let (parsed, stream) = try await run(input, model: model, token: token, preview: preview, progress: progress, allowRecovery: correction == nil, preferences: preferences)
-        let items = try await reviewItems(parsed.items, restaurant: restaurant, country: country, stream: stream,
-                                          website: website, hasImages: input.requiresImageSupport,
-                                          isCorrection: correction != nil, progress: progress)
-        try Task.checkCancellation()
-        return Analysis(items: items, summary: parsed.summary ?? "", searched: stream.searched,
-                        quantityChanged: correction != nil && parsed.items.first?.quantityChanged == true)
     }
 
     private static func run(_ input: RequestInput, model: String, token: String, preview: Preview? = nil,
                             progress: Progress?, allowRecovery: Bool = false,
                             preferences: FoodAnalysisPreferences = .init()) async throws -> (Result, ResponseStream) {
-        var req = request("responses",token:token)
-        req.httpMethod = "POST"
-        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: input.payload(model: model, preferences: preferences), options: [.sortedKeys])
-        try await AnalysisPause.checkpoint()
-        let (bytes,response) = try await http.bytes(for:req)
-        try check(response)
+        let payload = input.payload(model: model, preferences: preferences)
+        let bytes = try await send(payload, model: model, token: token)
         return try await readMealStream(bytes.lines, allowRecovery: allowRecovery, preview: preview, progress: progress)
+    }
+
+    private static func loadCatalog(timeout: TimeInterval = 180) async throws -> (token: String, catalog: Data) {
+        try Task.checkCancellation()
+        await AnalysisDiagnostics.step(.authentication)
+        let token = try await Auth.shared.token()
+        try await AnalysisPause.checkpoint()
+        await AnalysisDiagnostics.step(.models)
+        var req = request("models", token: token)
+        req.timeoutInterval = timeout
+        let (catalog, response) = try await http.data(for: req)
+        try await check(response, stage: .models)
+        try Task.checkCancellation()
+        await AnalysisDiagnostics.step(.selectingModel)
+        return (token, catalog)
+    }
+
+    private static func send(_ payload: [String: Any], model: String, token: String,
+                             timeout: TimeInterval = 180) async throws -> URLSession.AsyncBytes {
+        await AnalysisDiagnostics.step(.sending, model: model)
+        var req = request("responses", token: token)
+        req.timeoutInterval = timeout
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        try await AnalysisPause.checkpoint()
+        let (bytes, response) = try await http.bytes(for: req)
+        try await check(response, stage: .sending)
+        await AnalysisDiagnostics.step(.streaming)
+        return bytes
+    }
+
+    // Use the same model selection as a photo analysis, but send only a fixed text prompt.
+    static func connectionPayload(model: String) -> [String: Any] {
+        ["model": model, "store": false, "stream": true,
+         "instructions": "Reply with exactly the two uppercase letters OK and nothing else.",
+         "input": [["role": "user", "content": [["type": "input_text", "text": "Connection test"]]]]]
+    }
+
+    static func testConnection(preferred: String) async throws -> String {
+        try await AnalysisDiagnostics.track(.connectionTest, preferred: preferred) {
+            let (token, catalog) = try await loadCatalog(timeout: 30)
+            let input = RequestInput(content: [], requiresImageSupport: true, requiresMenuSearch: false)
+            let model = try input.modelSlug(from: catalog, preferred: preferred)
+            let bytes = try await send(connectionPayload(model: model), model: model, token: token, timeout: 30)
+            try await verifyConnection(bytes.lines)
+            return model
+        }
+    }
+
+    static func verifyConnection<Lines: AsyncSequence>(_ lines: Lines) async throws where Lines.Element == String {
+        var stream = ResponseStream()
+        for try await line in lines {
+            try Task.checkCancellation()
+            try stream.consume(line)
+            if stream.done { break }
+        }
+        try Task.checkCancellation()
+        if stream.done { await AnalysisDiagnostics.step(.verifyingReply) }
+        try stream.verifyOK()
     }
 
     static let interruptedMealNotice = "Connection lost. Only fully received foods are shown. Check for missing items before saving."
@@ -667,12 +747,14 @@ enum Analyzer {
                 [.networkConnectionLost, .timedOut, .notConnectedToInternet].contains($0.code)
             } == true
             guard allowRecovery, interrupted, let recovered = stream.recoveredText() else { throw error }
+            await AnalysisDiagnostics.recovered(error)
             text = recovered
         }
         try Task.checkCancellation()
+        await AnalysisDiagnostics.step(.decoding)
         guard let parsed = try? JSONDecoder().decode(Result.self, from: Data(text.utf8)),
               parsed.items.count <= 50 else {
-            throw AnalysisFailure("Could not read the response. Try describing the food in more detail.")
+            throw AnalysisFailure("Could not read the response. Try describing the food in more detail.", issue: .invalidData)
         }
         if !stream.done {
             return (Result(items: parsed.items, summary: interruptedMealNotice), stream)

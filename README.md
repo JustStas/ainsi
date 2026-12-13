@@ -50,6 +50,11 @@ Read the [Ainsi Privacy Policy](PRIVACY.md).
 
 Start with native SwiftUI or UIKit controls and use Apple’s Liquid Glass styles where available. Keep system gestures, animations and accessibility. For example, use a segmented `Picker` for period selection. A custom view makes sense when the system component cannot deliver the intended behavior or appearance, such as a chart that needs drawing options beyond Swift Charts.
 
+## Troubleshooting food analysis
+
+1. Open **Settings → Account** and connect ChatGPT. In **Settings → Food analysis → Model settings**, tap **Test connection**. This uses your ChatGPT allowance to ask the selected model for “OK”. Automatic uses the same model selection as photo analysis. Success confirms a completed text reply. Photo uploads, web search and nutrition estimates are outside this check.
+2. If analysis fails, tap **Share diagnostics** in the error message or **Settings → Feedback → Share diagnostics**. Choose a private recipient in the iOS share sheet. The JSON file includes technical details for up to 20 recent attempts, including connection checks. It excludes photos, diary entries, prompts, replies and account details. Nothing is sent automatically.
+
 ## Tests
 
 Select a simulator in Xcode and press **⌘U**. Unit tests are in [Tests](Tests), and UI tests are in [UITests](UITests). To check layouts at different text sizes, run `bash Scripts/check-layout.sh <UDID>` on a dedicated simulator.

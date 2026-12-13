@@ -102,8 +102,14 @@ struct SettingsScreen: View {
                 }
                 .accessibilityIdentifier("settings.telegram")
                 .listRowBackground(theme.panel)
+
+                ShareDiagnosticsButton()
+                    .accessibilityIdentifier("settings.diagnostics")
+                    .listRowBackground(theme.panel)
             } header: {
                 Text("Feedback")
+            } footer: {
+                Text("Diagnostics for the last 20 analysis attempts and connection tests stay on this iPhone until you share them. They exclude meal and account details.")
             }
 
             Section {
@@ -194,6 +200,24 @@ struct SettingsScreen: View {
             }
         }
         .frame(minHeight: 44)
+    }
+}
+
+private struct ShareDiagnosticsButton: View {
+    @Environment(\.ainsiTheme) private var theme
+    @State private var diagnostics: DiagnosticReport?
+
+    var body: some View {
+        Button { diagnostics = DiagnosticReport() } label: {
+            Label {
+                Text("Share diagnostics").foregroundStyle(theme.ink)
+            } icon: {
+                Image(systemName: "square.and.arrow.up").foregroundStyle(theme.accent)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .sheet(item: $diagnostics) { DiagnosticShareSheet(report: $0) }
     }
 }
 
@@ -450,6 +474,13 @@ private struct FoodModelSettings: View {
     @State private var loading = false
     @State private var loadFailed = false
     @State private var refresh = 0
+    @State private var testID: UUID?
+    @State private var testResult: TestResult?
+
+    private enum TestResult {
+        case success(String)
+        case failure(String)
+    }
 
     private var effectiveModel: String? {
         if !model.isEmpty { return model }
@@ -462,6 +493,57 @@ private struct FoodModelSettings: View {
 
     private var effortSelection: Binding<String> {
         Binding(get: { efforts.contains(effort) ? effort : "" }, set: { effort = $0 })
+    }
+
+    private var connectionTest: some View {
+        Section {
+            Button {
+                guard testID == nil, auth.connected else { return }
+                testResult = nil
+                testID = UUID()
+            } label: {
+                HStack {
+                    Label(testID == nil ? "Test connection" : "Testing connection…", systemImage: "network")
+                    Spacer()
+                    if testID != nil { ProgressView().accessibilityHidden(true) }
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .disabled(!auth.connected || testID != nil)
+            .accessibilityIdentifier("modelSettings.testConnection")
+            .listRowBackground(theme.panel)
+
+            if let testResult {
+                switch testResult {
+                case .success(let name):
+                    Label("\(name) replied “OK”.", systemImage: "checkmark.circle")
+                        .font(.subheadline)
+                        .accessibilityIdentifier("modelSettings.connectionResult")
+                        .listRowBackground(theme.panel)
+                case .failure(let message):
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("modelSettings.connectionResult")
+                        .listRowBackground(theme.panel)
+                    ShareDiagnosticsButton()
+                        .accessibilityIdentifier("modelSettings.diagnostics")
+                        .listRowBackground(theme.panel)
+                }
+            }
+        } footer: {
+            if auth.connected {
+                Text("Asks the model to reply “OK”. This uses your ChatGPT plan and sends no meal data or additional instructions.")
+            } else {
+                Text("Sign in to ChatGPT in Settings → Account to test the connection.")
+            }
+        }
+    }
+
+    private func resetTest() {
+        testID = nil
+        testResult = nil
     }
 
     var body: some View {
@@ -507,6 +589,8 @@ private struct FoodModelSettings: View {
                 Text("These settings apply to meal analysis and corrections. “Fill missing nutrients” selects its own model and skips web search and additional instructions.")
             }
 
+            connectionTest
+
             Section {
                 TextEditor(text: $instructions)
                     .accessibilityLabel("Additional instructions")
@@ -539,6 +623,20 @@ private struct FoodModelSettings: View {
         .tint(theme.accent)
         .navigationTitle("Model settings")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: model) { _, _ in resetTest() }
+        .onChange(of: auth.active?.id) { _, _ in resetTest() }
+        .task(id: testID) {
+            guard let id = testID else { return }
+            defer { if testID == id { testID = nil } }
+            do {
+                let slug = try await Analyzer.testConnection(preferred: model)
+                guard !Task.isCancelled, testID == id else { return }
+                testResult = .success(FoodAnalysisPreferences.modelName(slug))
+            } catch {
+                guard !Task.isCancelled, testID == id, !(error is CancellationError) else { return }
+                testResult = .failure(error.localizedDescription)
+            }
+        }
         .task(id: "\(auth.connected)-\(refresh)") {
             catalog = nil
             loadFailed = false

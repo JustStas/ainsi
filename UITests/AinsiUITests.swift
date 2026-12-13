@@ -1428,14 +1428,105 @@ final class AinsiUITests: XCTestCase {
         for _ in 0..<3 where !row.isHittable { app.swipeUp() }
         tap(row)
         let instructions = app.textViews["modelSettings.instructions"]
+        for _ in 0..<3 where !instructions.isHittable { app.swipeUp() }
         XCTAssertTrue(instructions.waitForExistence(timeout: 5))
         instructions.tap()
         instructions.typeText("My usual coffee uses oat milk.")
         tap(app.navigationBars["Model settings"].buttons["Settings"])
         for _ in 0..<3 where !row.isHittable { app.swipeUp() }
         tap(row)
+        for _ in 0..<3 where !instructions.isHittable { app.swipeUp() }
         XCTAssertTrue(instructions.waitForExistence(timeout: 5))
         XCTAssertTrue((instructions.value as? String)?.contains("My usual coffee uses oat milk.") == true)
+    }
+
+    func testConnectionCheckRequiresSignIn() throws {
+        let app = launch()
+        tap(app.buttons["settings.open"])
+        let account = app.buttons["settings.account"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        let status = account.label + " " + (account.value as? String ?? "")
+        try XCTSkipUnless(status.contains("Signed out"), "Use a signed-out simulator to avoid loading the live model catalog.")
+        let row = app.buttons["settings.model"]
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        tap(row)
+        let guidance = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@", "Sign in to ChatGPT in Settings"
+        )).firstMatch
+        for _ in 0..<3 where !guidance.exists { app.swipeUp() }
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        let check = app.buttons["modelSettings.testConnection"]
+        XCTAssertEqual(check.label, "Test connection")
+        XCTAssertFalse(check.isEnabled)
+        snapshot(app, "Connection test while signed out")
+    }
+
+    func testLiveModelConnectionFromSettings() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AINSI_LIVE_CONNECTION_UI"] == "1",
+                          "Requires simulator sign-in and uses the ChatGPT plan.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-foodAnalysisModel", "gpt-6.1-terra",
+                               "-foodAnalysisInstructions", ""]
+        app.launch()
+        tap(app.buttons["settings.open"])
+        let row = app.buttons["settings.model"]
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        tap(row)
+        let button = app.buttons["modelSettings.testConnection"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertTrue(button.isEnabled)
+        tap(button)
+        let reply = app.descendants(matching: .any)["modelSettings.connectionResult"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 65))
+        XCTAssertTrue(reply.label.contains("Terra") && reply.label.contains("OK"), reply.label)
+        XCTAssertTrue(button.isEnabled)
+        snapshot(app, "Model connection result")
+    }
+
+    private func assertDiagnosticsSheet(in app: XCUIApplication) {
+        // The system share sheet can omit the .json extension in the file preview.
+        let file = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS[c] %@", "Ainsi Diagnostics"
+        )).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        let activities = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'ActivityListView' OR label == 'Save to Files'"
+        )).firstMatch
+        XCTAssertTrue(activities.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testSettingsSharesDiagnosticsFile() {
+        let app = launch()
+        tap(app.buttons["settings.open"])
+        let share = app.buttons["settings.diagnostics"]
+        for _ in 0..<3 where !share.isHittable { app.swipeUp() }
+        XCTAssertEqual(share.label, "Share diagnostics")
+        XCTAssertGreaterThanOrEqual(share.frame.height, 44)
+        snapshot(app, "Share diagnostics in Settings")
+        tap(share)
+        assertDiagnosticsSheet(in: app)
+        snapshot(app, "Diagnostics file")
+    }
+
+    func testInterruptedMealSharesDiagnostics() {
+        continueAfterFailure = false
+        let app = layoutApp(["ainsiTestStop"])
+        tab("Add", in: app)
+        let sample = app.buttons["scan.sample"]
+        reveal(sample, in: app)
+        tap(sample)
+        tap(app.buttons["scan.analyze"])
+        XCTAssertTrue(app.buttons["scan.stop"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        openDraft(in: app)
+        let alert = app.alerts["Analysis interrupted"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.buttons["Try again"].exists)
+        XCTAssertTrue(alert.buttons["Keep editing"].exists)
+        tap(alert.buttons["Share diagnostics"])
+        assertDiagnosticsSheet(in: app)
     }
 
     func testSettingsShowsTelegramFeedbackLink() {
