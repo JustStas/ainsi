@@ -1477,7 +1477,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 5))
         XCTAssertTrue(button.isEnabled)
         tap(button)
-        let reply = app.descendants(matching: .any)["modelSettings.connectionResult"].firstMatch
+        let reply = app.staticTexts["modelSettings.connectionResult"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 65))
         XCTAssertTrue(reply.label.contains("Terra") && reply.label.contains("OK"), reply.label)
         XCTAssertTrue(button.isEnabled)
