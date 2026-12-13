@@ -4,7 +4,11 @@ Ainsi is a food and weight diary for iPhone, built with SwiftUI. Version **0.1**
 
 You can log meals, water and weight manually while offline. The app shows your weight history, daily targets, and diet quality. It also includes a Lock Screen widget.
 
-**Today** puts the selected day’s calories, macros and fluids above your food log. The pinned summary folds as you scroll the log. Tap its chevron to fold or expand it manually. **Progress** shows your weigh-ins, seven-day average, goal and weekly review. **Score** shows diet quality and daily nutrient averages. Tap the score ring to inspect a day on the chart. Progress and Score each remember their own period while you switch tabs.
+**Today** puts the selected day’s calories, macros and fluids above your food log. The pinned summary folds as you scroll the log. Tap its chevron to fold or expand it manually. **Progress** compares your weight trend, energy balance and daily averages with your plan. **Score** shows diet quality and daily nutrient averages. Tap the score ring to inspect a day on the chart. Progress and Score each remember their own period while you switch tabs.
+
+In **Progress**, choose **7D**, **4W**, **3M**, **1Y** or **All**. Tap or drag along either chart to inspect a date. Tap the weight to review or edit a measurement and the goal row to edit your plan. **Forecast** shows the weekly plan when one is available. Select a **Weight changes** row to jump to that range. You can move this card above **Energy balance** in **Settings → Below weight in Progress**.
+
+The bars in **Energy balance** show food intake through yesterday. The blue line shows estimated expenditure and the dashed line follows calorie targets as they changed. When expenditure is available, the three figures compare days with both intake and an estimate. Tap the info button for coverage. **Goal progress** compares average daily intake with today's targets. Tap a nutrient for averages across all periods. **Weekly review** always opens the last seven completed days.
 
 Tap **Log weight** beside your calories in **Today**. The button stays visible in the expanded summary until you record a weight for today or one arrives from Apple Health. Use **+ → Weight** at any time to log a weight for another day or review a saved measurement.
 

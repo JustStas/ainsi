@@ -1,8 +1,8 @@
 import SwiftUI
 
-private let progressLocale = Locale(identifier: "en_GB")
+let progressLocale = Locale(identifier: "en_GB")
 
-private func kg(_ value: Double) -> String {
+func kg(_ value: Double) -> String {
     value.formatted(.number.precision(.fractionLength(1...2)).locale(progressLocale))
 }
 
@@ -10,7 +10,7 @@ private func weightChange(_ delta: Double) -> String {
     abs(delta) < 0.005 ? "Unchanged" : (delta > 0 ? "+" : "−") + kg(abs(delta)) + " kg"
 }
 
-private func shortDate(_ day: String) -> String {
+func shortDate(_ day: String) -> String {
     Day.date(day).formatted(.dateTime.day().month(.abbreviated).locale(progressLocale))
 }
 
@@ -20,420 +20,427 @@ private func parseWeight(_ text: String) -> Double? {
     return (value * 100).rounded() / 100
 }
 
-struct ProgressScreen: View {
+/// Compute all ranges together. The picker and chart gestures only select existing
+/// values, and an obsolete task can never replace a newer diary revision.
+struct ProgressReport {
+    typealias Period = WeightHistory.Range
+    let nutrition: [Period: ProgressNutrition]
+    let histories: [Period: WeightHistory]
+    let proposal: WeeklyProposal
+    let settings: CoachSettings
+    let goal: GoalSummary
     let today: String
 
-    var body: some View {
-        ScrollView {
-            VStack(spacing: MainTabLayout.gap) {
-                WeightSection(today: today)
-                ProgressGoalCard(today: today)
-                ProgressWeekCard(today: today)
-            }
-            .padding(.top, MainTabLayout.dashboardTop)
-            .padding(.bottom, MainTabLayout.top)
-        }
-        .scrollIndicators(.hidden, axes: .vertical)
-        .mainTabPage()
+    init(input: ProgressNutrition.Input, proposal: WeeklyProposal, settings: CoachSettings) {
+        today = input.today
+        self.settings = settings
+        self.proposal = proposal
+        goal = GoalSummary(proposal: proposal, settings: settings, today: input.today)
+        nutrition = ProgressNutrition.reports(input)
+        histories = Dictionary(uniqueKeysWithValues: Period.allCases.map { range in
+            (range, WeightHistory(weights: input.weights, through: input.today, range: range))
+        })
+    }
+
+    // A manual starting point belongs to the scenario editor. Joining it to
+    // real measurements would produce a fictional jump at today's date.
+    var forecast: ForecastSeries? {
+        guard let reference = proposal.referenceKg, let weekly = goal.weekly,
+              abs(weekly.kg(at: 0) - reference) < 0.005 else { return nil }
+        return weekly
     }
 }
 
-private struct WeightSection: View {
+struct ProgressScreen: View {
     @EnvironmentObject private var store: Diary
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("progressChangesFirst") private var changesFirst = false
     @State private var length = WeightHistory.Range.month.rawValue
-    @State private var selection: Int?
+    @State private var weightSelection: Int?
+    @State private var energySelection: Int?
+    @State private var projecting = false
+    @State private var report: ProgressReport?
+    @State private var loaded: Request?
     let today: String
 
+    private struct Request: Equatable {
+        let today: String
+        let revision: UInt64
+    }
+    private enum Anchor { case top, targets }
+    private var range: WeightHistory.Range { WeightHistory.Range(rawValue: length) ?? .month }
+
     var body: some View {
-        let range = WeightHistory.Range(rawValue: length) ?? .month
-        VStack(spacing: MainTabLayout.gap) {
-            DashboardPeriodPicker(selection: $length) { selection = nil }
+        let request = Request(today: today, revision: store.stateRevision)
+        VStack(spacing: 10) {
+            DashboardPeriodPicker(selection: $length, includesAllTime: true, clearInspection: clearInspection)
                 .accessibilityIdentifier("weight.range")
-            if store.weeklyPlan?.isReviewDue(on: today) == true {
-                ReviewReminder(today: today)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 12) {
+                        if store.weeklyPlan?.isReviewDue(on: today) == true {
+                            ReviewReminder(today: today)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        if let report, let history = report.histories[range] {
+                            cards(report, history: history, proxy: proxy)
+                                .animation(nil, value: length)
+                        } else {
+                            ProgressView("Loading progress…")
+                                .frame(maxWidth: .infinity, minHeight: 160).panel()
+                        }
+                    }
+                    .padding(.bottom, MainTabLayout.top)
+                    .id(Anchor.top)
+                }
+                .scrollIndicators(.hidden, axes: .vertical)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
             }
-            WeightCard(selection: $selection, history: WeightHistory(weights: store.weights, through: today, range: range))
-                .animation(nil, value: range)
         }
-        .onChange(of: today) { selection = nil }
+        .padding(.top, MainTabLayout.dashboardTop)
+        .mainTabPage()
+        .task(id: request) {
+            guard loaded != request else { return }
+            let input = store.progressInput(through: today)
+            let settings = store.settings
+            let proposal = store.weeklyProposal(today: today)
+            let task = Task.detached(priority: .userInitiated) {
+                ProgressReport(input: input, proposal: proposal, settings: settings)
+            }
+            let updated = await withTaskCancellationHandler {
+                await task.value
+            } onCancel: { task.cancel() }
+            guard !Task.isCancelled, request.revision == store.stateRevision else { return }
+            reconcileSelections(with: updated)
+            report = updated
+            loaded = request
+        }
+    }
+
+    @ViewBuilder private func cards(_ report: ProgressReport, history: WeightHistory, proxy: ScrollViewProxy) -> some View {
+        WeightCard(report: report, history: history, selection: $weightSelection, projecting: $projecting)
+            .onChange(of: weightSelection) { if weightSelection != nil { energySelection = nil } }
+        let changes = ProgressChangesCard(histories: report.histories, selected: range) { period in
+            clearInspection()
+            projecting = false
+            length = period.rawValue
+            scroll(proxy, to: .top)
+        }
+        if changesFirst { changes }
+        ProgressEnergyCard(report: report.nutrition[range] ?? .empty, range: range, selection: $energySelection) {
+            scroll(proxy, to: .targets)
+        }
+        .onChange(of: energySelection) { if energySelection != nil { weightSelection = nil } }
+        if !changesFirst { changes }
+        ProgressGoalsCard(report: report, range: range).id(Anchor.targets)
+        ProgressWeekCard(today: today)
+    }
+
+    private func clearInspection() {
+        weightSelection = nil
+        energySelection = nil
+    }
+
+    private func reconcileSelections(with updated: ProgressReport) {
+        if updated.forecast == nil { projecting = false }
+        guard let report, updated.today == report.today else {
+            clearInspection()
+            return
+        }
+        if let selection = weightSelection, let history = updated.histories[range] {
+            let newHorizon = projecting ? updated.forecast?.horizon ?? 0 : 0
+            if report.histories[range]?.days.first?.day != history.days.first?.day ||
+                selection > history.elapsedDays + newHorizon {
+                weightSelection = nil
+            }
+        }
+        if let i = energySelection {
+            guard let before = report.nutrition[range]?.bins, let after = updated.nutrition[range]?.bins,
+                  before.indices.contains(i), after.indices.contains(i),
+                  before[i].start == after[i].start, before[i].end == after[i].end else {
+                energySelection = nil
+                return
+            }
+        }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to anchor: Anchor) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+            proxy.scrollTo(anchor, anchor: .top)
+        }
     }
 }
 
 private struct WeightCard: View {
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
-    @ScaledMetric(relativeTo: .largeTitle) private var weightSize: CGFloat = 40
-    @Binding var selection: Int?
+    @ScaledMetric(relativeTo: .largeTitle) private var weightSize: CGFloat = 42
     @State private var editing: WeightHistory.DayValue?
+    @State private var showGoal = false
+    @State private var showForecastInfo = false
+    @State private var showMeasurements = false
+    let report: ProgressReport
     let history: WeightHistory
+    @Binding var selection: Int?
+    @Binding var projecting: Bool
+
+    private var forecast: ForecastSeries? { projecting ? report.forecast : nil }
+    private var selected: WeightHistory.DayValue? {
+        selection.flatMap(history.reading(at:))
+    }
+    private var futureDay: Int? {
+        guard let forecast, let selection else { return nil }
+        let offset = selection - history.elapsedDays
+        return (1...forecast.horizon).contains(offset) ? offset : nil
+    }
+    private var selectedDate: String? {
+        if let futureDay {
+            return Day.calendar.date(byAdding: .day, value: futureDay, to: Day.date(report.today)).map(Day.key)
+        }
+        return selected?.day
+    }
+    private var goalWeight: Double? { report.settings.goal == .maintain ? nil : report.settings.goalWeight }
+    private var hasForecastAction: Bool {
+        goalWeight != nil && report.proposal.referenceKg != nil && !report.goal.reached
+    }
 
     var body: some View {
-        let selected = selection.flatMap { history.days.indices.contains($0) ? history.days[$0] : nil }
-        let reading = selected ?? history.latest
         VStack(alignment: .leading, spacing: 0) {
-            CardPair(alignment: .center) {
-                if let selected {
-                    Button {
-                        selection = nil
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text(shortDate(selected.day)).font(.title3.bold())
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(theme.muted)
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear selected day")
-                    .accessibilityIdentifier("weight.chart.clear")
-                } else {
-                    Text("Weight").font(.title3.bold())
-                }
-            } trailing: {
-                if let day = selected ?? history.days.last { weightButton(day) }
-            }
-            .padding(.top, -6)
-
-            if let reading, let weight = reading.weight {
-                weightSummary(weight: weight, reading: reading, inspecting: selected != nil)
-                if let source = store.healthWeightSource(reading.day) {
-                    Label(source, systemImage: "heart.fill")
-                        .font(.caption).foregroundStyle(theme.muted)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(selected == nil ? "No weigh-ins in this period." : "No weigh-in on this day.")
-                    if let selected, let average = selected.average {
-                        Text("\(selected.averageTitle) · \(kg(average)) kg")
-                    }
-                }
-                .font(.subheadline).foregroundStyle(theme.muted)
-                .frame(minHeight: 42)
-            }
+            header.padding(.top, -14)
+            reading.padding(.vertical, -2)
             if history.days.contains(where: { $0.average != nil }) {
-                WeightGraph(history: history, selection: $selection)
-                    .padding(.top, 5)
-                legend(point: selected ?? history.days.last)
-                    .padding(.top, 12)
+                ProgressWeightChart(history: history, forecast: forecast, selection: $selection)
+                legend.padding(.top, -10)
             }
+            Divider().padding(.top, 2)
+            goalRow.padding(.bottom, -14)
         }
         .panel()
-        .sheet(item: $editing) { entry in
-            NavigationStack { WeightEditor(day: entry.day, weight: store.weights[entry.day]) }
+        .sheet(item: $editing) { value in
+            NavigationStack { WeightEditor(day: value.day, weight: store.weights[value.day]) }
+                .tint(theme.accent)
+                .environment(\.locale, progressLocale)
+        }
+        .sheet(isPresented: $showMeasurements) { measurements }
+        .sheet(isPresented: $showForecastInfo) {
+            ProgressGoalSummary(report: report)
+        }
+        .sheet(isPresented: $showGoal) {
+            NavigationStack { WeeklyReview(today: report.today, intent: .goal) }
                 .tint(theme.accent)
                 .environment(\.locale, progressLocale)
         }
     }
 
-    private func weightButton(_ day: WeightHistory.DayValue) -> some View {
-        let imported = store.isHealthWeight(day.day)
-        let title = imported ? "View weight" : day.weight == nil ? "Log weight" : "Edit weight"
-        let symbol = imported ? "heart.fill" : day.weight == nil ? "plus" : "pencil"
-        return Button(title, systemImage: symbol) { editing = day }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(theme.positive)
-            .ainsiActionStyle()
-            .controlSize(.large)
-            .accessibilityValue(shortDate(day.day))
-            .accessibilityIdentifier("weight.add")
-    }
-
-    private func weightSummary(weight: Double, reading: WeightHistory.DayValue, inspecting: Bool) -> some View {
-        let latest = HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(kg(weight))
-                .font(.system(size: weightSize, weight: .bold, design: .rounded))
-                .minimumScaleFactor(0.65).lineLimit(1)
-            Text("kg").font(.title3.weight(.medium)).foregroundStyle(theme.muted)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(kg(weight) + " kg")
-
-        let comparison = VStack(alignment: .leading, spacing: 2) {
-            if inspecting, let average = reading.average {
-                Text(reading.averageTitle)
-                Text(kg(average) + " kg").fontWeight(.semibold).foregroundStyle(theme.positive)
-            } else {
-                if let change = history.measuredChange {
-                    let full = change.from == history.days.first?.day && reading.day == history.days.last?.day
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(weightChange(change.kg)).font(.system(.callout, design: .rounded, weight: .semibold))
-                            .foregroundStyle(theme.positive)
-                        Text(full ? "in " + history.range.title : "since " + shortDate(change.from))
+    private var header: some View {
+        CardPair(alignment: .center) {
+            if let day = selectedDate {
+                Button { selection = nil } label: {
+                    HStack(spacing: 6) {
+                        Text(Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(progressLocale)))
+                            .font(.headline)
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(theme.muted)
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("weight.change")
+                    .frame(minHeight: 44)
                 }
-                if reading.day != history.days.last?.day {
-                    Text("Weighed on \(shortDate(reading.day))")
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear selected day")
+                .accessibilityValue(day)
+                .accessibilityIdentifier("weight.chart.clear")
+            } else {
+                Text("Weight").font(.title3.bold())
+            }
+        } trailing: {
+            if hasForecastAction {
+                Button(projecting ? "History" : "Forecast", systemImage: projecting ? "chart.xyaxis.line" : "chart.line.uptrend.xyaxis") {
+                    selection = nil
+                    if report.forecast == nil { showForecastInfo = true }
+                    else { projecting.toggle() }
                 }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(projecting ? theme.positive : theme.accent)
+                .ainsiActionStyle()
+                .accessibilityIdentifier("progress.forecast")
+                .frame(minHeight: 44)
+            } else if selectedDate == nil, let day = history.days.last, day.weight == nil {
+                Button("Log weight", systemImage: "plus") { editing = day }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.positive)
+                    .ainsiActionStyle()
+                    .accessibilityIdentifier("weight.add")
+                    .frame(minHeight: 44)
+            } else {
+                Color.clear.frame(width: 1, height: 44).accessibilityHidden(true)
             }
         }
-        .font(.subheadline).foregroundStyle(theme.muted)
-
-        let twoLines = inspecting || reading.day != history.days.last?.day
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: twoLines ? .center : .firstTextBaseline, spacing: 27) {
-                latest.fixedSize()
-                comparison.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                latest
-                comparison
-            }
-        }
-        .padding(.top, -5)
     }
 
-    private func legend(point: WeightHistory.DayValue?) -> some View {
-        let average = point?.average.map { kg($0) + " kg" } ?? "No recent weigh-ins"
-        let line = HStack(spacing: 8) {
-            Capsule().fill(theme.positive).frame(width: 18, height: 3)
-            Text("7-day average")
-                .accessibilityLabel((point?.averageTitle ?? "7-day average") + ", " + average)
-                .accessibilityIdentifier("weight.average")
+    @ViewBuilder private var reading: some View {
+        let reading = selected ?? history.latest
+        CardPair(alignment: .center) {
+            if let futureDay, let forecast {
+                number(forecast.kg(at: futureDay))
+            } else if let reading {
+                let imported = store.isHealthWeight(reading.day)
+                let action = imported ? "View weight" : reading.weight == nil ? "Log weight" : "Edit weight"
+                Button { editing = reading } label: {
+                    if let weight = reading.weight {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            number(weight)
+                            if imported || selected != nil {
+                                Image(systemName: imported ? "heart.fill" : "pencil")
+                                    .font(.footnote).foregroundStyle(theme.muted)
+                            }
+                        }
+                    } else {
+                        Label("Log weight", systemImage: "plus").font(.headline).foregroundStyle(theme.positive)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(action)
+                .accessibilityValue([reading.weight.map { kg($0) + " kg" }, shortDate(reading.day),
+                                     store.healthWeightSource(reading.day)].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityIdentifier(selected == nil && reading.day != report.today && !hasForecastAction
+                                         ? "weight.latest" : "weight.add")
+            } else {
+                Text("No weigh-ins in this period.").font(.subheadline).foregroundStyle(theme.muted)
+            }
+        } trailing: {
+            comparison
         }
-        let dots = HStack(spacing: 8) {
-            Circle().fill(theme.ink.opacity(0.4)).frame(width: 6, height: 6)
-            Text("Weigh-ins")
+        .frame(minHeight: 50)
+    }
+
+    private func number(_ value: Double) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(kg(value)).font(.system(size: weightSize, weight: .bold, design: .rounded))
+                .lineLimit(1).minimumScaleFactor(0.72)
+            Text("kg").font(.title3.weight(.semibold)).foregroundStyle(theme.muted)
+        }
+        .monospacedDigit()
+    }
+
+    private var comparison: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            if let futureDay, let forecast {
+                Text("Planned").font(.headline)
+                Text("\(forecast.kcal(at: futureDay).formatted(.number.locale(progressLocale))) kcal/day")
+            } else if let selected {
+                Text(selected.weight == nil ? "No weigh-in" : "Weigh-in")
+            } else {
+                if let change = history.trend?.change {
+                    Text(weightChange(change)).font(.system(.headline, design: .rounded, weight: .bold))
+                        .foregroundStyle(theme.positive)
+                        .accessibilityIdentifier("weight.change")
+                }
+                if let day = history.latest?.day, day != report.today {
+                    Text("Weighed " + shortDate(day))
+                } else if history.trend != nil {
+                    Text(history.range == .all ? "All-time trend" : "Trend · " + history.range.title)
+                }
+            }
+        }
+        .foregroundStyle(theme.muted).font(.footnote)
+    }
+
+    private var legend: some View {
+        let point = selected ?? history.days.last
+        let average = point?.average.map { kg($0) + " kg" } ?? "—"
+        let line = Text("7-day avg  \(Text(average).fontWeight(.semibold).foregroundStyle(theme.ink))")
+            .padding(.leading, 23)
+            .overlay(alignment: .leading) { Capsule().fill(theme.positive).frame(width: 17, height: 3) }
+            .accessibilityLabel((point?.averageTitle ?? "7-day average") + ", " + average)
+            .accessibilityIdentifier("weight.average")
+        let detail = Group {
+            if forecast == nil && history.latest != nil {
+                Button { showMeasurements = true } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(theme.ink.opacity(0.44)).frame(width: 6, height: 6)
+                        Text("Weigh-ins")
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("progress.measurements")
+            } else if forecast != nil {
+                HStack(spacing: 6) {
+                    HStack(spacing: 3) {
+                        ForEach(0..<3) { _ in Capsule().fill(theme.positive).frame(width: 4, height: 2) }
+                    }
+                    Text("Planned")
+                }
+                .frame(minHeight: 44)
+            }
         }
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 28) { line.fixedSize(); dots.fixedSize() }
-            VStack(alignment: .leading, spacing: 6) { line; dots }
+            HStack(spacing: 30) { line.fixedSize(); detail.fixedSize() }
+            VStack(spacing: 2) { line; detail }
         }
         .font(.footnote.weight(.medium)).foregroundStyle(theme.muted)
-        .frame(maxWidth: .infinity)
-    }
-}
-
-private struct WeightGraph: View {
-    @Environment(\.ainsiTheme) private var theme
-    @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 44
-    @ScaledMetric(relativeTo: .caption) private var bottom: CGFloat = 31
-    let history: WeightHistory
-    @Binding var selection: Int?
-
-    var body: some View {
-        let last = history.days.count - 1
-        let index = min(last, max(0, selection ?? last))
-        Canvas { context, size in
-            drawPlot(&context, size: size)
-        }
-        .frame(height: 139 + bottom)
-        .overlay {
-            ChartDayTouchSurface(horizon: last, selection: $selection)
-                .padding(.trailing, gutter - 6)
-                .accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Weight history, " + history.range.title)
-        .accessibilityValue(description(history.days[index]))
-        .accessibilityHint("Adjust to select a day to view or edit.")
-        .accessibilityIdentifier("weight.chart")
-        .accessibilityAdjustableAction { direction in
-            selection = min(last, max(0, index + (direction == .increment ? 1 : -1)))
-        }
+        .frame(maxWidth: .infinity, minHeight: 44)
     }
 
-    private func description(_ reading: WeightHistory.DayValue) -> String {
-        let date = Day.date(reading.day).formatted(.dateTime.day().month().year().locale(progressLocale))
-        let weight = reading.weight.map { kg($0) + " kg" } ?? "No weigh-in"
-        let average = reading.average.map { ", \(reading.averageTitle) \(kg($0)) kg" } ?? ""
-        return date + ", " + weight + average
-    }
-
-    private func drawPlot(_ context: inout GraphicsContext, size: CGSize) {
-        let days = history.days
-        let values = days.compactMap(\.weight) + days.compactMap(\.average)
-        guard let minimum = values.min(), let maximum = values.max(), days.count > 1 else { return }
-        let step = [0.5, 1, 2, 5, 10, 20, 50, 100].first { $0 * 3 >= maximum - minimum } ?? 100
-        let low = floor(minimum / step) * step
-        let high = ceil(maximum / step) * step
-        let lower = high == low ? low - step : low
-        let upper = max(high, lower + 2 * step)
-        let width = max(1, size.width - gutter - 6)
-        let base = size.height - bottom
-        let last = days.count - 1
-        let color = theme.positive
-        func x(_ i: Int) -> CGFloat { 6 + width * CGFloat(i) / CGFloat(last) }
-        func y(_ kg: Double) -> CGFloat { base - (base - 11) * CGFloat((kg - lower) / (upper - lower)) }
-        func dot(at point: CGPoint, radius: CGFloat, tint: Color) {
-            let rect = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
-            context.fill(Path(ellipseIn: rect), with: .color(tint))
-        }
-        for value in stride(from: lower, through: upper, by: step) {
-            let line = Path { path in
-                path.move(to: CGPoint(x: x(0), y: y(value)))
-                path.addLine(to: CGPoint(x: x(last), y: y(value)))
-            }
-            context.stroke(line, with: .color(theme.ink.opacity(0.12)), lineWidth: 0.7)
-            let label = Text(PortionUnit.format(value)).font(.system(.caption, design: .rounded)).foregroundStyle(theme.muted)
-            context.draw(label, at: CGPoint(x: size.width - 3, y: y(value)), anchor: .trailing)
-        }
-        let divisions = switch history.range {
-        case .week: 6
-        case .quarter: 3
-        case .month, .year: 4
-        }
-        let compact = width < 5.5 * gutter
-        for tick in 0...divisions where !compact || tick == 0 || tick == divisions {
-            let i = Int((Double(tick * last) / Double(divisions)).rounded())
-            let date = Day.date(days[i].day)
-            let caption: String
-            if history.range == .year {
-                caption = date.formatted(.dateTime.month(.abbreviated).locale(progressLocale))
-            } else if history.range == .week, i > 0, !compact {
-                caption = date.formatted(.dateTime.day().locale(progressLocale))
-            } else {
-                caption = shortDate(days[i].day)
-            }
-            let label = Text(caption).font(.caption.weight(.medium)).foregroundStyle(theme.muted)
-            context.draw(label, at: CGPoint(x: i == 0 ? 2 : x(i), y: base + bottom * 0.68),
-                         anchor: i == 0 ? .leading : .center)
-        }
-
-        // Draw each run separately so a week without data leaves a genuine gap.
-        let dashed = Set(history.segments.filter(\.isDashed).map(\.id))
-        var solidLine = Path(), dashedLine = Path()
-        for run in days.split(whereSeparator: { $0.average == nil }) {
-            let points = run.indices.compactMap { i in days[i].average.map { CGPoint(x: x(i), y: y($0)) } }
-            guard let first = points.first, let end = points.last else { continue }
-            if points.count == 1 {
-                dot(at: first, radius: 3, tint: color)
-                continue
-            }
-            var area = Path()
-            area.move(to: first)
-            for i in 1..<points.count {
-                let a = points[i - 1], b = points[i]
-                let previous = points[max(0, i - 2)], next = points[min(points.count - 1, i + 1)]
-                let h = (b.x - a.x) / 3
-                let c1 = CGPoint(x: a.x + h, y: a.y + (b.y - previous.y) / 6)
-                let c2 = CGPoint(x: b.x - h, y: b.y - (next.y - a.y) / 6)
-                area.addCurve(to: b, control1: c1, control2: c2)
-                if dashed.contains(days[run.startIndex + i - 1].day) {
-                    dashedLine.move(to: a)
-                    dashedLine.addLine(to: b)
-                } else {
-                    solidLine.move(to: a)
-                    solidLine.addCurve(to: b, control1: c1, control2: c2)
+    private var goalRow: some View {
+        let title = goalWeight.map { "Goal " + PortionUnit.format($0) + " kg" }
+            ?? (report.goal.calories == nil ? "Set a goal" : report.settings.goal.name + " weight")
+        return Button { showGoal = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "target").foregroundStyle(theme.accent)
+                CardPair {
+                    Text(title).fontWeight(.semibold)
+                } trailing: {
+                    Text(goalDetail).foregroundStyle(theme.muted)
                 }
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(theme.muted)
             }
-            area.addLine(to: CGPoint(x: end.x, y: base))
-            area.addLine(to: CGPoint(x: first.x, y: base))
-            area.closeSubpath()
-            let gradient = Gradient(colors: [color.opacity(theme.heroAppearance == .dark ? 0.19 : 0.16), color.opacity(0.01)])
-            context.fill(area, with: .linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: base)))
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        let radius: CGFloat = history.range == .week ? 3.3 : history.range == .month ? 2.65 : 1.8
-        for (i, point) in days.enumerated() {
-            if let weight = point.weight {
-                dot(at: CGPoint(x: x(i), y: y(weight)), radius: radius, tint: theme.ink.opacity(0.4))
-            }
-        }
-        context.stroke(solidLine, with: .color(color), style: StrokeStyle(lineWidth: history.range == .year ? 2.3 : 2.8, lineCap: .round))
-        context.stroke(dashedLine, with: .color(color), style: StrokeStyle(lineWidth: 2, dash: [3, 3]))
-        let index = min(last, max(0, selection ?? last))
-        if selection != nil {
-            let cursor = Path { path in
-                path.move(to: CGPoint(x: x(index), y: 4))
-                path.addLine(to: CGPoint(x: x(index), y: base))
-            }
-            context.stroke(cursor, with: .color(theme.ink.opacity(0.45)), lineWidth: 1)
-        }
-        if let average = days[index].average {
-            let point = CGPoint(x: x(index), y: y(average))
-            dot(at: point, radius: 8, tint: color.opacity(0.19))
-            dot(at: point, radius: 4.5, tint: color)
-            dot(at: point, radius: 1.9, tint: theme.panel)
-        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Edit goal")
+        .accessibilityValue(title + ", " + goalDetail)
+        .accessibilityIdentifier("goal.edit")
     }
-}
 
-private struct ProgressGoalCard: View {
-    @Environment(\.ainsiTheme) private var theme
-    @EnvironmentObject private var store: Diary
-    @State private var editing = false
-    let today: String
+    private var goalDetail: String {
+        if report.goal.reached { return "Goal reached" }
+        if forecast != nil, let day = report.goal.goalDay {
+            return "By " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(progressLocale))
+        }
+        if let goalWeight, let reference = report.proposal.referenceKg {
+            return PortionUnit.format(abs(goalWeight - reference)) + " kg to go"
+        }
+        if let calories = report.goal.calories { return calories.formatted(.number.locale(progressLocale)) + " kcal/day" }
+        return "Daily targets"
+    }
 
-    var body: some View {
-        let settings = store.settings
-        let proposal = store.weeklyProposal(today: today)
-        let summary = GoalSummary(proposal: proposal, settings: settings, today: today)
-        let goal = settings.goal == .maintain ? nil : settings.goalWeight
-        let weight = metric(
-            goal.map { PortionUnit.format($0) + " kg" } ?? settings.goal.name,
-            caption: distance(to: goal, reference: proposal.referenceKg, reached: summary.reached),
-            id: "goal.summary.weight"
-        )
-        let calories = metric(
-            summary.calories.map { $0.formatted(.number.locale(progressLocale)) + " kcal/day" } ?? "Not set",
-            caption: weeklyPace(summary: summary, proposal: proposal, settings: settings),
-            id: "goal.summary.calories"
-        )
-        VStack(alignment: .leading, spacing: 5) {
-            CardPair(alignment: .center) {
-                Text("My goal").font(.title3.bold())
-            } trailing: {
-                Button("Edit") { editing = true }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.accent)
-                    .ainsiActionStyle()
-                    .controlSize(.large)
-                    .accessibilityIdentifier("goal.edit")
-            }
-            .padding(.top, -6)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 20) {
-                    weight.fixedSize().frame(maxWidth: .infinity, alignment: .leading)
-                    Divider()
-                    calories.fixedSize().frame(maxWidth: .infinity, alignment: .leading)
+    private var measurements: some View {
+        NavigationStack {
+            List {
+                ForEach(history.days.reversed().filter { $0.weight != nil }) { day in
+                    Button {
+                        selection = day.offset
+                        showMeasurements = false
+                    } label: {
+                        LabeledContent {
+                            Text(kg(day.weight ?? 0) + " kg").foregroundStyle(theme.ink)
+                        } label: {
+                            Text(Day.date(day.day).formatted(.dateTime.day().month(.abbreviated).year().locale(progressLocale)))
+                            if let source = store.healthWeightSource(day.day) {
+                                Label(source, systemImage: "heart.fill").font(.caption).foregroundStyle(theme.muted)
+                            }
+                        }
+                    }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 10) {
-                    weight
-                    Divider()
-                    calories
-                }
+                .listRowBackground(theme.panel)
             }
+            .scrollContentBackground(.hidden).background(theme.bg)
+            .navigationTitle("Weigh-ins").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { showMeasurements = false } }
         }
-        .panel()
-        .sheet(isPresented: $editing) {
-            NavigationStack { WeeklyReview(today: today, intent: .goal) }
-                .tint(theme.accent)
-                .environment(\.locale, progressLocale)
-        }
-    }
-
-    private func metric(_ value: String, caption: String, id: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(value).font(.system(.title3, design: .rounded, weight: .semibold))
-                .accessibilityIdentifier(id)
-            Text(caption).font(.subheadline).foregroundStyle(theme.muted)
-        }
-        .frame(minHeight: 51)
-    }
-
-    private func distance(to goal: Double?, reference: Double?, reached: Bool) -> String {
-        guard let goal else { return "Weight goal" }
-        if reached { return "Goal reached" }
-        guard let reference else { return "Target weight" }
-        return PortionUnit.format(abs(reference - goal)) + " kg to go"
-    }
-
-    private func weeklyPace(summary: GoalSummary, proposal: WeeklyProposal, settings: CoachSettings) -> String {
-        guard let calories = summary.calories else { return "Daily calories" }
-        if settings.goal == .maintain || summary.reached {
-            return summary.balance == 0 ? "Maintenance" : "Daily target"
-        }
-        let pace: Double?
-        if calories == proposal.coach.target {
-            pace = settings.rate
-        } else {
-            let maintenance = proposal.coach.forecastMaintenance(baseline: settings.baseline)
-            pace = maintenance.flatMap { IntakePace(maintenance: $0, calories: calories)?.planRate(for: settings.goal) }
-        }
-        guard let pace, WeightEquation.paceRange.contains(pace) else { return "Daily target" }
-        return (settings.goal == .lose ? "−" : "+") + kg(pace) + " kg per week"
+        .tint(theme.accent)
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -471,22 +478,25 @@ private struct ProgressWeekCard: View {
         let recorded = calories.compactMap { $0 }
         let average = recorded.isEmpty ? NutrientAmount.unknown : .complete(recorded.reduce(0, +) / Double(recorded.count))
         let energy = average.formatted(unit: "kcal/day")
-        let coverage = "\(recorded.count) of 7 days logged"
-        let details = VStack(alignment: .leading, spacing: 7) {
-            Text("Weekly review").font(.title3.bold()).padding(.bottom, 3)
-            Text(energy).font(.system(.title3, design: .rounded, weight: .semibold))
-            Text(coverage).font(.subheadline).foregroundStyle(theme.muted)
+        let weights = store.weights
+        let count = week.days.filter { day in weights[day.id].map(Coach.weightRange.contains) == true }.count
+        let coverage = "\(recorded.count) " + (recorded.count == 1 ? "day" : "days") + " logged · "
+            + "\(count) " + (count == 1 ? "weigh-in" : "weigh-ins")
+        let details = VStack(alignment: .leading, spacing: 4) {
+            Text("Weekly review").font(.title3.bold())
+            Text(week.dateRange).font(.subheadline.weight(.medium))
+            Text(coverage).font(.footnote).foregroundStyle(theme.muted)
         }
         let targets = week.days.map { store.targets(on: $0.id)?.calories.map(Double.init) }
         return NavigationLink {
             ProgressWeekDetails(today: today, ending: end)
         } label: {
-            HStack(spacing: 16) {
+            HStack(spacing: 10) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         details.fixedSize()
                         Spacer(minLength: 0)
-                        bars(calories, targets: targets).frame(width: 114)
+                        bars(calories, targets: targets).frame(width: 88)
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         details
@@ -496,7 +506,8 @@ private struct ProgressWeekCard: View {
                 Image(systemName: "chevron.right")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(theme.muted.opacity(0.8))
             }
-            .frame(minHeight: 83)
+            .frame(minHeight: 60)
+            .padding(.vertical, -6)
             .multilineTextAlignment(.leading)
             .panel()
             .contentShape(Theme.panelShape)
@@ -531,7 +542,7 @@ private struct ProgressWeekCard: View {
             }
             context.stroke(goal, with: .color(theme.ink.opacity(0.72)), style: StrokeStyle(lineWidth: 1.1, dash: [3.2, 2.6]))
         }
-        .frame(height: 63)
+        .frame(height: 48)
     }
 }
 

@@ -106,6 +106,8 @@ struct LoggedFood {
 
 struct GoalSummary {
     let calories: Int?
+    let weekly: ForecastSeries?
+    let weeklyRate: Double?
     let balance: Int?
     let goalDay: String?
     let reached: Bool
@@ -127,14 +129,17 @@ struct GoalSummary {
         manualStart = settings.planningWeight?.value(on: today, reference: proposal.referenceKg)
         reached = settings.goal.isReached(weight: proposal.referenceKg, goal: settings.goalWeight)
         let pace = calories == proposal.coach.target ? settings.rate : intake?.planRate(for: settings.goal) ?? 0
+        weeklyRate = settings.goal == .maintain ? 0 : (WeightEquation.paceRange.contains(pace) ? pace : nil)
         guard !reached, let goal = settings.goalWeight,
               let scenarios = ForecastScenarios(weight: manualStart ?? proposal.referenceKg, maintenance: maintenance,
                                                 calories: calories, goal: goal, direction: settings.goal, pace: pace) else {
+            weekly = nil
             goalDay = nil
             planLimited = false
             unavailablePlanMessage = nil
             return
         }
+        weekly = scenarios.weekly
         planLimited = scenarios.planLimited
         unavailablePlanMessage = scenarios.unavailablePlanMessage
         goalDay = scenarios.weekly.flatMap { Day.calendar.date(byAdding: .day, value: $0.horizon, to: Day.date(today)) }.map(Day.key)

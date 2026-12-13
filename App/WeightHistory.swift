@@ -2,7 +2,7 @@ import Foundation
 
 struct WeightHistory {
     enum Range: Int, CaseIterable {
-        case week = 7, month = 28, quarter = 90, year = 365
+        case week = 7, month = 28, quarter = 90, year = 365, all = 0
 
         var title: String {
             switch self {
@@ -10,14 +10,13 @@ struct WeightHistory {
             case .month: "4 weeks"
             case .quarter: "3 months"
             case .year: "1 year"
+            case .all: "All time"
             }
         }
-
-        // Four weekly intervals include both today's reading and the one four weeks ago.
-        var visibleDays: Int { self == .month ? rawValue + 1 : rawValue }
     }
     struct DayValue: Identifiable {
         let day: String
+        let offset: Int
         let weight: Double?
         let average: Double?
         let measurementCount: Int
@@ -34,7 +33,21 @@ struct WeightHistory {
 
     let range: Range
     let days: [DayValue]
-    let segments: [Segment]
+    var elapsedDays: Int { days.last?.offset ?? 0 }
+    var segments: [Segment] {
+        zip(days, days.dropFirst()).compactMap { start, end in
+            guard start.average != nil, end.average != nil else { return nil }
+            return Segment(start: start, end: end)
+        }
+    }
+
+    func reading(at offset: Int) -> DayValue? {
+        guard (0...elapsedDays).contains(offset), let last = days.last else { return nil }
+        if days.indices.contains(offset), days[offset].offset == offset { return days[offset] }
+        if let existing = days.first(where: { $0.offset == offset }) { return existing }
+        guard let date = Day.calendar.date(byAdding: .day, value: offset - elapsedDays, to: Day.date(last.day)) else { return nil }
+        return DayValue(day: Day.key(date), offset: offset, weight: nil, average: nil, measurementCount: 0)
+    }
 
     var latest: DayValue? { days.last { $0.weight != nil } }
 
@@ -45,17 +58,47 @@ struct WeightHistory {
     }
 
     var weeklyDifference: Double? {
-        guard let current = days.last?.average, let previous = days.dropLast(7).last?.average else { return nil }
+        guard let current = days.last?.average, let previous = reading(at: elapsedDays - 7)?.average else { return nil }
         return current - previous
+    }
+
+    // Compare the same two seven-day averages used by the chart. Short or
+    // stale histories must not imply a flat trend or a full year of progress.
+    var trend: (change: Double, weekly: Double)? {
+        let elapsed = elapsedDays
+        guard elapsed >= 7, let start = days.first?.average, let end = days.last?.average else { return nil }
+        return (end - start, (end - start) * 7 / Double(elapsed))
     }
 
     init(weights: [String: Double], through: String, range: Range = .month) {
         let calendar = Day.calendar
         let last = Day.date(through)
         self.range = range
-        let visibleDays = range.visibleDays
+        // N elapsed days have N + 1 boundaries, including today's weigh-in.
+        if range == .all {
+            // A distant import can precede years of empty dates. Keep the
+            // seven affected days plus one gap marker per measurement. Plot
+            // positions and inspection still use real elapsed calendar days.
+            var readings = [Int: Double]()
+            var offsets: Set<Int> = [0, -1]
+            for (day, weight) in weights where day <= through && Coach.weightRange.contains(weight) {
+                guard WeeklyPlan.isValidDay(day),
+                      let n = calendar.dateComponents([.day], from: last, to: Day.date(day)).day else { continue }
+                readings[n] = weight
+                offsets.formUnion(n...min(n + 7, 0))
+            }
+            let first = offsets.min() ?? 0
+            days = offsets.sorted().compactMap { n in
+                guard let date = calendar.date(byAdding: .day, value: n, to: last) else { return nil }
+                let window = ((n - 6)...n).compactMap { readings[$0] }
+                return DayValue(day: Day.key(date), offset: n - first, weight: readings[n],
+                                average: window.isEmpty ? nil : window.reduce(0, +) / Double(window.count),
+                                measurementCount: window.count)
+            }
+            return
+        }
         let previousDaysInAverage = 6
-        let firstOffset = -(visibleDays - 1 + previousDaysInAverage)
+        let firstOffset = -(range.rawValue + previousDaysInAverage)
         let keys = (firstOffset...0).compactMap { offset in
             calendar.date(byAdding: .day, value: offset, to: last).map(Day.key)
         }
@@ -65,11 +108,8 @@ struct WeightHistory {
         days = keys.indices.dropFirst(previousDaysInAverage).map { index in
             let window = measurements[(index - previousDaysInAverage)...index].compactMap { $0 }
             let average = window.isEmpty ? nil : window.reduce(0, +) / Double(window.count)
-            return DayValue(day: keys[index], weight: measurements[index], average: average, measurementCount: window.count)
-        }
-        segments = zip(days, days.dropFirst()).compactMap { start, end in
-            guard start.average != nil, end.average != nil else { return nil }
-            return Segment(start: start, end: end)
+            return DayValue(day: keys[index], offset: index - previousDaysInAverage, weight: measurements[index],
+                            average: average, measurementCount: window.count)
         }
     }
 }
@@ -314,13 +354,17 @@ struct ForecastDrag {
     private var horizontal: Bool?
     private(set) var day: Int?
 
-    mutating func update(translation: CGSize, x: CGFloat, width: CGFloat, horizon: Int) {
+    mutating func update(translation: CGSize, x: CGFloat, width: CGFloat, horizon: Int, bins: Bool = false) {
         if horizontal == nil { horizontal = abs(translation.width) > abs(translation.height) }
         guard horizontal == true else { return }
-        day = Self.plotDay(x, width: width, horizon: horizon)
+        day = Self.plotDay(x, width: width, horizon: horizon, bins: bins)
     }
 
-    static func plotDay(_ x: CGFloat, width: CGFloat, horizon: Int) -> Int {
+    static func plotDay(_ x: CGFloat, width: CGFloat, horizon: Int, bins: Bool = false) -> Int {
+        if bins {
+            // A bar owns its entire interval, unlike a point on a continuous axis.
+            return min(horizon, Int(max(0, x) / max(1, width) * CGFloat(horizon + 1)))
+        }
         let fraction = min(1, max(0, (x - 6) / max(1, width - 12)))
         return Int((fraction * CGFloat(horizon)).rounded())
     }
@@ -332,6 +376,7 @@ import SwiftUI
 struct ChartDayTouchSurface: UIViewRepresentable {
     let horizon: Int
     @Binding var selection: Int?
+    var bins = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -363,7 +408,7 @@ struct ChartDayTouchSurface: UIViewRepresentable {
             guard let view = pan.view else { return }
             let delta = pan.translation(in: view)
             drag.update(translation: CGSize(width: delta.x, height: delta.y),
-                        x: pan.location(in: view).x, width: view.bounds.width, horizon: surface.horizon)
+                        x: pan.location(in: view).x, width: view.bounds.width, horizon: surface.horizon, bins: surface.bins)
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -395,7 +440,9 @@ struct ChartDayTouchSurface: UIViewRepresentable {
 
         @objc func tap(_ tap: UITapGestureRecognizer) {
             guard let view = tap.view else { return }
-            surface.selection = ForecastDrag.plotDay(tap.location(in: view).x, width: view.bounds.width, horizon: surface.horizon)
+            let next = ForecastDrag.plotDay(tap.location(in: view).x, width: view.bounds.width,
+                                            horizon: surface.horizon, bins: surface.bins)
+            surface.selection = surface.bins && surface.selection == next ? nil : next
         }
     }
 }

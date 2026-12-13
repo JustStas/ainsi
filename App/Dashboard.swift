@@ -391,6 +391,30 @@ struct QuantityEditingArea: UIViewRepresentable {
                 diary.applyHealthSnapshot([sample], at: .now)
                 diary.toggleFavourite(Food(name: "Apple", kcal: 80))
             }
+            if UserDefaults.standard.bool(forKey: "testProgress"), !FileManager.default.fileExists(atPath: url.path) {
+                let today = Date()
+                func key(_ offset: Int) -> String {
+                    Day.key(Day.calendar.date(byAdding: .day, value: offset, to: today)!)
+                }
+                var fixture = Diary.State()
+                let macros = MacroTargets(protein: 150, fat: 70, carbs: 218, fiber: 30)
+                fixture.settings = CoachSettings(goal: .lose, rate: 0.3, baseline: 2450, goalWeight: 78, macroTargets: macros)
+                fixture.weeklyPlan = WeeklyPlan(snapshots: [
+                    TargetSnapshot(effectiveDay: key(-119), targets: DailyTargets(calories: 2140, macros: macros))
+                ], reviews: [], nextReviewDay: key(3))
+                for age in 0...119 {
+                    if age % 8 != 3 {
+                        fixture.weights[key(-age)] = 82 + Double(age) * 0.043 + cos(Double(age) * 2.2) * 0.35
+                    }
+                    if age > 0 && age % 13 != 4 {
+                        fixture.meals[key(-age)] = [
+                            Food(name: "Test meals", kcal: 2120 + sin(Double(age) * 4.7) * 240 + Double(age % 5 - 2) * 90,
+                                 protein: 142 + Double(age % 4), fat: 72, carbs: 225)
+                        ]
+                    }
+                }
+                try? diary.commitCloud(fixture)
+            }
             if UserDefaults.standard.bool(forKey: "testDashboard"), !FileManager.default.fileExists(atPath: url.path) {
                 let day = Day.key(.now)
                 for n in (1...35).reversed() {

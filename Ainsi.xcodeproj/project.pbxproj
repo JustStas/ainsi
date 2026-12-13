@@ -38,6 +38,10 @@
 		52A5B372EE9C5CC9FC2B97D5 /* Portions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AFF23B1863911A54DE34A2D /* Portions.swift */; };
 		5E673BCEF6EE230E0EAF8159 /* AnalysisLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A670D6F7E77D1C364637BA16 /* AnalysisLive.swift */; };
 		6FAB0DB7DD45F4DF8D315A67 /* ProgressScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90289EEA3DDB416C47AE4F23 /* ProgressScreen.swift */; };
+		F4874FF72D94477DAECB3C89 /* ProgressDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71CA920215E946F68A66DAB9 /* ProgressDetails.swift */; };
+		429B3F87532D4B5791481B2F /* ProgressWeightChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB91E3F831547289A819B01 /* ProgressWeightChart.swift */; };
+		FBF9C9A95BF844AAB4ACCCF2 /* ProgressEnergy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5CBA7A825CD405BB2CB9CEF /* ProgressEnergy.swift */; };
+		CB5C3DB4E8714B09999E6675 /* ProgressNutrition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7963149302AB4B2FB6B8907D /* ProgressNutrition.swift */; };
 		721BC3FDC54D776959EB9968 /* CoachTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F75333695717C0D0B8016927 /* CoachTests.swift */; };
 		73F2834DF130B006B8569AC7 /* AuthScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9069B13CE06F2E1EA25DC90B /* AuthScreen.swift */; };
 		74F889795DB4267CFD6A58F1 /* DiaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6D04B6B9EED1A7E394707E5 /* DiaryTests.swift */; };
@@ -58,6 +62,7 @@
 		4853A210CD8D3FC032B2E308 /* ConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F73DA2539D339B7612DF40D /* ConnectionTests.swift */; };
 		3D8C60FC14B6C66477F7EB7F /* AnalysisDiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87E549EE137646298D155114 /* AnalysisDiagnosticsTests.swift */; };
 		B467F4584A3223BF734651E5 /* WeightHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E9F9F8A481BF5A28633C282 /* WeightHistoryTests.swift */; };
+		EE25B16E7B844CA6B7E9A49E /* ProgressNutritionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69EF0A398C8F4774AC725B44 /* ProgressNutritionTests.swift */; };
 		B6135EBE2EBA2C3587B3401A /* WeeklyPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC015F59451A56D62C92FF48 /* WeeklyPlan.swift */; };
 		9F122C521C714D0DBADECC52 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882991AD81A040CB9C1DC55B /* Theme.swift */; };
 		F300F92A2B3541EEA8E425BC /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF764ECCFE924DA7863C0F58 /* Settings.swift */; };
@@ -136,6 +141,7 @@
 		08DB5A90A15BFECEC5D86475 /* HealthScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HealthScreen.swift; sourceTree = "<group>"; };
 		0AFF23B1863911A54DE34A2D /* Portions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Portions.swift; sourceTree = "<group>"; };
 		0E9F9F8A481BF5A28633C282 /* WeightHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeightHistoryTests.swift; sourceTree = "<group>"; };
+		69EF0A398C8F4774AC725B44 /* ProgressNutritionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressNutritionTests.swift; sourceTree = "<group>"; };
 		10484E1E2086F71D680765C4 /* AuthTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AuthTests.swift; sourceTree = "<group>"; };
 		113C77D85FC74D8AAC7C434C /* QualityScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QualityScreen.swift; sourceTree = "<group>"; };
 		149051F35B21034D991EEFEA /* AnalysisWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AnalysisWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -168,6 +174,10 @@
 		861C72BB7F424E9FBA3103EA /* QualityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QualityTests.swift; sourceTree = "<group>"; };
 		8892A05A79654675BB36E765 /* CaptureDraft.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptureDraft.swift; sourceTree = "<group>"; };
 		90289EEA3DDB416C47AE4F23 /* ProgressScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProgressScreen.swift; sourceTree = "<group>"; };
+		71CA920215E946F68A66DAB9 /* ProgressDetails.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProgressDetails.swift; sourceTree = "<group>"; };
+		7AB91E3F831547289A819B01 /* ProgressWeightChart.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProgressWeightChart.swift; sourceTree = "<group>"; };
+		D5CBA7A825CD405BB2CB9CEF /* ProgressEnergy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProgressEnergy.swift; sourceTree = "<group>"; };
+		7963149302AB4B2FB6B8907D /* ProgressNutrition.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProgressNutrition.swift; sourceTree = "<group>"; };
 		9069B13CE06F2E1EA25DC90B /* AuthScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AuthScreen.swift; sourceTree = "<group>"; };
 		9E80124DBFD1085D40B67254 /* Analyzer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Analyzer.swift; sourceTree = "<group>"; };
 		D64962C24441518D6B6C2AFB /* DiagnosticShareSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiagnosticShareSheet.swift; sourceTree = "<group>"; };
@@ -249,6 +259,7 @@
 			children = (
 				7C1050F28FFED566D3675665 /* OverviewTests.swift */,
 				0E9F9F8A481BF5A28633C282 /* WeightHistoryTests.swift */,
+				69EF0A398C8F4774AC725B44 /* ProgressNutritionTests.swift */,
 				FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */,
 				10484E1E2086F71D680765C4 /* AuthTests.swift */,
 				F75333695717C0D0B8016927 /* CoachTests.swift */,
@@ -338,6 +349,10 @@
 				442CF2DB1790625BF0F500CB /* Diary.swift */,
 				D5990A3E4D6723E904090412 /* Nearby.swift */,
 				90289EEA3DDB416C47AE4F23 /* ProgressScreen.swift */,
+				71CA920215E946F68A66DAB9 /* ProgressDetails.swift */,
+				7AB91E3F831547289A819B01 /* ProgressWeightChart.swift */,
+				D5CBA7A825CD405BB2CB9CEF /* ProgressEnergy.swift */,
+				7963149302AB4B2FB6B8907D /* ProgressNutrition.swift */,
 				562A430195E09ABDB57D9A21 /* MealSchema.swift */,
 				477E78A2E41F267BEF44BB30 /* FoodIcon.swift */,
 				113C77D85FC74D8AAC7C434C /* QualityScreen.swift */,
@@ -569,6 +584,10 @@
 				DFD2FBA3B81FAC19E241272F /* Diary.swift in Sources */,
 				24CAAB195927D53B826F30EF /* Nearby.swift in Sources */,
 				6FAB0DB7DD45F4DF8D315A67 /* ProgressScreen.swift in Sources */,
+				F4874FF72D94477DAECB3C89 /* ProgressDetails.swift in Sources */,
+				429B3F87532D4B5791481B2F /* ProgressWeightChart.swift in Sources */,
+				FBF9C9A95BF844AAB4ACCCF2 /* ProgressEnergy.swift in Sources */,
+				CB5C3DB4E8714B09999E6675 /* ProgressNutrition.swift in Sources */,
 				838EB600273CB50A14726703 /* MealSchema.swift in Sources */,
 				31F4DA91DA4C536EAAB32C44 /* FoodIcon.swift in Sources */,
 				82AFA56BC05A4400871D8E74 /* QualityScreen.swift in Sources */,
@@ -609,6 +628,7 @@
 			files = (
 				14173F030381FC3430B8F371 /* OverviewTests.swift in Sources */,
 				B467F4584A3223BF734651E5 /* WeightHistoryTests.swift in Sources */,
+				EE25B16E7B844CA6B7E9A49E /* ProgressNutritionTests.swift in Sources */,
 				D122A77E03B3010E1C53A6A8 /* PortionTests.swift in Sources */,
 				3B057184764723E0A4270050 /* AuthTests.swift in Sources */,
 				721BC3FDC54D776959EB9968 /* CoachTests.swift in Sources */,

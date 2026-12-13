@@ -7,6 +7,7 @@ enum HomeTab: Hashable {
 struct DashboardPeriodPicker: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var selection: Int
+    var includesAllTime = false
     let clearInspection: () -> Void
 
     private static let periods = [
@@ -41,6 +42,11 @@ struct DashboardPeriodPicker: View {
                 Text(fullNames ? period.name : period.label)
                     .accessibilityLabel(period.name)
                     .tag(period.days)
+            }
+            if includesAllTime {
+                Text(fullNames ? "All time" : "All")
+                    .accessibilityLabel("All time")
+                    .tag(WeightHistory.Range.all.rawValue)
             }
         }
     }

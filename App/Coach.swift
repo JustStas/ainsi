@@ -141,7 +141,10 @@ enum Coach {
         }
         if !result.explanation.isEmpty { return result }
         if let current = result.expenditure, let latest = result.points.last {
-            result.expenditure = smoothed(current, latest: latest, history: history, meals: meals)
+            result.expenditure = smoothed(current, latest: latest, history: history) { point in
+                let points = history.filter { ($0.offset >= point.offset - 28) && ($0.offset <= point.offset) }
+                return observation(points: points, meals: meals, end: point.offset).supportedExpenditure
+            }
         }
         if let goalWeight = settings.goalWeight, settings.goal != .maintain {
             // A planning weight can seed today's suggestion, never the recorded progress.
@@ -181,19 +184,42 @@ enum Coach {
         return result
     }
 
+    // Same estimate as result for each date, without recomputing the previous
+    // 28 observations per weigh-in. Offsets are relative to today. A new weigh-in
+    // supersedes the previous one, even when it cannot support a fresh estimate.
+    static func expenditureHistory(points: [WeightPoint], meals: [Int: Double]) -> [Int: Double] {
+        guard !meals.isEmpty else { return [:] }
+        let readings = points.filter { $0.offset < 0 && weightRange.contains($0.kg) }
+            .sorted { $0.offset < $1.offset }
+        var raw = [Int: Double](), result = [Int: Double]()
+        var first = 0
+        for (i, point) in readings.enumerated() {
+            if Task.isCancelled { return [:] }
+            while readings[first].offset < point.offset - 28 { first += 1 }
+            let history = Array(readings[first...i])
+            guard let current = observation(points: history, meals: meals, end: point.offset).supportedExpenditure
+            else { continue }
+            raw[point.offset] = current
+            let estimate = smoothed(current, latest: point, history: history) { raw[$0.offset] }
+            let next = i + 1 < readings.count ? readings[i + 1].offset : 0
+            for offset in point.offset..<min(point.offset + 7, next) {
+                result[offset] = estimate
+            }
+        }
+        return result
+    }
+
     // Replay up to four weeks of estimates from the diary. Only a fresh weigh-in closes
     // a new observation, so opening a review or editing a goal never advances the filter.
     private static func smoothed(_ current: Double, latest: WeightPoint, history: [WeightPoint],
-                                 meals: [Int: Double]) -> Double {
+                                 priorObservation: (WeightPoint) -> Double?) -> Double {
         let bounds = Double(energyRange.lowerBound)...Double(energyRange.upperBound)
         guard bounds.contains(current) else { return current }
         var recent = [(day: Int, value: Double)]()
         var next = latest.offset
         for point in history.reversed() where point.offset < latest.offset {
             guard point.offset >= latest.offset - 28, next - point.offset <= 7 else { break }
-            let points = history.filter { ($0.offset >= point.offset - 28) && ($0.offset <= point.offset) }
-            guard let value = observation(points: points, meals: meals, end: point.offset).expenditure,
-                  bounds.contains(value) else { continue }
+            guard let value = priorObservation(point) else { continue }
             recent.append((point.offset, value))
             next = point.offset
         }

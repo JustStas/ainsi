@@ -2,25 +2,63 @@ import XCTest
 @testable import Ainsi
 
 final class WeightHistoryTests: XCTestCase {
+    func testTrendComparesMovingAveragesAtExactCalendarBoundaries() throws {
+        let weights = ["2026-03-22": 85.0, "2026-03-29": 83, "2026-03-30": 81,
+                       "2026-04-04": 81, "2026-04-06": 79, "2026-04-07": 77, "2020-01-01": 500]
+        let week = WeightHistory(weights: weights, through: "2026-04-06", range: .week)
+        XCTAssertEqual(week.days.count, 8)
+        XCTAssertEqual(week.days.first?.day, "2026-03-30")
+        XCTAssertEqual(week.days.first?.average, 82)
+        XCTAssertEqual(week.days.last?.average, 80)
+        XCTAssertEqual(week.trend?.weekly, -2)
+        XCTAssertEqual(week.trend?.change, week.weeklyDifference)
+        let all = WeightHistory(weights: weights, through: "2026-04-06", range: .all)
+        XCTAssertEqual(all.days.first?.day, "2026-03-22")
+        XCTAssertEqual(all.trend?.change, -5)
+        XCTAssertEqual(try XCTUnwrap(all.trend?.weekly), -5.0 * 7 / 15, accuracy: 0.00001)
+        XCTAssertNil(WeightHistory(weights: weights, through: "2026-04-06", range: .quarter).trend)
+        XCTAssertNil(WeightHistory(weights: weights, through: "2026-04-15", range: .all).trend)
+        XCTAssertNil(WeightHistory(weights: ["2026-04-06": 80], through: "2026-04-06", range: .all).trend)
+    }
+
+    func testEnergyScrubbingMapsBarsByBinAndClampsBothEdges() {
+        for (x, expected) in [(-3.0, 0), (9.9, 0), (10, 1), (27.1, 2), (279, 27), (301, 27)] {
+            XCTAssertEqual(ForecastDrag.plotDay(x, width: 280, horizon: 27, bins: true), expected)
+        }
+    }
+
+    func testAllTimeUsesCalendarOffsetsEvenAcrossLongEmptySpans() {
+        let measurements = ["1985-12-12": 75.0, "2026-12-05": 80, "2026-12-12": 81]
+        let all = WeightHistory(weights: measurements, through: "2026-12-12", range: .all)
+        XCTAssertLessThan(all.days.count, 25)
+        XCTAssertGreaterThan(all.elapsedDays, 14_000)
+        XCTAssertEqual(all.reading(at: 0)?.weight, 75)
+        XCTAssertEqual(all.reading(at: all.elapsedDays - 31)?.day, "2026-11-11")
+        XCTAssertNil(all.reading(at: all.elapsedDays - 31)?.average)
+        XCTAssertEqual(all.weeklyDifference, 1)
+        XCTAssertEqual(all.trend?.change, 6)
+        XCTAssertNil(all.reading(at: all.elapsedDays + 1))
+    }
+
     func testPeriodSelectionKeepsTodayAndComparesOnlyMeasuredWeights() {
         let weights = ["2025-12-12": 85.0, "2025-12-13": 84, "2026-09-14": 82,
                        "2026-11-14": 81, "2026-12-04": 80, "2026-12-06": 79, "2026-12-12": 78]
         let periods: [(WeightHistory.Range, String, Double)] = [
-            (.week, "2026-12-06", -1), (.month, "2026-11-14", -3),
-            (.quarter, "2026-09-14", -4), (.year, "2025-12-13", -6)
+            (.week, "2026-12-05", -1), (.month, "2026-11-14", -3),
+            (.quarter, "2026-09-13", -4), (.year, "2025-12-12", -7)
         ]
         for (range, start, delta) in periods {
             let history = WeightHistory(weights: weights, through: "2026-12-12", range: range)
             XCTAssertEqual(history.days.first?.day, start)
             XCTAssertEqual(history.latest?.day, "2026-12-12")
             XCTAssertEqual(history.days.last?.average, 78.5)
-            XCTAssertEqual(history.measuredChange?.from, start)
+            XCTAssertEqual(history.measuredChange?.from, weights.keys.filter { $0 >= start }.min())
             XCTAssertEqual(history.measuredChange?.kg, delta)
         }
     }
 
     func testSparseHistoryDoesNotUseAnAverageOrInvalidReadingForTheChange() {
-        var measurements = ["2026-12-05": 70.0, "2026-12-07": 80, "2026-12-12": 900]
+        var measurements = ["2026-12-04": 70.0, "2026-12-07": 80, "2026-12-12": 900]
         let single = WeightHistory(weights: measurements, through: "2026-12-12", range: .week)
         XCTAssertNil(single.measuredChange)
         XCTAssertEqual(single.latest?.day, "2026-12-07")
@@ -53,7 +91,7 @@ final class WeightHistoryTests: XCTestCase {
         let measurements = ["2026-10-02": 82.0, "2026-11-22": 80.0, "2026-11-30": 79.5]
         let short = WeightHistory(weights: measurements, through: "2026-12-02")
         let long = WeightHistory(weights: measurements, through: "2026-12-02", range: .quarter)
-        XCTAssertEqual(long.days.count, 90)
+        XCTAssertEqual(long.days.count, 91)
         XCTAssertEqual(long.days.last?.average, short.days.last?.average)
         XCTAssertEqual(short.weeklyDifference, -0.5)
         XCTAssertEqual(long.weeklyDifference, -0.5)

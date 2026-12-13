@@ -1115,6 +1115,91 @@ final class AinsiUITests: XCTestCase {
         XCTAssertEqual(remaining.label, "1,100 kcal left")
     }
 
+    func testProgressChartsForecastAndGoalDetails() {
+        continueAfterFailure = false
+        let app = layoutApp(["testProgress"])
+        tab("Progress", in: app)
+        let period = app.segmentedControls["weight.range"]
+        let forecast = app.buttons["progress.forecast"]
+        let weight = app.descendants(matching: .any)["weight.chart"]
+        let energy = app.descendants(matching: .any)["progress.energy.chart"]
+        let review = app.buttons["progress.week"]
+        XCTAssertTrue(energy.waitForExistence(timeout: 8))
+        XCTAssertTrue(energy.isHittable)
+        XCTAssertTrue(period.buttons["4 weeks"].isSelected)
+        let week = review.value as? String
+        XCTAssertTrue(week?.contains("weigh-in") == true)
+        snapshot(app, "Progress overview")
+        tap(forecast)
+        XCTAssertTrue(weight.label.contains("plan"))
+        XCTAssertTrue((app.buttons["goal.edit"].value as? String)?.contains("By ") == true)
+        snapshot(app, "Progress forecast")
+        weight.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["weight.chart.clear"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["weight.add"].exists)
+        tap(forecast)
+        XCTAssertFalse(app.buttons["weight.chart.clear"].exists)
+        energy.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["progress.energy.clear"].waitForExistence(timeout: 4))
+        snapshot(app, "Progress energy inspection")
+        tap(period.buttons["All time"])
+        XCTAssertTrue(weight.label.contains("All time"))
+        XCTAssertTrue(energy.label.contains("All time"))
+        XCTAssertFalse(app.buttons["progress.energy.clear"].exists)
+        XCTAssertEqual(week, review.value as? String)
+        tap(period.buttons["4 weeks"])
+        tap(app.buttons["progress.energy.info"])
+        let jump = app.buttons["progress.energy.targets"]
+        XCTAssertTrue(app.navigationBars["Energy balance"].waitForExistence(timeout: 4))
+        if !jump.exists || !jump.isHittable { app.swipeUp() }
+        snapshot(app, "Progress energy method")
+        tap(jump)
+        let protein = app.buttons["progress.goals.protein"]
+        XCTAssertTrue(protein.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue((protein.value as? String)?.contains("150 g") == true)
+        snapshot(app, "Progress details")
+        tap(protein)
+        XCTAssertTrue(app.navigationBars["Protein"].waitForExistence(timeout: 4))
+        snapshot(app, "Progress protein")
+        tap(app.buttons["Done"])
+        let threeMonths = app.buttons["progress.changes.90"]
+        reveal(threeMonths, in: app)
+        tap(threeMonths)
+        XCTAssertTrue(period.buttons["3 months"].isSelected)
+        XCTAssertTrue(weight.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(week, review.value as? String)
+        snapshot(app, "Progress quarter")
+        energy.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["progress.energy.clear"].waitForExistence(timeout: 4))
+        let firstDate = Calendar.current.date(byAdding: .day, value: -90, to: Date())!
+            .formatted(.dateTime.day().locale(Locale(identifier: "en_GB")))
+        XCTAssertTrue((energy.value as? String)?.hasPrefix(firstDate) == true, energy.description)
+        tap(period.buttons["7 days"])
+        XCTAssertFalse(app.buttons["progress.energy.clear"].exists)
+        snapshot(app, "Progress seven days")
+    }
+
+    func testProgressWithChangesFirstAndRecentWeighIns() {
+        continueAfterFailure = false
+        let app = layoutApp(["testProgress", "progressChangesFirst"])
+        tab("Progress", in: app)
+        let changes = app.buttons["progress.changes.7"]
+        let energy = app.descendants(matching: .any)["progress.energy.chart"]
+        XCTAssertTrue(changes.waitForExistence(timeout: 6))
+        XCTAssertLessThan(changes.frame.midY, energy.frame.minY)
+        snapshot(app, "Progress changes first")
+        tap(app.buttons["progress.measurements"])
+        XCTAssertTrue(app.navigationBars["Weigh-ins"].waitForExistence(timeout: 5))
+        tap(app.buttons["Done"])
+        let goal = app.buttons["progress.goal.details"]
+        reveal(goal, in: app)
+        tap(goal)
+        XCTAssertTrue(app.navigationBars["Goal progress"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["goal.summary.date"].exists)
+        snapshot(app, "Progress goal summary")
+        tap(app.buttons["Done"])
+    }
+
     func testDashboardNavigationAndPeriods() {
         continueAfterFailure = false
         let app = layoutApp(["testDashboard"])
@@ -1819,9 +1904,9 @@ final class AinsiUITests: XCTestCase {
         let edit = app.buttons["goal.edit"]
         XCTAssertTrue(edit.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["weekly.open"].exists)
-        XCTAssertEqual(edit.label, "Edit")
-        XCTAssertEqual(app.staticTexts["goal.summary.weight"].label, "75 kg")
-        XCTAssertTrue(app.staticTexts["goal.summary.calories"].label.contains("2,280"))
+        XCTAssertEqual(edit.label, "Edit goal")
+        XCTAssertTrue((edit.value as? String)?.contains("75 kg") == true)
+        XCTAssertTrue((app.buttons["progress.goals.calories"].value as? String)?.contains("2,280") == true)
         let week = app.buttons["progress.week"]
         reveal(week, in: app)
         tap(week)
@@ -1865,7 +1950,7 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["weekly.keep"])
         XCTAssertTrue(app.buttons["goal.edit"].waitForExistence(timeout: 8))
         XCTAssertFalse(review.exists)
-        XCTAssertTrue(app.staticTexts["goal.summary.weight"].label.contains("75 kg"))
+        XCTAssertTrue((app.buttons["goal.edit"].value as? String)?.contains("75 kg") == true)
     }
 
     func testRapidForecastReversals() {
@@ -2289,8 +2374,8 @@ final class AinsiUITests: XCTestCase {
         let weight = app.buttons["weight.add"]
         XCTAssertTrue(weight.waitForExistence(timeout: 5))
         XCTAssertEqual(weight.label, "Edit weight")
-        XCTAssertTrue(app.descendants(matching: .any)["81.0 kg"].firstMatch.waitForExistence(timeout: 8))
-        let average = app.staticTexts["weight.average"]
+        XCTAssertTrue((weight.value as? String)?.contains("81.0 kg") == true)
+        let average = app.descendants(matching: .any)["weight.average"]
         XCTAssertTrue(average.waitForExistence(timeout: 8))
         XCTAssertTrue(average.label.contains("81"))
         XCTAssertFalse(app.staticTexts["Dashes mark days without a weigh-in."].exists)
@@ -2312,12 +2397,13 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
         XCTAssertEqual(weight.label, "Log weight")
         tap(weight)
-        let earlier = Calendar.current.date(byAdding: .day, value: -6, to: Date())!
+        let earlier = Calendar.current.date(byAdding: .day, value: -7, to: Date())!
         XCTAssertEqual(app.buttons["weight.date"].value as? String, dayKey(earlier))
         enter("82", into: app.textFields["weight.value"])
         tap(app.buttons["weight.save"])
         tap(clear)
-        XCTAssertTrue(average.label.contains("81.5"))
+        XCTAssertTrue(average.label.contains("81.0"))
+        XCTAssertTrue(app.staticTexts["weight.change"].label.contains("1.0 kg"))
         XCTAssertEqual(weight.label, "Edit weight")
         snapshot(app, "Weight chart with selected period")
         reveal(app.buttons["goal.edit"], in: app)

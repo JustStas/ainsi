@@ -372,7 +372,7 @@ enum JournalEntry: Identifiable, Equatable {
     // Recent foods respond to both local saves and incoming edits. Refreshing
     // this list shouldn't trigger an otherwise unrelated Health synchronization.
     private(set) var mealRevision: UInt64 = 0
-    private var stateRevision: UInt64 = 0
+    private(set) var stateRevision: UInt64 = 0
     @Published private var state = State() {
         didSet {
             stateRevision &+= 1
@@ -441,11 +441,20 @@ enum JournalEntry: Identifiable, Equatable {
     }
     var healthLastSync: Date? { state.health?.lastSync }
 
+    private var nutritionDays: Set<String> {
+        let health = healthDays
+        return Set(state.meals.keys).union((health?.deviceMeals ?? [:]).keys)
+            .union((health?.nutrition ?? [:]).keys).union((state.dayExceptions ?? [:]).keys)
+    }
+
+    func progressInput(through today: String) -> ProgressNutrition.Input {
+        ProgressNutrition.Input(today: today, weights: weights, snapshots: weeklyPlan?.snapshots ?? [],
+                                days: nutritionDays, nutrition: nutritionSnapshot)
+    }
+
     var dailyCalories: [String: Double] {
-        let imports = healthDays?.nutrition ?? [:]
-        let days = Set(state.meals.keys).union((healthDays?.deviceMeals ?? [:]).keys).union(imports.keys).union((state.dayExceptions ?? [:]).keys)
         var calories = [String: Double]()
-        for day in days {
+        for day in nutritionDays {
             calories[day] = knownCalories(on: day)
         }
         return calories

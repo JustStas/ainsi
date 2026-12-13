@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @ObservedObject private var auth = Auth.shared
     @AppStorage(FoodAnalysisPreferences.modelKey) private var analysisModel = ""
     @AppStorage("foodRegion") private var country = "GB"
+    @AppStorage("progressChangesFirst") private var changesFirst = false
     @State private var detail: Detail?
     @Environment(\.colorScheme) private var scheme
 
@@ -35,6 +36,14 @@ struct SettingsScreen: View {
                     row("Theme", icon: "paintpalette", value: selection.surfaceName(system: scheme))
                 }
                 .accessibilityIdentifier("settings.theme")
+                .listRowBackground(theme.panel)
+
+                Picker("Below weight in Progress", selection: $changesFirst) {
+                    Text("Energy balance").tag(false)
+                    Text("Weight changes").tag(true)
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("settings.progress.order")
                 .listRowBackground(theme.panel)
             }
 
