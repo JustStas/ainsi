@@ -460,10 +460,55 @@ final class ReviewSnapshotTests: XCTestCase {
             renderer.scale = 2
             return try compareImage(XCTUnwrap(renderer.uiImage), name: name, useHost2x: false)
         }
+        let (image, useHost2x) = try hostedSnapshot(view, width: 375, appearance: theme.appearance)
+        try compareImage(image, name: name, useHost2x: useHost2x)
+    }
+
+    @MainActor func testEnergyAxisFitsBesideTabRail() throws {
+        let end = "2026-12-13"
+        let dates = (1...400).map { Day.key(Day.calendar.date(byAdding: .day, value: -$0, to: Day.date(end))!) }
+        let weights = Dictionary(uniqueKeysWithValues: dates.enumerated().map { ($1, 77 + Double($0) * 0.004) })
+        let goals = [TargetSnapshot(effectiveDay: dates.last!, targets: DailyTargets(calories: 1900))]
+        let input = ProgressNutrition.Input(today: end, weights: weights, snapshots: goals, days: Set(dates)) { date in
+            DayNutrition(date: date, foods: [Food(kcal: 2100 + sin(date.timeIntervalSince1970 / 86400 / 5) * 250)])
+        }
+        let reports = ProgressNutrition.reports(input)
+        let palette = ThemeBackground.neutral.palette(for: .dark, accent: .classic)
+        for range in WeightHistory.Range.allCases {
+            let card = ProgressEnergyCard(report: try XCTUnwrap(reports[range]), range: range,
+                                          selection: .constant(nil), viewTargets: {})
+                .frame(width: 325)
+                .padding(16).background(palette.bg).foregroundStyle(palette.ink)
+                .environment(\.locale, journalLocale).environment(\.ainsiTheme, palette)
+                .environment(\.colorScheme, .dark).dynamicTypeSize(.large)
+                .environment(\.displayScale, 2)
+            let (image, _) = try hostedSnapshot(card, width: 357, appearance: .dark)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Progress energy " + range.title
+            attachment.lifetime = .keepAlways
+            add(attachment)
+
+            // In this 2x fixture the caption sits 60–75 pt above the bottom.
+            // Count distinct labels separated by at least 8 pt of blank columns.
+            let bitmap = try XCTUnwrap(image.cgImage)
+            let pixels = try rgba(bitmap)
+            let rows = (bitmap.height - 150)..<(bitmap.height - 120)
+            var lastInk = -17, labels = 0
+            for x in 0..<bitmap.width {
+                guard rows.contains(where: { pixels[4 * ($0 * bitmap.width + x)] > 100 }) else { continue }
+                if x - lastInk > 16 { labels += 1 }
+                lastInk = x
+            }
+            XCTAssertEqual(labels, range == .week ? 7 : 4, range.title)
+        }
+    }
+
+    @MainActor private func hostedSnapshot<V: View>(_ view: V, width: CGFloat,
+                                                    appearance: ColorScheme) throws -> (UIImage, Bool) {
         let host = UIHostingController(rootView: view)
         host.safeAreaRegions = []
-        host.overrideUserInterfaceStyle = theme.appearance == .dark ? .dark : .light
-        let size = host.sizeThatFits(in: CGSize(width: 375, height: 1400))
+        host.overrideUserInterfaceStyle = appearance == .dark ? .dark : .light
+        let size = host.sizeThatFits(in: CGSize(width: width, height: 1400))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let parent = UIViewController()
@@ -486,7 +531,7 @@ final class ReviewSnapshotTests: XCTestCase {
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
         }
-        try compareImage(image, name: name, useHost2x: scene.screen.scale == 2)
+        return (image, scene.screen.scale == 2)
     }
 
     private func compareImage(_ image: UIImage, name: String, useHost2x: Bool) throws {

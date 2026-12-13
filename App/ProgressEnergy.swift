@@ -195,7 +195,10 @@ struct ProgressEnergyCard: View {
             AxisMarks(values: dateTicks) { tick in
                 if let x = tick.as(Double.self) {
                     let anchor: UnitPoint = x == 0 ? .topLeading : x == Double(count) ? .topTrailing : .top
-                    AxisValueLabel(anchor: anchor, verticalSpacing: 8) {
+                    let edge = x == 0 || x == Double(count)
+                    AxisValueLabel(centered: false, anchor: anchor,
+                                   collisionResolution: .greedy(priority: edge ? 1 : 0, minimumSpacing: 8),
+                                   horizontalSpacing: 0, verticalSpacing: 8) {
                         Text(dateLabel(x)).font(.caption.weight(.medium)).foregroundStyle(theme.muted)
                     }
                 }
@@ -270,7 +273,9 @@ struct ProgressEnergyCard: View {
         if range == .week && typeSize < .xxLarge {
             return bins.indices.map { $0 == 0 ? 0 : Double($0) + 0.5 }
         }
-        let divisions = min(bins.count / 2, typeSize >= .xxLarge ? 2 : range == .quarter ? 3 : 4)
+        // Each end label occupies a full width inside the plot. Leave room
+        // for both before Charts resolves collisions at the actual plot width.
+        let divisions = min(bins.count / 2, typeSize >= .xxLarge ? 2 : 3)
         return (0...divisions).map { (Double($0) * Double(bins.count) / Double(divisions)).rounded() }
     }
 
@@ -281,7 +286,8 @@ struct ProgressEnergyCard: View {
         let date = Day.date(key)
         if range == .week, x > 0 { return date.formatted(.dateTime.day().locale(journalLocale)) }
         if report.days > 180 {
-            return date.formatted(.dateTime.month(.abbreviated).year(.twoDigits).locale(journalLocale))
+            let month = date.formatted(.dateTime.month(.abbreviated).locale(journalLocale))
+            return month + " ’" + date.formatted(.dateTime.year(.twoDigits).locale(journalLocale))
         }
         return date.formatted(.dateTime.day().month(.abbreviated).locale(journalLocale))
     }
