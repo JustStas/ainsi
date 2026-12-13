@@ -107,6 +107,16 @@ final class EstimateDisplayTests: XCTestCase {
 }
 
 final class OverviewTests: XCTestCase {
+    func testPinnedSummaryFollowsActualListTravelWithoutFollowingBounce() {
+        let fold = DiarySummaryFold(expandedHeight: 230, compactHeight: 66)
+        XCTAssertEqual(fold.distance(offset: -15, maximum: 400), 0)
+        XCTAssertEqual(fold.distance(offset: 29, maximum: 400), 29)
+        XCTAssertEqual(fold.distance(offset: 82, maximum: 400), 82)
+        XCTAssertEqual(fold.distance(offset: 201, maximum: 400), 164)
+        XCTAssertEqual(fold.distance(offset: 90, maximum: 42), 42)
+        XCTAssertEqual(fold.distance(offset: 54, maximum: -12), 0)
+    }
+
     func testDiaryColumnUsesTheConsumedMeasurementOnlyOnce() {
         var meal = Food(name: "Wraps", portion: "2 large wraps with garlic and coriander dressing",
                         multiplier: 0.25, servingCount: 2, gramsPerServing: 180)
@@ -374,7 +384,7 @@ final class OverviewTests: XCTestCase {
 /// Fixed dates, locale, scale, widths and OS keep differences attributable to app changes.
 /// Record missing baselines explicitly with TEST_RUNNER_AINSI_RECORD=1, then review the PNGs.
 final class ReviewSnapshotTests: XCTestCase {
-    @MainActor func testWeightFooterLayouts() throws {
+    @MainActor func testTodayNutritionCardLayouts() throws {
         let date = Day.date("2026-12-05")
         let meal = Food(name: "Lunch", kcal: 730, protein: 44, fat: 32, carbs: 64, fiber: 4)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -392,7 +402,7 @@ final class ReviewSnapshotTests: XCTestCase {
                                         fluids: FluidProgress(water: 750, fluids: 1200, goal: 2000),
                                         target: 1860,
                                         macroTargets: MacroTargets(protein: 123, fat: 62, carbs: 202, fiber: 30),
-                                        isToday: true, onAdd: {}, onLogWeight: {}, onSetStatus: { _ in })
+                                        isToday: true, compact: false, onToggle: {})
                 .dynamicTypeSize(size).environment(\.locale, journalLocale)
                 .environment(\.ainsiTheme, theme.palette).background(theme.palette.bg)
             let host = UIHostingController(rootView: card)
@@ -410,7 +420,7 @@ final class ReviewSnapshotTests: XCTestCase {
                 XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
             }
             let attachment = XCTAttachment(image: image)
-            attachment.name = "WeightFooter-\(Int(width))-\(size)-\(status)"
+            attachment.name = "TodaySummary-\(Int(width))-\(size)-\(status)"
             attachment.lifetime = .keepAlways
             add(attachment)
         }
@@ -430,19 +440,26 @@ final class ReviewSnapshotTests: XCTestCase {
                                         fluids: FluidProgress(water: 750, fluids: 1200, goal: 2000),
                                         target: 2200,
                                         macroTargets: MacroTargets(protein: 128, fat: 73, carbs: 257, fiber: 30),
-                                        isToday: true, onAdd: {}, onSetStatus: { _ in })
-            try compare(card, theme: theme, name: "intake-" + suffix)
+                                        isToday: true, compact: false, onToggle: {})
+            try compare(card, theme: theme, name: "intake-" + suffix, pureSwiftUI: true)
             let controls = DayStatusActions(status: .incomplete, prefix: "test", hasFood: true, onSelect: { _ in })
             try compare(controls, theme: theme, name: "status-" + suffix)
         }
     }
 
-    @MainActor private func compare<V: View>(_ content: V, theme: AinsiTheme, name: String) throws {
+    @MainActor private func compare<V: View>(_ content: V, theme: AinsiTheme, name: String, pureSwiftUI: Bool = false) throws {
         let palette = theme.palette
         let view = content.padding(16).frame(width: 375).background(palette.bg).foregroundStyle(palette.ink)
             .tint(palette.accent).environment(\.locale, journalLocale)
             .environment(\.ainsiTheme, palette).environment(\.colorScheme, theme.appearance)
             .dynamicTypeSize(.large).environment(\.displayScale, 2)
+        // The new summary has no UIKit controls, so it can render at a
+        // fixed scale without depending on the simulator's screen.
+        if pureSwiftUI {
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            return try compareImage(XCTUnwrap(renderer.uiImage), name: name, useHost2x: false)
+        }
         let host = UIHostingController(rootView: view)
         host.safeAreaRegions = []
         host.overrideUserInterfaceStyle = theme.appearance == .dark ? .dark : .light
@@ -469,6 +486,10 @@ final class ReviewSnapshotTests: XCTestCase {
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
         }
+        try compareImage(image, name: name, useHost2x: scene.screen.scale == 2)
+    }
+
+    private func compareImage(_ image: UIImage, name: String, useHost2x: Bool) throws {
         let actual = try XCTUnwrap(image.cgImage)
         let pixels = try rgba(actual)
         let first = pixels[0]
@@ -477,7 +498,7 @@ final class ReviewSnapshotTests: XCTestCase {
         let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("ReferenceImages/iOS26.2")
         // Native controls are rasterised at the host screen scale before the
         // renderer downsamples them. Keep the SE and 3x reference sets distinct.
-        let references = scene.screen.scale == 2 ? directory.appendingPathComponent("2x") : directory
+        let references = useHost2x ? directory.appendingPathComponent("2x") : directory
         let path = references.appendingPathComponent(name + ".png")
         if ProcessInfo.processInfo.environment["AINSI_RECORD"] == "1" {
             try FileManager.default.createDirectory(at: references, withIntermediateDirectories: true)
@@ -536,12 +557,12 @@ extension ReviewSnapshotTests {
         for (width, rail, size) in [(320, 0, DynamicTypeSize.large), (454, 84, .large),
                                     (454, 84, .xxxLarge), (844, 84, .large), (740, 84, .large)] {
             let available = width - rail
-            for tab in ["Overview", "Diary", "Quality"] {
+            for tab in ["Progress", "Today", "Score"] {
                 let title = "\(tab)-\(width)-\(size)"
                 let page = Group {
                     switch tab {
-                    case "Overview": OverviewScreen(today: date, selectedDate: .constant(date), onAdd: {})
-                    case "Diary": DiaryScreen(date: .constant(date), today: date, onEdit: { _ in },
+                    case "Progress": ProgressScreen(today: Day.key(date))
+                    case "Today": DiaryScreen(date: .constant(date), today: date, onEdit: { _ in },
                                               onRepeat: { _ in }, onCopy: { _ in })
                     default: QualityScreen(today: date, onAdd: {})
                     }
@@ -566,7 +587,7 @@ extension ReviewSnapshotTests {
                 host.view.frame = CGRect(x: 0, y: 60, width: width, height: 570)
                 host.view.layoutIfNeeded()
                 try await Task.sleep(for: .milliseconds(120))
-                let scrollers = outerScrollViews(in: host.view).filter { $0.bounds.height > host.view.bounds.height / 2 }
+                let scrollers = outerScrollViews(in: host.view).filter { $0.bounds.height > 140 }
                 XCTAssertFalse(scrollers.isEmpty, title)
                 for scroll in scrollers {
                     XCTAssertTrue(scroll.isScrollEnabled, title)
@@ -586,8 +607,8 @@ extension ReviewSnapshotTests {
                 func green(_ x: Int, _ y: Int) -> Int { Int(pixels[4 * (width * y + x) + 1]) }
                 let background = green(2, 46)
                 // Sample the straight edges of the calendar, food log header and saved-food cards.
-                let headerRow = size == .xxxLarge ? 148 : 125
-                let sampleRows = tab == "Diary" ? [46, headerRow, 235] : [46, 148]
+                let headerRow = size == .xxxLarge ? 160 : 125
+                let sampleRows = tab == "Today" ? [40, headerRow, 235] : [Int(MainTabLayout.dashboardTop) + 22, 148]
                 for y in sampleRows {
                     let content = (0..<width).filter { green($0, y) > background + 10 }
                     // Rounded edges are antialiased when rendered at 1x.

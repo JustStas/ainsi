@@ -476,14 +476,20 @@ enum JournalEntry: Identifiable, Equatable {
         state.water?[day] ?? []
     }
 
+    func loggingTime(for food: Food) -> Date? {
+        guard food.sourceType != "apple_health",
+              let stamp = state.cloud?.versions[JournalEntry.food(food).id] else { return nil }
+        let loggedAt = stamp.loggedAt ?? stamp.time
+        return loggedAt == .distantPast ? nil : loggedAt
+    }
+
     // Merge only for display. Water never becomes a meal or contributes to day status.
     func journalEntries(day: String, foods: [Food]) -> [JournalEntry] {
         let meals = foods.map { food -> (JournalEntry, Date) in
             let entry = JournalEntry.food(food)
             // Health summaries have no individual logging time. Keep them after local entries.
             if food.sourceType == "apple_health" { return (entry, .distantFuture) }
-            let stamp = state.cloud?.versions[entry.id]
-            return (entry, stamp?.loggedAt ?? stamp?.time ?? .distantPast)
+            return (entry, loggingTime(for: food) ?? .distantPast)
         }
         let water = waterEntries(day: day).map { (JournalEntry.water($0), $0.loggedAt ?? .distantPast) }
         // Swift's stable sort preserves the saved order within a meal and for legacy rows.
@@ -554,10 +560,10 @@ enum JournalEntry: Identifiable, Equatable {
     }
 
     func effectiveFoods(_ day: String) -> [Food] {
-        effectiveFoods(day, local: state.meals[day] ?? [])
+        Self.effectiveFoods(day, local: state.meals[day] ?? [], healthDays: healthDays)
     }
 
-    private func effectiveFoods(_ day: String, local: [Food]) -> [Food] {
+    private nonisolated static func effectiveFoods(_ day: String, local: [Food], healthDays: HealthDays?) -> [Food] {
         let meals = (local + (healthDays?.deviceMeals[day] ?? [])).filter { !$0.isPlainWater }
         if !meals.isEmpty { return meals }
         return healthDays?.nutrition[day].map { [$0.food] } ?? []
@@ -631,9 +637,17 @@ enum JournalEntry: Identifiable, Equatable {
     }
 
     func nutrition(on date: Date) -> DayNutrition {
-        let day = Day.key(date)
-        return DayNutrition(date: date, foods: effectiveFoods(day), status: logStatus(day),
-                            awaitingSource: awaitingSource(day))
+        nutritionSnapshot(date)
+    }
+
+    // A report can read both periods off the main actor from one diary revision.
+    var nutritionSnapshot: @Sendable (Date) -> DayNutrition {
+        { [state, healthDays] date in
+            let day = Day.key(date)
+            let foods = Diary.effectiveFoods(day, local: state.meals[day] ?? [], healthDays: healthDays)
+            return DayNutrition(date: date, foods: foods, status: state.logStatus(day, hasFood: !foods.isEmpty),
+                                awaitingSource: foods.isEmpty && healthDays?.pendingSourceDays.contains(day) == true)
+        }
     }
 
     func widgetSnapshot(for date: Date) -> AinsiDaySnapshot {
@@ -773,7 +787,7 @@ enum JournalEntry: Identifiable, Equatable {
 
     func nutritionAfterSaving(_ items: [Food], day: String) -> DayNutrition {
         let change = mealUpdate(items, day: day)
-        let meals = effectiveFoods(day, local: change.entries)
+        let meals = Self.effectiveFoods(day, local: change.entries, healthDays: healthDays)
         let status = change.clearsStatus ? .recorded : state.logStatus(day, hasFood: !meals.isEmpty)
         return DayNutrition(date: Day.date(day), foods: meals, status: status)
     }

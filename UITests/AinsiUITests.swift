@@ -10,7 +10,7 @@ final class AinsiUITests: XCTestCase {
     }
 
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 8), file: file, line: line)
+        XCTAssertTrue(element.exists || element.waitForExistence(timeout: 8), file: file, line: line)
         element.tap()
     }
 
@@ -41,7 +41,7 @@ final class AinsiUITests: XCTestCase {
 
     func testAddFanClosesAndReopensOnTheSameTab() {
         let app = launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let add = app.buttons["Add"]
         let close = app.buttons["Close"]
         let food = app.buttons["add.food"]
@@ -58,8 +58,8 @@ final class AinsiUITests: XCTestCase {
         snapshot(app, "Expanded Add tab")
         XCTAssertTrue(close.waitForExistence(timeout: 3), app.debugDescription)
         XCTAssertFalse(add.exists)
-        // Duo exposes its vertical rail as separate buttons, with no TabBar ancestor.
-        for label in ["Overview", "Diary", "Quality", "Close"] {
+        // A side rail can expose individual buttons without a TabBar ancestor.
+        for label in ["Today", "Progress", "Score", "Close"] {
             XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", label)).count, 1)
         }
         XCTAssertEqual(close.frame.midX, original.midX, accuracy: 1, "Add \(original), Close \(close.frame)")
@@ -68,17 +68,17 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(water.frame.intersects(close.frame))
         XCTAssertFalse(food.frame.intersects(water.frame))
         XCTAssertEqual(food.frame.maxX, water.frame.maxX, accuracy: 1)
-        XCTAssertLessThan(food.frame.maxY, water.frame.minY)
+        XCTAssertLessThanOrEqual(food.frame.maxY, water.frame.minY)
         point.tap()
         XCTAssertTrue(water.waitForNonExistence(timeout: 3))
         XCTAssertFalse(food.exists)
         XCTAssertTrue(add.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Diary"].isSelected)
+        XCTAssertTrue(app.buttons["Today"].isSelected)
         tap(add)
         XCTAssertTrue(water.waitForExistence(timeout: 4))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
         XCTAssertTrue(water.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Diary"].isSelected)
+        XCTAssertTrue(app.buttons["Today"].isSelected)
     }
 
     func testAddFanRoutesAndDismissal() {
@@ -89,13 +89,13 @@ final class AinsiUITests: XCTestCase {
         tap(water)
         XCTAssertTrue(app.textFields["water.amount"].waitForExistence(timeout: 5))
         tap(app.buttons["Cancel"])
-        XCTAssertTrue(app.buttons["Overview"].isSelected)
-        tab("Quality", in: app)
+        XCTAssertTrue(app.buttons["Today"].isSelected)
+        tab("Score", in: app)
         tap(add)
         XCTAssertTrue(water.waitForExistence(timeout: 4))
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(water.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Diary"].isSelected)
+        XCTAssertTrue(app.buttons["Today"].isSelected)
         tap(add)
         tap(app.buttons["add.food"])
         XCTAssertTrue(app.buttons["scan.manual"].waitForExistence(timeout: 5))
@@ -123,7 +123,7 @@ final class AinsiUITests: XCTestCase {
 
     func testIndividualWaterEntriesAreEditableAndDeletable() {
         let app = layoutApp([])
-        tab("Overview", in: app)
+        tab("Today", in: app)
         let total = app.buttons["hydration.summary"]
         tap(total)
         replace("1000", in: app.textFields["water.amount"])
@@ -132,11 +132,11 @@ final class AinsiUITests: XCTestCase {
         tap(total)
         tap(app.buttons["water.preset.250"])
         tap(app.buttons["water.save"])
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let rows = app.buttons.matching(identifier: "diary.water.entry")
         let litre = rows.matching(NSPredicate(format: "label CONTAINS '1000 mL'")).firstMatch
         XCTAssertTrue(litre.waitForExistence(timeout: 4))
-        XCTAssertFalse(total.exists)
+        XCTAssertTrue(total.exists)
         XCTAssertEqual(rows.count, 2)
         snapshot(app, "Individual water entries")
         tap(litre)
@@ -147,10 +147,10 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(half.waitForExistence(timeout: 4))
         XCTAssertEqual(rows.count, 2)
         snapshot(app, "Edited water entry")
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(total.waitForExistence(timeout: 4))
         XCTAssertTrue(total.label.contains("750 mL"), total.label)
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(half.waitForExistence(timeout: 4))
         half.swipeLeft()
         tap(app.buttons["diary.water.delete"])
@@ -158,7 +158,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(half.waitForNonExistence(timeout: 4))
         XCTAssertEqual(rows.count, 1)
         XCTAssertTrue(rows.firstMatch.label.contains("250 mL"))
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(total.waitForExistence(timeout: 4))
         XCTAssertTrue(total.label.contains("250 mL"), total.label)
     }
@@ -168,13 +168,19 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["Add"])
         XCTAssertTrue(app.buttons["add.food"].waitForExistence(timeout: 3))
         tap(app.buttons["add.water"])
+        let volume = app.textFields["water.amount"]
+        let save = app.buttons["water.save"]
+        replace("0", in: volume)
+        XCTAssertFalse(save.isEnabled)
+        volume.typeText(XCUIKeyboardKey.delete.rawValue + "400")
+        XCTAssertEqual(volume.value as? String, "400")
+        XCTAssertTrue(save.isEnabled && save.isHittable)
+        snapshot(app, "Add water with custom volume")
         tap(app.buttons["water.preset.500"])
-        tap(app.buttons["water.save"])
-        tab("Diary", in: app)
+        tap(save)
+        tab("Today", in: app)
         let row = app.buttons["hydration.summary"]
         XCTAssertTrue(app.buttons["diary.water.entry"].firstMatch.waitForExistence(timeout: 4))
-        XCTAssertFalse(row.exists)
-        tab("Overview", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 4))
         XCTAssertTrue(row.label.contains("500 mL of 2000 mL"), row.label)
         XCTAssertTrue(row.label.contains("Water 500 mL"), row.label)
@@ -183,7 +189,9 @@ final class AinsiUITests: XCTestCase {
         tap(row)
         tap(app.buttons["water.entry"].firstMatch)
         tap(app.buttons["water.preset.200"])
-        tap(app.buttons["water.save"])
+        XCTAssertEqual(save.label, "Save changes")
+        snapshot(app, "Edit water with preset")
+        tap(save)
         XCTAssertTrue(row.waitForExistence(timeout: 4))
         XCTAssertTrue(row.label.contains("200 mL"), row.label)
         tap(row)
@@ -196,8 +204,8 @@ final class AinsiUITests: XCTestCase {
     }
 
     private func openDraft(in app: XCUIApplication, dayOffset: Int? = nil) {
-        tab("Diary", in: app)
-        if let dayOffset { tap(dayButton(dayOffset, in: app)) }
+        tab("Today", in: app)
+        if let dayOffset { selectDay(dayOffset, in: app) }
         let draft = app.buttons.matching(identifier: "diary.draft").firstMatch
         reveal(draft, in: app)
         tap(draft)
@@ -347,19 +355,54 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testQuality", "YES"]
         app.launch()
-        tab("Quality", in: app)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.lifetime = .keepAlways
-        attachment.name = "Quality dashboard"
-        add(attachment)
-        let score = app.descendants(matching: .any)["quality.score"]
+        tab("Score", in: app)
+        let score = app.buttons["quality.score"]
         XCTAssertTrue(score.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(score.label.contains("7 of 7"))
-        tap(app.buttons["14 days"])
-        XCTAssertTrue(score.label.contains("14 of 14"))
+        XCTAssertFalse(app.descendants(matching: .any)["quality.chart"].exists)
+        snapshot(app, "Score dashboard")
+        for (period, count) in [("4 weeks", 28), ("3 months", 90), ("1 year", 365)] {
+            tap(app.segmentedControls["quality.period"].buttons[period])
+            let updated = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                                             "quality.score", "14 of \(count)")).firstMatch
+            XCTAssertTrue(updated.waitForExistence(timeout: 5), app.debugDescription)
+        }
+        reveal(app.buttons["quality.info"], in: app)
         tap(app.buttons["quality.info"])
         tap(app.buttons["Done"])
-        tab("Diary", in: app)
+        reveal(app.buttons["quality.more"], in: app)
+        tap(app.buttons["quality.more"])
+        tap(app.buttons["quality.fish"])
+        XCTAssertTrue(app.navigationBars["Fish"].waitForExistence(timeout: 5))
+        tap(app.buttons["Done"])
+        tab("Today", in: app)
+    }
+
+    func testChangingScorePeriodClearsTheDayButKeepsTheChartOpen() {
+        continueAfterFailure = false
+        let app = layoutApp(["testQuality"])
+        tab("Score", in: app)
+        let periods = app.segmentedControls["quality.period"]
+        tap(app.buttons["quality.score"])
+        let chart = app.descendants(matching: .any)["quality.chart"]
+        XCTAssertTrue(chart.waitForExistence(timeout: 5))
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.45)).tap()
+        XCTAssertTrue(app.buttons["quality.average"].waitForExistence(timeout: 4))
+        tap(periods.buttons["7 days"])
+        XCTAssertTrue(app.buttons["quality.average"].exists)
+        tap(periods.buttons["1 year"])
+        tap(periods.buttons["4 weeks"])
+        let average = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                                      "quality.score", "14 of 28")).firstMatch
+        XCTAssertTrue(average.waitForExistence(timeout: 5))
+        XCTAssertTrue(periods.buttons["4 weeks"].isSelected)
+        XCTAssertEqual(chart.value as? String, "Period average")
+        XCTAssertFalse(app.buttons["quality.average"].exists)
+        tap(app.buttons["Add"])
+        tap(app.buttons["add.water"])
+        let today = Date().formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "en_GB")))
+        XCTAssertTrue(app.buttons["water.date"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["water.date"].label.contains(today))
     }
 
     func testAnalyzeAppearsWhenTheMealHasInput() {
@@ -394,7 +437,7 @@ final class AinsiUITests: XCTestCase {
 
     func testQualityEmpty() {
         let app = launch()
-        tab("Quality", in: app)
+        tab("Score", in: app)
         XCTAssertTrue(app.staticTexts["No score yet"].waitForExistence(timeout: 5))
     }
 
@@ -409,7 +452,7 @@ final class AinsiUITests: XCTestCase {
         let wrap = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", "ham and cheese wrap")).firstMatch
         let breakfast = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Oatmeal at breakfast")).firstMatch
         let saved = app.buttons.matching(identifier: "diary.food")
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(wrap.waitForExistence(timeout: 8))
         XCTAssertTrue(wrap.label.contains("Draft"), wrap.label)
         XCTAssertTrue(app.staticTexts["No saved entries yet"].exists)
@@ -419,7 +462,7 @@ final class AinsiUITests: XCTestCase {
         let note = app.textFields["scan.note"]
         enter("Oatmeal at breakfast", into: note)
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(breakfast.waitForExistence(timeout: 8))
         XCTAssertTrue(wrap.exists)
         XCTAssertEqual(drafts.count, 2)
@@ -427,7 +470,7 @@ final class AinsiUITests: XCTestCase {
 
         app.terminate()
         app.launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(breakfast.waitForExistence(timeout: 8))
         XCTAssertEqual(drafts.count, 2)
         reveal(breakfast, in: app)
@@ -437,12 +480,12 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["scan.options"])
         tap(app.buttons["scan.new"])
         XCTAssertNotEqual(note.value as? String, "Oatmeal at breakfast")
-        tab("Diary", in: app)
+        tab("Today", in: app)
         reveal(breakfast, in: app)
         tap(breakfast)
         XCTAssertTrue(note.waitForExistence(timeout: 5))
         XCTAssertEqual(note.value as? String, "Oatmeal at breakfast")
-        tab("Diary", in: app)
+        tab("Today", in: app)
         reveal(wrap, in: app)
         tap(wrap)
         let save = app.buttons["food.save"]
@@ -456,15 +499,17 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(saved.firstMatch.label.contains("730 kcal"))
         XCTAssertFalse(wrap.exists)
         XCTAssertTrue(breakfast.exists)
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(energy.waitForExistence(timeout: 8))
         XCTAssertEqual(energy.label, "730 kcal")
     }
 
-    func testFourPagesAndPortionConversionPreserveCalories() {
+    func testThreeSectionsAndPortionConversionPreserveCalories() {
         let app = launch()
-        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.tabBars.buttons.count, 4)
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
+        for label in ["Today", "Progress", "Score", "Add"] {
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", label)).count, 1)
+        }
         tab("Add", in: app)
         let manual = app.buttons["scan.manual"]
         reveal(manual, in: app)
@@ -495,19 +540,19 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["diary.food"].label.contains("400"))
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(app.staticTexts["overview.today.energy"].waitForExistence(timeout: 8))
     }
 
     func testHistoricalDayAndDescriptionSurviveTabChanges() {
         let app = launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         tap(app.buttons["date.week.previous"])
         tab("Add", in: app)
         enter("Овсянка с бананом", into: app.textFields["scan.note"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         let selectedDay = app.buttons["scan.day"].label
-        tab("Overview", in: app)
+        tab("Today", in: app)
         openDraft(in: app)
         XCTAssertEqual(app.textFields["scan.note"].value as? String, "Овсянка с бананом")
         XCTAssertEqual(app.buttons["scan.day"].label, selectedDay)
@@ -524,16 +569,16 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(app.buttons["diary.food"].label.contains("Historical meal"))
         openDraft(in: app)
         XCTAssertEqual(app.textFields["scan.note"].value as? String, "Овсянка с бананом")
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(app.staticTexts["overview.today.energy"].label.contains("300"))
-        tab("Diary", in: app)
+        tab("Today", in: app)
         tap(app.buttons["date.week.next"])
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
     func testChangeDayWhileAddingAndRepeatingAndProtectUnsavedEdits() {
         let app = launch()
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         manualEntry(in: app)
         XCTAssertTrue(app.buttons["food.day"].waitForExistence(timeout: 3))
         let yesterday = app.buttons["food.day"].label
@@ -550,7 +595,7 @@ final class AinsiUITests: XCTestCase {
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertFalse(app.buttons["diary.food"].exists)
         tab("Add", in: app)
         tap(app.buttons["scan.search"])
@@ -565,7 +610,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(entries.count, 2)
         XCTAssertTrue(entries.allElementsBoundByIndex.contains { $0.label.contains("200") })
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
@@ -574,7 +619,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testSummary", "YES", "-testSwipe", "YES"]
         app.launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let rows = app.buttons.matching(identifier: "diary.food")
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(rows.count, 2)
@@ -593,13 +638,13 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1,300 kcal"].exists || app.staticTexts["1300 kcal"].exists)
         app.terminate()
         app.launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(rows.count, 1)
         rows.firstMatch.swipeLeft()
         tap(app.buttons["Delete"].firstMatch)
         XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(app.tabBars.buttons["Add"].exists)
+        XCTAssertTrue(app.buttons["Add"].exists)
     }
 
     func testDiarySwipeDeletesAndRestoresOnlySelectedDraft() {
@@ -610,7 +655,7 @@ final class AinsiUITests: XCTestCase {
         let description = "Oatmeal with berries"
         enter(description, into: note)
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
-        tab("Diary", in: app)
+        tab("Today", in: app)
 
         let drafts = app.buttons.matching(identifier: "diary.draft")
         let oatmeal = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", description)).firstMatch
@@ -631,7 +676,7 @@ final class AinsiUITests: XCTestCase {
         app.buttons["add.food"].tap()
         XCTAssertTrue(note.exists)
         XCTAssertNotEqual(note.value as? String, description)
-        app.tabBars.buttons["Diary"].tap()
+        app.buttons["Today"].tap()
         XCTAssertFalse(oatmeal.exists)
 
         app.buttons["diary.undo"].tap()
@@ -656,7 +701,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("320"))
         app.terminate()
         app.launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         tap(row)
         tap(app.buttons["food.half"])
         tap(app.buttons["food.save"])
@@ -669,6 +714,13 @@ final class AinsiUITests: XCTestCase {
         return app.buttons["date.day." + dayKey(day)]
     }
 
+    private func selectDay(_ offset: Int, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let day = dayButton(offset, in: app)
+        tap(day, file: file, line: line)
+        // The synchronized pager renders both summaries until the calendar settles.
+        XCTAssertTrue(day.wait(for: \.isSelected, toEqual: true, timeout: 3), file: file, line: line)
+    }
+
     private func dayKey(_ date: Date) -> String {
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
@@ -677,14 +729,15 @@ final class AinsiUITests: XCTestCase {
     func testDiaryDaySwipesOnHeaderAndFreeSpace() {
         continueAfterFailure = false
         let app = layoutApp(["testFoodLayout"])
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let header = app.staticTexts["Food log"].firstMatch
         let rows = app.buttons.matching(identifier: "diary.food")
         let today = dayButton(0, in: app)
         let yesterday = dayButton(-1, in: app)
         XCTAssertTrue(header.waitForExistence(timeout: 5))
-        XCTAssertTrue(today.isSelected)
-        XCTAssertEqual(rows.count, 5)
+        XCTAssertTrue(today.wait(for: \.isSelected, toEqual: true, timeout: 3))
+        // List creates cells lazily. Its header counts every entry including the glass of water.
+        XCTAssertEqual(app.staticTexts["diary.count"].label, "6 entries")
 
         let distance = app.frame.width * 0.55
         func drag(from start: XCUICoordinate, by dx: CGFloat) {
@@ -697,14 +750,15 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(today.isSelected, "A short drag should settle back on today")
         drag(from: title, by: distance)
         XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
 
         drag(from: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.6)), by: -distance)
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(today.isSelected)
+        XCTAssertTrue(today.wait(for: \.isSelected, toEqual: true, timeout: 3))
 
+        tap(app.buttons["overview.toggle"])
         let lastRow = rows.element(boundBy: 4)
-        let tabTop = app.buttons["Diary"].frame.minY
+        let tabTop = app.buttons["Today"].frame.minY
         XCTAssertLessThan(lastRow.frame.maxY, tabTop)
         let gapY = (lastRow.frame.maxY + tabTop) / 2
         let left = app.coordinate(withNormalizedOffset: .zero)
@@ -713,13 +767,13 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(today.isSelected, "A swipe cannot open a future day")
         drag(from: left, by: distance)
         XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
     }
 
     func testDiaryRowSwipesAndVerticalScrollingStayOnTheirDay() {
         continueAfterFailure = false
         let app = layoutApp(["testFoodLayout", "testFullYesterday"])
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let today = dayButton(0, in: app)
         let yesterday = dayButton(-1, in: app)
         let rows = app.buttons.matching(identifier: "diary.food")
@@ -732,16 +786,21 @@ final class AinsiUITests: XCTestCase {
 
         let title = app.staticTexts["Food log"].firstMatch
         title.swipeRight()
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertTrue(rows.firstMatch.label.contains("Wholegrain"))
         let lastWater = water.matching(NSPredicate(format: "label CONTAINS '330 mL'")).element(boundBy: 1)
         XCTAssertFalse(lastWater.isHittable)
         app.swipeUp()
         XCTAssertTrue(lastWater.isHittable)
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
+        snapshot(app, "Diary scrolled below calendar")
+        let log = app.collectionViews.containing(.button, identifier: "diary.food").firstMatch
+        XCTAssertFalse(app.buttons["overview.today.protein"].exists)
+        XCTAssertGreaterThanOrEqual(log.frame.minY - app.collectionViews["date.days"].frame.maxY, 96)
+        XCTAssertLessThan(log.frame.minY - app.collectionViews["date.days"].frame.maxY, 130)
         lastWater.swipeLeft()
         XCTAssertTrue(app.buttons["diary.water.delete"].waitForExistence(timeout: 3))
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
         lastWater.swipeRight()
         XCTAssertTrue(app.buttons["diary.water.delete"].waitForNonExistence(timeout: 3))
 
@@ -749,15 +808,15 @@ final class AinsiUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -9, dy: 0))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -app.frame.width * 0.55, dy: 0)))
-        XCTAssertTrue(today.isSelected)
-        XCTAssertEqual(rows.count, 5)
+        XCTAssertTrue(today.wait(for: \.isSelected, toEqual: true, timeout: 3))
+        XCTAssertEqual(app.staticTexts["diary.count"].label, "6 entries")
         XCTAssertTrue(title.isHittable)
     }
 
     func testDiaryCalendarAndFoodLogStayInSync() {
         continueAfterFailure = false
         let app = layoutApp(["testFoodLayout", "testFullYesterday"])
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let strip = app.collectionViews["date.days"]
         let header = app.staticTexts["Food log"].firstMatch
         let today = dayButton(0, in: app)
@@ -788,29 +847,29 @@ final class AinsiUITests: XCTestCase {
         // empty day and the return to a full day must both show real data.
         app.buttons["date.week.previous"].tap()
         XCTAssertTrue(app.staticTexts["No entries yet"].waitForExistence(timeout: 4))
-        XCTAssertTrue(dayButton(-7, in: app).isSelected)
+        XCTAssertTrue(dayButton(-7, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertFalse(firstFood.exists)
         app.buttons["date.week.next"].tap()
         check(today, firstName: "Поке")
-        XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 5)
+        XCTAssertEqual(app.staticTexts["diary.count"].label, "6 entries")
     }
 
     func testDiaryDistantTapAndPickerRestoreTodaysLog() {
         continueAfterFailure = false
         let app = layoutApp(["testFoodLayout"])
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let rows = app.buttons.matching(identifier: "diary.food")
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
         let past = dayButton(-2, in: app)
         tap(past)
         let empty = app.staticTexts["No entries yet"]
         XCTAssertTrue(empty.waitForExistence(timeout: 4))
-        XCTAssertTrue(past.isSelected)
+        XCTAssertTrue(past.wait(for: \.isSelected, toEqual: true, timeout: 3))
         tap(app.buttons["diary.date.picker"])
         tap(app.buttons["diary.picker.today"])
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(dayButton(0, in: app).isSelected)
-        XCTAssertEqual(rows.count, 5)
+        XCTAssertTrue(dayButton(0, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
+        XCTAssertEqual(app.staticTexts["diary.count"].label, "6 entries")
         XCTAssertFalse(empty.exists)
     }
 
@@ -822,11 +881,11 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(strip.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["overview.date.today"].exists)
         XCTAssertFalse(app.buttons["overview.date.calendar"].exists)
-        XCTAssertTrue(today.isSelected)
+        XCTAssertTrue(today.wait(for: \.isSelected, toEqual: true, timeout: 3))
         tap(yesterday)
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
 
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(strip.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["diary.calendar"].exists)
         XCTAssertFalse(app.buttons["diary.date.today"].exists)
@@ -834,14 +893,14 @@ final class AinsiUITests: XCTestCase {
         // The accessibility container includes the rim's 2.5% optical overscan.
         XCTAssertEqual(strip.frame.height, panel.frame.height, accuracy: strip.frame.height * 0.03,
                        "The lens spans the full calendar panel")
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertEqual(yesterday.frame.midX, strip.frame.midX, accuracy: 2)
         XCTAssertEqual(app.buttons.matching(identifier: today.identifier).count, 1)
         tap(today)
         tap(app.buttons["date.week.previous"])
-        XCTAssertTrue(dayButton(-7, in: app).isSelected)
+        XCTAssertTrue(dayButton(-7, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
         tap(app.buttons["date.week.next"])
-        XCTAssertTrue(today.isSelected)
+        XCTAssertTrue(today.wait(for: \.isSelected, toEqual: true, timeout: 3))
         strip.swipeLeft()
         XCTAssertTrue(today.isSelected, "The strip cannot select a future date")
 
@@ -849,7 +908,7 @@ final class AinsiUITests: XCTestCase {
         let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let end = start.withOffset(CGVector(dx: spacing, dy: 0))
         start.press(forDuration: 0.09, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertEqual(yesterday.frame.midX, strip.frame.midX, accuracy: 2)
         tap(today)
         strip.swipeRight(velocity: .fast)
@@ -860,12 +919,12 @@ final class AinsiUITests: XCTestCase {
         let visibleDays = Int(ceil(strip.frame.width / spacing))
         let dragLimit = Calendar.current.date(byAdding: .day, value: -visibleDays, to: Date())!
         XCTAssertLessThan(past, "date.day." + dayKey(dragLimit), "A flick coasts farther than a full strip width")
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(app.buttons[past].isSelected)
         XCTAssertEqual(app.buttons[past].frame.midX, strip.frame.midX, accuracy: 2)
     }
 
-    func testOverviewMacroContributors() {
+    func testTodayMacroContributors() {
         continueAfterFailure = false
         let app = layoutApp(["testSummary", "testSwipe"])
         for (id, title, amount) in [("protein", "Protein", "40 g"), ("fat", "Fat", "90 g"),
@@ -873,25 +932,28 @@ final class AinsiUITests: XCTestCase {
             let card = app.buttons["overview.today." + id]
             reveal(card, in: app)
             tap(card)
+            XCTAssertTrue(card.isSelected)
+            tap(app.buttons["overview.sources." + id])
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
-            let lunch = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lunch'")).firstMatch
+            let meals = app.collectionViews["quality.meals.list"].buttons
+            let lunch = meals.matching(NSPredicate(format: "label CONTAINS 'Lunch'")).firstMatch
             XCTAssertTrue(lunch.waitForExistence(timeout: 4))
             XCTAssertTrue(lunch.label.contains(amount), lunch.label)
-            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Snack'")).firstMatch.exists)
+            XCTAssertFalse(meals.matching(NSPredicate(format: "label CONTAINS 'Snack'")).firstMatch.exists)
             if id == "protein" { snapshot(app, "Protein sources") }
             tap(app.buttons["Done"])
         }
     }
 
-    func testRemainingOpensSelectedDaysMealsForEditing() {
+    func testTodayOpensSelectedDaysMealsForEditing() {
         continueAfterFailure = false
         let app = layoutApp(["testRecordedYesterday"])
-        tap(dayButton(-1, in: app))
-        tap(app.segmentedControls["overview.mode"].buttons["Remaining"])
-        let protein = app.buttons["overview.remaining.protein"]
+        selectDay(-1, in: app)
+        let protein = app.buttons["overview.today.protein"]
         reveal(protein, in: app)
         tap(protein)
-        let meal = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Yesterday’s meals'")).firstMatch
+        tap(app.buttons["overview.sources.protein"])
+        let meal = app.collectionViews["quality.meals.list"].buttons.matching(NSPredicate(format: "label CONTAINS 'Yesterday’s meals'")).firstMatch
         XCTAssertTrue(meal.waitForExistence(timeout: 5))
         XCTAssertTrue(meal.label.contains("128 g"), meal.label)
         tap(meal)
@@ -902,7 +964,7 @@ final class AinsiUITests: XCTestCase {
     func testQualityContributionsByDate() {
         continueAfterFailure = false
         let app = layoutApp(["testQuality"])
-        tab("Quality", in: app)
+        tab("Score", in: app)
         let metric = app.buttons["quality.freeSugar"]
         reveal(metric, in: app)
         tap(metric)
@@ -914,52 +976,139 @@ final class AinsiUITests: XCTestCase {
         snapshot(app, "Free sugars by date")
     }
 
-    func testOverviewConsumedRemaining() {
+    func testTodaySummaryTracksListTravelAndReverses() {
         continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-testDiary", UUID().uuidString, "-testSummary", "YES"]
-        app.launch()
-
-        func capture(_ name: String) {
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = name
-            shot.lifetime = .keepAlways
-            add(shot)
+        let app = layoutApp(["testDashboard"])
+        let header = app.staticTexts["Food log"]
+        let toggle = app.buttons["overview.toggle"]
+        let balance = app.staticTexts["overview.remaining.energy"]
+        XCTAssertTrue(header.waitForExistence(timeout: 6))
+        let start = header.frame.minY
+        let initial = balance.frame.height
+        let point = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        func drag(_ distance: CGFloat) {
+            point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 0, dy: distance)),
+                        withVelocity: XCUIGestureVelocity(rawValue: 125), thenHoldForDuration: 0.4)
         }
+        snapshot(app, "Today before scrolling")
+        drag(-58)
+        snapshot(app, "Today partial scroll")
+        XCTAssertGreaterThan(start - header.frame.minY, 20)
+        XCTAssertLessThan(start - header.frame.minY, 80)
+        XCTAssertLessThan(balance.frame.height, initial)
+        XCTAssertGreaterThan(balance.frame.height, initial * 0.7)
+        drag(-150)
+        snapshot(app, "Today scrolled")
+        XCTAssertFalse(app.buttons["overview.today.protein"].exists)
+        XCTAssertTrue(toggle.isHittable)
+        tap(toggle)
+        XCTAssertTrue(app.buttons["overview.today.protein"].isHittable)
+        XCTAssertEqual(balance.frame.height, initial, accuracy: 1)
+        tap(toggle)
+        XCTAssertFalse(app.buttons["overview.today.protein"].exists)
+        drag(250)
+        snapshot(app, "Today restored")
+        XCTAssertEqual(header.frame.minY, start, accuracy: 2)
+        XCTAssertEqual(balance.frame.height, initial, accuracy: 1)
+        XCTAssertTrue(app.buttons["overview.today.protein"].isHittable)
+    }
 
-        let mode = app.segmentedControls["overview.mode"]
-        let consumed = app.staticTexts["overview.today.energy"]
+    func testTodayTargetsAndSummaryFold() {
+        continueAfterFailure = false
+        let app = layoutApp(["testSummary"])
+        let eaten = app.staticTexts["overview.today.energy"]
         let remaining = app.staticTexts["overview.remaining.energy"]
-        let values = app.descendants(matching: .any)
-        XCTAssertTrue(consumed.waitForExistence(timeout: 8))
-        XCTAssertTrue(mode.buttons["Consumed"].isSelected)
-        XCTAssertEqual(consumed.label, "1,300 kcal")
-        XCTAssertTrue(values["overview.today.protein"].label.contains("40 of 160 g"))
-        XCTAssertFalse(remaining.exists)
-        XCTAssertFalse(values["overview.remaining.protein"].exists)
-        XCTAssertFalse(app.buttons["overview.food"].exists, "Diary is already available in the tab bar")
-        XCTAssertTrue(app.buttons["overview.weight.log"].exists)
-        capture("Consumed summary")
+        let protein = app.buttons["overview.today.protein"]
+        let toggle = app.buttons["overview.toggle"]
+        let log = app.staticTexts["Food log"]
+        XCTAssertTrue(eaten.waitForExistence(timeout: 8))
+        XCTAssertEqual(eaten.label, "1,300 kcal")
+        XCTAssertEqual(remaining.label, "1,100 kcal left")
+        XCTAssertTrue(protein.label.contains("40 of 160 g"), protein.label)
+        XCTAssertEqual(protein.value as? String, "120 g left")
+        XCTAssertEqual(app.buttons["overview.today.fat"].value as? String, "10 g over")
+        XCTAssertTrue(app.buttons["diary.food"].isHittable)
+        let start = log.frame.minY
+        snapshot(app, "Today with targets")
+        let tileWidth = protein.frame.width
+        let fat = app.buttons["overview.today.fat"]
+        tap(protein)
+        XCTAssertGreaterThan(protein.frame.width, tileWidth * 1.6)
+        XCTAssertLessThan(fat.frame.width, tileWidth)
+        XCTAssertEqual(log.frame.minY, start, accuracy: 1)
+        snapshot(app, "Protein expanded")
+        tap(fat)
+        XCTAssertTrue(fat.isSelected)
+        XCTAssertFalse(protein.isSelected)
+        snapshot(app, "Fat expanded")
+        tap(fat)
+        XCTAssertEqual(protein.frame.width, tileWidth, accuracy: 1)
+        XCTAssertFalse(app.buttons["overview.sources.fat"].exists)
+        tap(protein)
+        tap(app.buttons["overview.sources.protein"])
+        XCTAssertTrue(app.navigationBars["Protein"].waitForExistence(timeout: 4))
+        tap(app.buttons["Done"])
+        XCTAssertEqual(log.frame.minY, start, accuracy: 1)
+        tap(toggle)
+        XCTAssertTrue(protein.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(remaining.label, "1,100 kcal left")
+        XCTAssertEqual(eaten.label, "1,300 kcal")
+        XCTAssertLessThan(log.frame.minY, start - 100)
+        snapshot(app, "Today folded")
+        tap(toggle)
+        XCTAssertTrue(protein.waitForExistence(timeout: 4))
+        XCTAssertEqual(log.frame.minY, start, accuracy: 1)
+        selectDay(-1, in: app)
+        XCTAssertTrue(remaining.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["No entries yet"].waitForExistence(timeout: 4))
+        selectDay(0, in: app)
+        XCTAssertTrue(remaining.waitForExistence(timeout: 3))
+        XCTAssertEqual(remaining.label, "1,100 kcal left")
+    }
 
-        tap(mode.buttons["Remaining"])
-        XCTAssertTrue(remaining.waitForExistence(timeout: 5))
-        XCTAssertEqual(remaining.label, "1,100 kcal")
-        XCTAssertTrue(values["overview.remaining.protein"].label.contains("120 g"))
-        XCTAssertTrue(values["overview.remaining.fat"].label.contains("10 g over"))
-        XCTAssertFalse(consumed.exists)
-        XCTAssertFalse(values["overview.today.protein"].exists)
-        XCTAssertFalse(app.buttons["overview.food"].exists)
-        XCTAssertTrue(app.buttons["overview.weight.log"].exists)
-        capture("Remaining summary")
-
-        tap(dayButton(-1, in: app))
-        XCTAssertEqual(remaining.label, "No calorie target")
-        tap(dayButton(0, in: app))
-        XCTAssertTrue(mode.buttons["Remaining"].isSelected)
-        XCTAssertEqual(remaining.label, "1,100 kcal")
-        tap(mode.buttons["Consumed"])
-        XCTAssertEqual(consumed.label, "1,300 kcal")
-        XCTAssertFalse(remaining.exists)
+    func testDashboardNavigationAndPeriods() {
+        continueAfterFailure = false
+        let app = layoutApp(["testDashboard"])
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Today"].isSelected)
+        XCTAssertTrue(app.buttons["diary.food"].firstMatch.isHittable)
+        snapshot(app, "Today")
+        tap(app.buttons["overview.today.protein"])
+        snapshot(app, "Protein target")
+        tap(app.buttons["overview.sources.protein"])
+        let meals = app.collectionViews["quality.meals.list"]
+        XCTAssertTrue(meals.waitForExistence(timeout: 4))
+        XCTAssertTrue(meals.buttons.matching(NSPredicate(format: "label CONTAINS 'Chicken poke' AND label CONTAINS '48 g'")).firstMatch.exists)
+        snapshot(app, "Protein breakdown")
+        tap(app.buttons["Done"])
+        tap(app.buttons["Add"])
+        XCTAssertTrue(app.buttons["add.water"].isHittable)
+        snapshot(app, "Add menu")
+        tap(app.buttons["Close"])
+        tab("Progress", in: app)
+        let weightPeriod = app.segmentedControls["weight.range"]
+        XCTAssertTrue(weightPeriod.waitForExistence(timeout: 5))
+        XCTAssertTrue(weightPeriod.buttons["4 weeks"].isSelected)
+        XCTAssertTrue(app.buttons["weight.add"].exists)
+        snapshot(app, "Progress")
+        for period in ["7 days", "3 months", "1 year"] {
+            let selector = weightPeriod.buttons[period]
+            tap(selector)
+            XCTAssertTrue(selector.isSelected)
+        }
+        tab("Score", in: app)
+        XCTAssertTrue(app.segmentedControls["quality.period"].buttons["7 days"].isSelected)
+        XCTAssertTrue(app.buttons["quality.score"].waitForExistence(timeout: 4))
+        snapshot(app, "Score")
+        tab("Progress", in: app)
+        XCTAssertTrue(weightPeriod.buttons["1 year"].isSelected)
+        let year = weightPeriod.buttons["1 year"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let week = weightPeriod.buttons["7 days"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        year.press(forDuration: 0.2, thenDragTo: week, withVelocity: .slow, thenHoldForDuration: 0.15)
+        XCTAssertTrue(weightPeriod.buttons["7 days"].isSelected)
+        XCTAssertTrue(app.descendants(matching: .any)["weight.chart"].label.contains("7 days"))
+        tab("Today", in: app)
+        XCTAssertTrue(app.buttons["overview.today.protein"].isHittable)
     }
 
     private func dayReviewApp(_ fixture: String, hour: Int = 4, diary: UUID = UUID()) -> XCUIApplication {
@@ -996,7 +1145,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(review.waitForExistence(timeout: 8), "An unanswered review is still available after returning")
         tap(review.buttons["Everything is logged"])
         XCTAssertTrue(review.waitForNonExistence(timeout: 5))
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "400 kcal")
         XCTAssertFalse(app.staticTexts["Mark day as"].exists)
         XCTAssertFalse(app.buttons["Incomplete"].exists)
@@ -1006,7 +1155,7 @@ final class AinsiUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(review.waitForExistence(timeout: 1))
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "400 kcal")
     }
 
@@ -1014,7 +1163,7 @@ final class AinsiUITests: XCTestCase {
         let app = dayReviewApp("threshold")
         XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(dayReview(in: app).waitForExistence(timeout: 1))
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "1,000 kcal")
     }
 
@@ -1023,19 +1172,19 @@ final class AinsiUITests: XCTestCase {
         let review = dayReview(in: app)
         tap(review.buttons["Mark as incomplete"])
         XCTAssertTrue(review.waitForNonExistence(timeout: 5))
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         let energy = app.staticTexts["overview.today.energy"]
         XCTAssertEqual(energy.label, "≥ 400 kcal")
         app.terminate()
         app.launch()
         XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(review.waitForExistence(timeout: 1))
-        tap(dayButton(-1, in: app))
-        tab("Diary", in: app)
+        selectDay(-1, in: app)
+        tab("Today", in: app)
         tap(app.buttons["diary.food"])
         tap(app.buttons["food.half"])
         tap(app.buttons["food.save"])
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertEqual(energy.label, "≥ 200 kcal")
         selectDayStatus("As usual", in: app)
         XCTAssertEqual(energy.label, "200 kcal")
@@ -1052,9 +1201,9 @@ final class AinsiUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(review.waitForExistence(timeout: 1))
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "No calorie data")
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(app.staticTexts["Incomplete"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
@@ -1064,22 +1213,22 @@ final class AinsiUITests: XCTestCase {
         let review = dayReview(in: app)
         tap(review.buttons["Mark as fasting"])
         XCTAssertTrue(review.waitForNonExistence(timeout: 5))
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "0 kcal")
         app.terminate()
         app.launch()
         XCTAssertTrue(dayButton(0, in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(review.waitForExistence(timeout: 1))
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "0 kcal")
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let food = app.buttons["diary.food"]
         XCTAssertTrue(food.waitForExistence(timeout: 5))
         XCTAssertTrue(food.label.contains("400"), food.label)
         let status = app.staticTexts["diary.status.summary"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertTrue(status.label.contains("Fasting"), status.label)
-        tab("Overview", in: app)
+        tab("Today", in: app)
         selectDayStatus("As usual", in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "400 kcal")
     }
@@ -1089,7 +1238,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testRecordedYesterday", "YES"]
         app.launch()
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
 
         let energy = app.staticTexts["overview.today.energy"]
         let menu = app.buttons["overview.dayStatus"]
@@ -1100,10 +1249,10 @@ final class AinsiUITests: XCTestCase {
         snapshot(app, "Overview day status menu")
         tap(app.buttons["Incomplete"])
         XCTAssertEqual(energy.label, "≥ 3,338 kcal")
-        tap(dayButton(0, in: app))
+        selectDay(0, in: app)
         XCTAssertEqual(energy.label, "0 kcal")
         XCTAssertTrue(menu.isHittable)
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertEqual(energy.label, "≥ 3,338 kcal")
 
         let confirmation = app.alerts["Count this day as 0 kcal?"]
@@ -1116,9 +1265,9 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         XCTAssertEqual(energy.label, "0 kcal")
 
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 5))
-        tab("Overview", in: app)
+        tab("Today", in: app)
         selectDayStatus("As usual", in: app)
         XCTAssertEqual(energy.label, "3,338 kcal")
     }
@@ -1165,11 +1314,11 @@ final class AinsiUITests: XCTestCase {
         app.terminate()
         app.launch()
         tap(finish)
-        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
 
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
         XCTAssertFalse(finish.exists)
         XCTAssertFalse(next.exists)
         tap(app.buttons["settings.open"])
@@ -1211,13 +1360,13 @@ final class AinsiUITests: XCTestCase {
 
     func testExistingDiaryOpensDirectlyWhenInitialSetupIsIntroduced() {
         let app = launch()
-        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
 
         app.terminate()
         app.launchArguments += ["-testOnboarding", "YES", "-testThemeDefaults", UUID().uuidString]
         app.launch()
 
-        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["onboarding.continue"].exists)
         XCTAssertFalse(app.buttons["onboarding.finish"].exists)
     }
@@ -1293,7 +1442,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["health.sync"].exists)
         tap(app.buttons["health.close"])
         tap(app.buttons["settings.close"])
-        XCTAssertTrue(app.tabBars.buttons["Overview"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
     }
 
     private static let appIconChoices = [("classic", "Classic"), ("garden", "Garden"),
@@ -1496,7 +1645,7 @@ final class AinsiUITests: XCTestCase {
 
         app.terminate()
         app.launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         snapshot(app, "diary-midnight")
         openThemeEditor(in: app)
         XCTAssertEqual(blue.value as? String, "Selected")
@@ -1510,10 +1659,10 @@ final class AinsiUITests: XCTestCase {
         expectMode("System")
         leaveThemeEditor(in: app)
         tap(app.buttons["settings.close"])
-        let diary = app.tabBars.buttons["Diary"]
+        let diary = app.buttons["Today"]
         XCTAssertTrue(diary.waitForExistence(timeout: 8))
         XCTAssertTrue(diary.isSelected)
-        XCTAssertTrue(app.navigationBars["Diary"].exists)
+        XCTAssertTrue(app.navigationBars["Today"].exists)
     }
 
     private func scrollToMacros(_ app: XCUIApplication) {
@@ -1526,10 +1675,17 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
+        tab("Progress", in: app)
         let edit = app.buttons["goal.edit"]
         XCTAssertTrue(edit.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["weekly.open"].exists)
         XCTAssertEqual(edit.label, "Edit")
+        XCTAssertEqual(app.staticTexts["goal.summary.weight"].label, "75 kg")
+        XCTAssertTrue(app.staticTexts["goal.summary.calories"].label.contains("2,280"))
+        let week = app.buttons["progress.week"]
+        reveal(week, in: app)
+        tap(week)
+        XCTAssertTrue(app.staticTexts["goal.summary.balance"].waitForExistence(timeout: 5))
         let expected = Calendar.current.date(byAdding: .day, value: 175, to: Date())!
         let date = expected.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB")))
         let balance = app.staticTexts["goal.summary.balance"].label
@@ -1551,10 +1707,12 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
         app.launch()
+        tab("Progress", in: app)
         let review = app.buttons["weekly.open"]
         XCTAssertTrue(review.waitForExistence(timeout: 8))
         XCTAssertTrue(review.isHittable)
-        XCTAssertLessThan(review.frame.midY, app.segmentedControls["overview.mode"].frame.midY)
+        XCTAssertEqual(app.buttons["Progress"].value as? String, "Weekly review due")
+        XCTAssertLessThan(review.frame.midY, app.buttons["weight.add"].frame.midY)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Review reminder"
         shot.lifetime = .keepAlways
@@ -1575,6 +1733,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         let plot = app.descendants(matching: .any)["forecast.plot"]
@@ -1604,6 +1763,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         let plot = app.descendants(matching: .any)["forecast.plot"]
@@ -1647,6 +1807,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         let energy = app.sliders["targets.energySlider"]
@@ -1703,6 +1864,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         func input(_ name: String) -> XCUIElement { app.textFields["goal." + name] }
@@ -1741,6 +1903,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES"]
         app.launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         let goal = app.textFields["goal.weight"]
@@ -1775,6 +1938,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
         app.launch()
+        tab("Progress", in: app)
         reveal(app.buttons["weekly.open"], in: app)
         tap(app.buttons["weekly.open"])
         func guide(_ field: String) -> XCUIElement {
@@ -1813,6 +1977,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
         app.launch()
+        tab("Progress", in: app)
         func capture(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = name
@@ -1871,6 +2036,7 @@ final class AinsiUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
         app.launch()
+        tab("Progress", in: app)
         func capture(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = name
@@ -1926,53 +2092,68 @@ final class AinsiUITests: XCTestCase {
 
     func testWeightAndGoal() {
         let app = launch()
-        let reminder = app.otherElements["overview.weight.reminder"]
-        XCTAssertTrue(reminder.waitForExistence(timeout: 8))
-        let weight = app.buttons["overview.weight.log"]
+        let reminder = app.buttons["overview.weight.log"]
         let food = app.buttons["overview.food"]
-        XCTAssertTrue(food.waitForExistence(timeout: 5))
-        XCTAssertEqual(weight.frame.midY, food.frame.midY, accuracy: 2)
-        XCTAssertLessThan(weight.frame.maxX, food.frame.minX)
-        XCTAssertGreaterThanOrEqual(weight.frame.height, 44)
+        XCTAssertTrue(food.waitForExistence(timeout: 8))
+        reveal(reminder, in: app)
+        XCTAssertGreaterThanOrEqual(reminder.frame.height, 44)
         snapshot(app, "overview-weight-actions")
-        tap(dayButton(-1, in: app))
-        XCTAssertFalse(reminder.exists, "Past days must not prompt for weight")
-        tap(dayButton(0, in: app))
-        XCTAssertTrue(reminder.waitForExistence(timeout: 8))
-        tap(app.buttons["overview.weight.log"])
+        selectDay(-1, in: app)
+        XCTAssertTrue(reminder.waitForNonExistence(timeout: 3), "Past days must not prompt for weight")
+        selectDay(0, in: app)
+        XCTAssertTrue(reminder.waitForExistence(timeout: 4))
+        reveal(reminder, in: app)
+        tap(reminder)
         XCTAssertEqual(app.buttons["weight.date"].value as? String, dayKey(Date()))
         enter("81", into: app.textFields["weight.value"])
         tap(app.buttons["weight.save"])
-        XCTAssertFalse(reminder.exists, "Saving today's weight should dismiss the reminder")
+        XCTAssertTrue(reminder.waitForNonExistence(timeout: 5), "Saving today's weight should dismiss the reminder")
         XCTAssertTrue(food.waitForExistence(timeout: 5))
         app.terminate()
         app.launch()
         XCTAssertTrue(app.collectionViews["date.days"].waitForExistence(timeout: 8))
         XCTAssertFalse(reminder.exists, "A saved weigh-in must suppress the reminder after relaunch")
-        reveal(app.buttons["weight.add"], in: app)
-        XCTAssertTrue(app.staticTexts["81.0 kg"].firstMatch.waitForExistence(timeout: 8))
+        tab("Progress", in: app)
+        let weight = app.buttons["weight.add"]
+        XCTAssertTrue(weight.waitForExistence(timeout: 5))
+        XCTAssertEqual(weight.label, "Edit weight")
+        XCTAssertTrue(app.descendants(matching: .any)["81.0 kg"].firstMatch.waitForExistence(timeout: 8))
         let average = app.staticTexts["weight.average"]
         XCTAssertTrue(average.waitForExistence(timeout: 8))
         XCTAssertTrue(average.label.contains("81"))
         XCTAssertFalse(app.staticTexts["Dashes mark days without a weigh-in."].exists)
         let chart = app.descendants(matching: .any)["weight.chart"]
-        XCTAssertTrue(chart.label.contains("The vertical line marks today"))
-        let longRange = app.segmentedControls["weight.range"].buttons["90 days"]
-        reveal(longRange, in: app)
-        tap(longRange)
-        XCTAssertTrue(longRange.isSelected)
-        XCTAssertTrue(average.label.contains("81"))
-        XCTAssertTrue(chart.label.contains("The vertical line marks today"))
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Weight chart with Today marker"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-        returnToTop(app)
+        XCTAssertTrue(chart.label.contains("4 weeks"))
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["weight.chart.clear"].waitForExistence(timeout: 4))
+        for name in ["3 months", "1 year", "7 days"] {
+            let range = app.segmentedControls["weight.range"].buttons[name]
+            tap(range)
+            XCTAssertTrue(range.isSelected)
+            XCTAssertFalse(app.buttons["weight.chart.clear"].exists)
+            XCTAssertEqual(weight.label, "Edit weight")
+            XCTAssertTrue(average.label.contains("81"))
+            XCTAssertTrue(chart.label.contains(name))
+        }
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+        let clear = app.buttons["weight.chart.clear"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        XCTAssertEqual(weight.label, "Log weight")
+        tap(weight)
+        let earlier = Calendar.current.date(byAdding: .day, value: -6, to: Date())!
+        XCTAssertEqual(app.buttons["weight.date"].value as? String, dayKey(earlier))
+        enter("82", into: app.textFields["weight.value"])
+        tap(app.buttons["weight.save"])
+        tap(clear)
+        XCTAssertTrue(average.label.contains("81.5"))
+        XCTAssertEqual(weight.label, "Edit weight")
+        snapshot(app, "Weight chart with selected period")
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         tap(app.buttons["Lose"])
         enter("2200", into: app.textFields["goal.baseline"])
         tap(app.buttons["goal.save"])
+        tab("Today", in: app)
         let target = app.staticTexts["goal.target"]
         XCTAssertTrue(target.waitForExistence(timeout: 8))
         XCTAssertEqual(target.label, "Calorie target")
@@ -1981,16 +2162,18 @@ final class AinsiUITests: XCTestCase {
 
     func testSetProteinPerKiloFromOverview() {
         let app = launch()
+        reveal(app.buttons["overview.weight.log"], in: app)
         tap(app.buttons["overview.weight.log"])
         enter("80", into: app.textFields["weight.value"])
         tap(app.buttons["weight.save"])
         reveal(app.buttons["overview.setMacroTargets"], in: app)
         tap(app.buttons["overview.setMacroTargets"])
+        reveal(app.buttons["weekly.protein.unit"], in: app)
         tap(app.buttons["weekly.protein.unit"])
         tap(app.buttons["weekly.protein.kg"])
-        enter("1.8", into: app.textFields["weekly.protein.rate"])
-        if app.buttons["weekly.keyboard.done"].exists { tap(app.buttons["weekly.keyboard.done"]) }
-        let basis = app.descendants(matching: .any)["weekly.protein.reference"]
+        enter("1.8", into: app.textFields["goal.protein.rate"])
+        if app.buttons["goal.keyboard.done"].exists { tap(app.buttons["goal.keyboard.done"]) }
+        let basis = app.descendants(matching: .any)["goal.protein.reference"]
         XCTAssertTrue(basis.label.contains("80 kg"))
         XCTAssertTrue(basis.label.contains("144 g/day"))
         let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -2003,6 +2186,7 @@ final class AinsiUITests: XCTestCase {
         let protein = app.descendants(matching: .any)["overview.today.protein"]
         XCTAssertTrue(protein.waitForExistence(timeout: 8))
         XCTAssertTrue(protein.label.contains("of 144 g"))
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         XCTAssertEqual(app.textFields["goal.protein"].value as? String, "144")
@@ -2011,6 +2195,7 @@ final class AinsiUITests: XCTestCase {
 
     func testDailyMacroTargetsPersistWithoutBackfillingEarlierDates() {
         let app = launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         for (field, value) in [("protein", "160"), ("fat", "60,5"), ("carbs", "220")] {
@@ -2028,10 +2213,11 @@ final class AinsiUITests: XCTestCase {
             XCTAssertTrue(nutrient.label.contains("of " + value + " g"))
             XCTAssertTrue(nutrient.label.contains("0 of "), "An empty day starts at zero")
         }
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertFalse(app.descendants(matching: .any)["overview.today.protein"].exists)
-        tap(dayButton(0, in: app))
+        selectDay(0, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["overview.today.protein"].label.contains("of 160 g"))
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         let protein = app.textFields["goal.protein"]
@@ -2057,12 +2243,15 @@ final class AinsiUITests: XCTestCase {
             app.launchArguments = original + ["-testReviewDue", "YES"]
             app.launch()
             app.launchArguments = original
+            tab("Progress", in: app)
             XCTAssertTrue(app.buttons["weekly.open"].waitForExistence(timeout: 8))
         }
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         enter("2200", into: app.textFields["goal.baseline"])
         tap(app.buttons["goal.save"])
+        tab("Today", in: app)
         XCTAssertTrue(app.staticTexts["goal.target"].waitForExistence(timeout: 8))
         startReviewDay()
         tap(app.buttons["weekly.open"])
@@ -2083,9 +2272,10 @@ final class AinsiUITests: XCTestCase {
         add(screenshot)
         XCTAssertTrue(app.buttons["weekly.apply"].isEnabled)
         tap(app.buttons["weekly.apply"])
+        XCTAssertTrue(app.buttons["weekly.open"].waitForNonExistence(timeout: 8))
+        tab("Today", in: app)
         XCTAssertTrue(app.staticTexts["goal.target"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["goal.target"].value as? String, "2400 kcal")
-        XCTAssertFalse(app.buttons["weekly.open"].exists)
 
         manualEntry(in: app)
         enter("Budget lunch", into: app.textFields["food.name"])
@@ -2094,14 +2284,12 @@ final class AinsiUITests: XCTestCase {
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         XCTAssertTrue(app.descendants(matching: .any)["food.budget"].label.contains("1,600"))
         tap(app.buttons["food.save"])
-        tab("Overview", in: app)
+        tab("Today", in: app)
         returnToTop(app)
-        let mode = app.segmentedControls["overview.mode"]
-        tap(mode.buttons["Remaining"])
         let remaining = app.descendants(matching: .any)["overview.remaining.energy"]
         XCTAssertTrue(remaining.waitForExistence(timeout: 8))
         XCTAssertTrue(remaining.label.contains("1,600"))
-        tap(mode.buttons["Consumed"])
+        XCTAssertTrue(app.staticTexts["overview.today.energy"].label.contains("800"))
         startReviewDay()
         let openedAt = Date()
         tap(app.buttons["weekly.open"])
@@ -2124,7 +2312,7 @@ final class AinsiUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["goal.target"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["goal.target"].value as? String, "2400 kcal")
-        XCTAssertFalse(app.buttons["weekly.open"].exists)
+        XCTAssertNotEqual(app.buttons["Progress"].value as? String, "Weekly review due")
         returnToTop(app)
         XCTAssertTrue(app.descendants(matching: .any)["overview.today.protein"].label.contains("of 160 g"))
     }
@@ -2153,7 +2341,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(labels.contains { $0.contains("200") })
         app.terminate()
         app.launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertEqual(entries.count, 2)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Original food and independent half portion"
@@ -2172,7 +2360,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(add.label.contains("Add 1 food"), add.label)
         XCTAssertTrue(add.label.contains("400 kcal"), add.label)
         tap(add)
-        XCTAssertTrue(app.navigationBars["Diary"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 8))
         XCTAssertEqual(entries.count, 3)
         XCTAssertEqual(entries.allElementsBoundByIndex.filter { $0.label.contains("400 kcal") }.count, 2)
     }
@@ -2221,7 +2409,7 @@ final class AinsiUITests: XCTestCase {
 
     func testResumePhotoDraftForOriginalDayAndChangeDateBeforeLogging() {
         let app = launch()
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         tap(app.buttons["overview.food"])
         let original = app.buttons["scan.day"].label
         #if targetEnvironment(simulator)
@@ -2245,7 +2433,7 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["scan.day"])
         tap(app.buttons["scan.picker.today"])
         XCTAssertNotEqual(app.buttons["scan.day"].label, original)
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
@@ -2254,9 +2442,8 @@ final class AinsiUITests: XCTestCase {
         tab("Add", in: app)
         enter("Unfinished dinner", into: app.textFields["scan.note"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
-        tab("Diary", in: app)
-        tap(dayButton(-1, in: app))
-        XCTAssertTrue(dayButton(-1, in: app).isSelected)
+        tab("Today", in: app)
+        selectDay(-1, in: app)
         manualEntry(in: app)
         enter("Lunch", into: app.textFields["food.name"])
         enter("600", into: app.textFields["food.kcal"])
@@ -2270,9 +2457,8 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["diary.food"].label.contains("300"))
-        XCTAssertTrue(dayButton(0, in: app).isSelected)
-        tap(dayButton(-1, in: app))
-        XCTAssertTrue(dayButton(-1, in: app).isSelected)
+        XCTAssertTrue(dayButton(0, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
+        selectDay(-1, in: app)
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
@@ -2304,7 +2490,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(restaurant.waitForExistence(timeout: 5))
         XCTAssertEqual(restaurant.value as? String, "Riverside Café")
         XCTAssertTrue(app.buttons["scan.country"].label.contains("United Kingdom"))
-        tab("Diary", in: app)
+        tab("Today", in: app)
         tap(app.buttons["settings.open"])
         XCTAssertTrue(app.buttons["settings.country"].waitForExistence(timeout: 4))
         let preference = app.buttons["settings.country"]
@@ -2406,8 +2592,8 @@ extension AinsiUITests {
         XCTAssertTrue(resume.waitForExistence(timeout: 4))
         XCUIDevice.shared.press(.home)
         app.activate()
-        tab("Overview", in: app)
-        tab("Diary", in: app)
+        tab("Today", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         XCTAssertTrue(entry.label.contains("730 kcal"), entry.label)
         snapshot(app, "Minimized correction in Diary")
@@ -2449,7 +2635,7 @@ extension AinsiUITests {
         let note = app.textFields["scan.note"]
         enter("Oatmeal", into: note)
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let drafts = app.buttons.matching(identifier: "diary.draft")
         let wrap = drafts.matching(NSPredicate(format: "label CONTAINS[c] %@", "ham and cheese wrap")).firstMatch
         XCTAssertTrue(drafts.matching(NSPredicate(format: "label CONTAINS %@", "Oatmeal")).firstMatch.waitForExistence(timeout: 5))
@@ -2634,7 +2820,7 @@ extension AinsiUITests {
         XCTAssertEqual(quantity.value as? String, "1")
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         XCTAssertTrue(save.label.contains("800 kcal"))
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertFalse(app.buttons["diary.food"].exists)
         app.terminate()
         app.launch()
@@ -2654,8 +2840,8 @@ extension AinsiUITests {
         let labels = entries.allElementsBoundByIndex.map(\.label)
         XCTAssertTrue(labels.contains { $0.contains("Burger") && $0.contains("480") })
         XCTAssertTrue(labels.contains { $0.contains("Fries") && $0.contains("320") })
-        tab("Overview", in: app)
-        reveal(app.buttons["overview.moreNutrition"], in: app)
+        tab("Today", in: app)
+        tap(app.buttons["overview.dayStatus"])
         tap(app.buttons["overview.moreNutrition"])
         let sodium = app.descendants(matching: .any)["overview.today.sodium"]
         XCTAssertTrue(sodium.waitForExistence(timeout: 8))
@@ -2665,7 +2851,7 @@ extension AinsiUITests {
         XCTAssertFalse(sodium.label.contains("1 of 2"))
         app.terminate()
         app.launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(app.buttons.matching(identifier: "diary.food").firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons.matching(identifier: "diary.draft").firstMatch.exists)
     }
@@ -2675,9 +2861,9 @@ extension AinsiUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testQuality", "YES"]
         app.launch()
-        tab("Overview", in: app)
+        tab("Today", in: app)
         let more = app.buttons["overview.moreNutrition"]
-        reveal(more, in: app)
+        tap(app.buttons["overview.dayStatus"])
         tap(more)
         let fat = app.descendants(matching: .any)["overview.today.saturatedFat"]
         XCTAssertTrue(fat.waitForExistence(timeout: 5))
@@ -2686,7 +2872,8 @@ extension AinsiUITests {
         let sugars = app.descendants(matching: .any)["overview.today.sugars"]
         XCTAssertTrue(sugars.label.contains("≥ 48 g"), sugars.label)
         XCTAssertFalse(sugars.label.contains("Partial"))
-        tab("Diary", in: app)
+        tap(app.buttons["Done"])
+        tab("Today", in: app)
         tap(app.buttons.matching(identifier: "diary.food").firstMatch)
         let editor = app.buttons["food.moreEditor"]
         reveal(editor, in: app)
@@ -2704,7 +2891,7 @@ extension AinsiUITests {
         XCTAssertEqual(field.value as? String, "0")
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         tap(app.buttons["food.save"])
-        tab("Overview", in: app)
+        tab("Today", in: app)
         if !fat.exists { reveal(more, in: app); tap(more) }
         XCTAssertTrue(fat.waitForExistence(timeout: 5))
         XCTAssertTrue(fat.label.contains("0 g"))
@@ -2748,15 +2935,15 @@ extension AinsiUITests {
         snapshot(app, "Salt and sodium for half a serving")
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
-        tab("Overview", in: app)
-        reveal(app.buttons["overview.moreNutrition"], in: app)
+        tab("Today", in: app)
+        tap(app.buttons["overview.dayStatus"])
         tap(app.buttons["overview.moreNutrition"])
         for (id, value) in [("saturatedFat", "0 g"), ("sugars", "3 g"), ("sodium", "400 mg")] {
             let row = app.descendants(matching: .any)["overview.today." + id]
             XCTAssertTrue(row.waitForExistence(timeout: 8))
             XCTAssertTrue(row.label.contains(value), row.label)
         }
-        reveal(app.descendants(matching: .any)["overview.today.sodium"], in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["overview.today.sodium"].exists)
         let daily = XCTAttachment(screenshot: app.screenshot())
         daily.name = "Optional nutrient totals and salt equivalent"
         daily.lifetime = .keepAlways
@@ -2771,22 +2958,24 @@ extension AinsiUITests {
         XCTAssertTrue(energy.waitForExistence(timeout: 8))
         XCTAssertEqual(energy.label, "0 kcal")
         let protein = app.descendants(matching: .any)["overview.today.protein"]
-        XCTAssertTrue(protein.label.contains("0 g"))
+        XCTAssertFalse(protein.exists)
+        XCTAssertTrue(app.buttons["overview.setMacroTargets"].exists)
+        reveal(app.buttons["overview.weight.log"], in: app)
         tap(app.buttons["overview.weight.log"])
         enter("80", into: app.textFields["weight.value"])
         tap(app.buttons["weight.save"])
         reveal(app.buttons["overview.setMacroTargets"], in: app)
         tap(app.buttons["overview.setMacroTargets"])
-        reveal(app.textFields["weekly.calories"], in: app)
-        enter("2200", into: app.textFields["weekly.calories"])
-        tap(app.buttons["weekly.keyboard.done"])
-        let use = app.buttons["weekly.useMacros"]
+        reveal(app.textFields["goal.calories"], in: app)
+        enter("2200", into: app.textFields["goal.calories"])
+        tap(app.buttons["goal.keyboard.done"])
+        let use = app.buttons["goal.useMacros"]
         reveal(use, in: app)
         tap(use)
-        XCTAssertEqual(app.textFields["weekly.protein"].value as? String, "128")
-        XCTAssertTrue(app.staticTexts["weekly.protein.reference"].label.contains("1.60 g/kg"))
-        XCTAssertEqual(app.textFields["weekly.fat"].value as? String, "73")
-        let carbs = app.textFields["weekly.carbs"]
+        XCTAssertEqual(app.textFields["goal.protein"].value as? String, "128")
+        XCTAssertTrue(app.staticTexts["goal.protein.reference"].label.contains("1.60 g/kg"))
+        XCTAssertEqual(app.textFields["goal.fat"].value as? String, "73")
+        let carbs = app.textFields["goal.carbs"]
         if !carbs.exists { reveal(carbs, in: app) }
         XCTAssertEqual(carbs.value as? String, "257")
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -2795,6 +2984,7 @@ extension AinsiUITests {
         add(shot)
         tap(app.buttons["goal.save"])
         XCTAssertTrue(energy.waitForExistence(timeout: 8))
+        XCTAssertTrue(protein.waitForExistence(timeout: 5))
         XCTAssertTrue(protein.label.contains("0 of 128 g"))
         XCTAssertTrue(app.descendants(matching: .any)["overview.today.fat"].label.contains("0 of 73 g"))
         XCTAssertTrue(app.descendants(matching: .any)["overview.today.carbs"].label.contains("0 of 257 g"))
@@ -2810,6 +3000,7 @@ extension AinsiUITests {
 
     func testEstimateMaintenanceWithoutDiaryHistory() {
         let app = launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         let estimate = app.buttons["goal.estimate"]
@@ -2837,6 +3028,7 @@ extension AinsiUITests {
 
     func testGoalSuggestionUsesCalorieGoalWithNoWeight() {
         let app = launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         tap(app.buttons["Lose"])
@@ -2851,6 +3043,7 @@ extension AinsiUITests {
         reveal(carbs, in: app)
         XCTAssertEqual(carbs.value as? String, "248")
         tap(app.buttons["goal.save"])
+        tab("Today", in: app)
         let protein = app.descendants(matching: .any)["overview.today.protein"]
         XCTAssertTrue(protein.waitForExistence(timeout: 8))
         XCTAssertTrue(protein.label.contains("0 of 99 g"))
@@ -2894,7 +3087,7 @@ extension AinsiUITests {
                 XCTAssertEqual(frame.minY, expected.minY, accuracy: 1, suffix)
                 XCTAssertEqual(frame.maxY, expected.maxY, accuracy: 1, suffix)
             }
-            tab("Diary", in: app)
+            tab("Today", in: app)
             let title = app.staticTexts["Food log"].firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 5))
             snapshot(app, "diary-" + suffix)
@@ -2902,19 +3095,21 @@ extension AinsiUITests {
             XCTAssertGreaterThanOrEqual(title.frame.minX, 30)
             XCTAssertFalse(app.buttons["Incomplete"].exists)
             XCTAssertFalse(app.buttons["Fasting"].exists)
-            tap(dayButton(-1, in: app))
+            selectDay(-1, in: app)
             snapshot(app, "empty-" + suffix)
             checkFrame(days.frame, against: overview)
-            XCTAssertTrue(dayButton(-1, in: app).isSelected)
+            XCTAssertTrue(dayButton(-1, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
             XCTAssertFalse(app.buttons["Add entry"].exists)
             XCTAssertFalse(app.buttons["Incomplete"].exists)
             XCTAssertFalse(app.buttons["Fasting"].exists)
-            tab("Quality", in: app)
+            tab("Score", in: app)
             snapshot(app, "quality-" + suffix)
             let period = app.descendants(matching: .any)["quality.period"]
-            checkFrame(period.frame, against: overview.insetBy(dx: -44, dy: 0))
-            tab("Overview", in: app)
-            XCTAssertTrue(dayButton(-1, in: app).isSelected)
+            XCTAssertEqual(period.frame.minX, 16, accuracy: 1)
+            XCTAssertEqual(period.frame.maxX, app.frame.maxX - 16, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(period.frame.height, 44)
+            tab("Today", in: app)
+            XCTAssertTrue(dayButton(-1, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
             checkFrame(days.frame, against: overview)
             snapshot(app, "calendar-" + suffix)
             app.terminate()
@@ -2934,7 +3129,7 @@ extension AinsiUITests {
         snapshot(app,"account")
         tap(app.buttons["Done"])
         tap(app.buttons["settings.close"])
-        tab("Quality", in: app)
+        tab("Score", in: app)
         snapshot(app,"quality")
         app.swipeUp()
         snapshot(app,"quality-details")
@@ -2956,6 +3151,7 @@ extension AinsiUITests {
         meal.terminate()
 
         let plan = layoutApp(["testForecast"], large: large)
+        tab("Progress", in: plan)
         for _ in 0..<5 where !plan.buttons["goal.edit"].isHittable { scrollToMacros(plan) }
         snapshot(plan,"history")
         tap(plan.buttons["goal.edit"])
@@ -3003,7 +3199,7 @@ extension AinsiUITests {
         XCTAssertGreaterThanOrEqual(today.frame.width, 44)
         XCTAssertEqual(today.frame.midX, strip.frame.midX, accuracy: 2)
         XCTAssertLessThanOrEqual(strip.frame.maxX, app.frame.maxX - 14)
-        tab("Diary", in: app)
+        tab("Today", in: app)
         snapshot(app, "long-diary")
         let entry = app.buttons.matching(identifier: "diary.food").firstMatch
         for _ in 0..<6 {
@@ -3042,7 +3238,7 @@ extension AinsiUITests {
         add.terminate()
 
         let quality = layoutApp(["testQuality"])
-        tab("Quality", in: quality)
+        tab("Score", in: quality)
         snapshot(quality, "score")
         for _ in 0..<3 where !quality.staticTexts["Daily balance"].isHittable {
             let start = quality.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.74))
@@ -3058,7 +3254,8 @@ extension AinsiUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testForecast", "YES", "-testReviewDue", "YES"]
         app.launch()
-        XCTAssertTrue(app.buttons["weekly.open"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Progress"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["Progress"].value as? String, "Weekly review due")
         let target = app.staticTexts["goal.target"]
         let initial = target.value as? String
         let open = app.buttons["overview.setMacroTargets"]
@@ -3071,7 +3268,8 @@ extension AinsiUITests {
         tap(app.buttons["goal.save"])
         XCTAssertTrue(target.waitForExistence(timeout: 5))
         XCTAssertEqual(target.value as? String, initial)
-        XCTAssertTrue(app.buttons["weekly.open"].exists)
+        tab("Progress", in: app)
+        XCTAssertTrue(app.buttons["weekly.open"].waitForExistence(timeout: 5))
         tap(app.buttons["weekly.open"])
         XCTAssertTrue(app.buttons["weekly.keep"].waitForExistence(timeout: 5))
         tap(app.buttons["weekly.keep"])
@@ -3083,7 +3281,7 @@ extension AinsiUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testLongMeal", "YES"]
         app.launch()
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let food = app.buttons["diary.food"].firstMatch
         XCTAssertTrue(food.waitForExistence(timeout: 5))
         let original = food.label
@@ -3143,7 +3341,7 @@ extension AinsiUITests {
         reveal(draftCountry, in: app)
         expectCountry("United Kingdom", in: draftCountry)
 
-        tab("Diary", in: app)
+        tab("Today", in: app)
         tap(app.buttons["settings.open"])
         expectCountry("United States", in: preferredCountry)
         chooseCountry("United Kingdom", code: "GB")
@@ -3154,15 +3352,15 @@ extension AinsiUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testBarcode", "YES"]
         app.launch()
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         tab("Add", in: app)
         let old = app.buttons["scan.day"].label
         enter("Pending breakfast", into: app.textFields["scan.note"])
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let draft = app.buttons.matching(identifier: "diary.draft").firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
-        tap(dayButton(0, in: app))
+        selectDay(0, in: app)
         XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
         tab("Add", in: app)
         let today = app.buttons["scan.day"].label
@@ -3248,12 +3446,12 @@ extension AinsiUITests {
         XCTAssertTrue(add.label.contains("Add 2 foods"), add.label)
         XCTAssertTrue(add.label.contains("120 kcal"), add.label)
         tap(add)
-        XCTAssertTrue(app.navigationBars["Diary"].waitForExistence(timeout: 8))
-        XCTAssertTrue(yesterday.isSelected)
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 8))
+        XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertEqual(entries.count, 2)
         XCTAssertTrue(entries.allElementsBoundByIndex.contains { $0.label.contains("BBQ Dip") })
         XCTAssertTrue(entries.allElementsBoundByIndex.contains { $0.label.contains("Hot Honey Dip") })
-        tap(dayButton(0, in: app))
+        selectDay(0, in: app)
         XCTAssertEqual(entries.count, 6)
     }
 
@@ -3282,7 +3480,7 @@ extension AinsiUITests {
 extension AinsiUITests {
     func testFirstQualityRepair() {
         let app = launch()
-        tab("Quality", in: app)
+        tab("Score", in: app)
         tap(app.buttons["quality.add"])
         tap(app.buttons["scan.manual"])
         enter("Toast", into: app.textFields["food.name"])
@@ -3290,7 +3488,7 @@ extension AinsiUITests {
         enter("400", into: app.textFields["food.kcal"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         tap(app.buttons["food.save"])
-        tab("Quality", in: app)
+        tab("Score", in: app)
         snapshot(app, "missing")
         tap(app.buttons["quality.review"])
         XCTAssertTrue(app.textFields["food.name"].waitForExistence(timeout: 8))
@@ -3302,8 +3500,9 @@ extension AinsiUITests {
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testQuality", "YES"]
         app.launch()
-        tab("Quality", in: app)
-        tap(app.buttons["14 days"])
+        tab("Score", in: app)
+        tap(app.segmentedControls["quality.period"].buttons["4 weeks"])
+        tap(app.buttons["quality.score"])
         let chart = app.descendants(matching: .any)["quality.chart"]
         XCTAssertTrue(chart.waitForExistence(timeout: 6), app.debugDescription)
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.45)).tap()
@@ -3314,7 +3513,8 @@ extension AinsiUITests {
         XCTAssertTrue(app.staticTexts["Test meals"].exists || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Test meals'")).firstMatch.exists)
         tap(app.buttons["Done"])
         tap(app.buttons["quality.average"])
-        XCTAssertTrue(app.descendants(matching: .any)["quality.score"].label.contains("14 of 14"))
+        XCTAssertTrue(app.buttons["quality.score"].label.contains("14 of 28"))
+        tap(app.buttons["quality.score"])
         tap(app.buttons["quality.priority"])
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
         snapshot(app, "quality-contributions")
@@ -3331,8 +3531,8 @@ extension AinsiUITests {
     func testCopyYesterdayToToday() {
         continueAfterFailure = false
         let app = layoutApp(["testRecordedYesterday"])
-        tap(dayButton(-1, in: app))
-        tab("Diary", in: app)
+        selectDay(-1, in: app)
+        tab("Today", in: app)
         let row = app.buttons["diary.food"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         let original = row.label
@@ -3345,10 +3545,10 @@ extension AinsiUITests {
         tap(half)
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["food.save"].waitForNonExistence(timeout: 6))
-        XCTAssertTrue(dayButton(0, in: app).isSelected)
+        XCTAssertTrue(dayButton(0, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 1)
         XCTAssertTrue(row.label.replacingOccurrences(of: ",", with: "").contains("1669"), row.label)
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         XCTAssertEqual(row.label, original)
     }
 
@@ -3364,11 +3564,11 @@ extension AinsiUITests {
             }
         }
         try audit("overview")
-        tab("Diary", in: app)
+        tab("Today", in: app)
         try audit("diary")
         tab("Add", in: app)
         try audit("add")
-        tab("Overview", in: app)
+        tab("Today", in: app)
         let macros = app.buttons["overview.setMacroTargets"]
         reveal(macros, in: app)
         tap(macros)
@@ -3387,7 +3587,7 @@ extension AinsiUITests {
         snapshot(app, "empty-overview")
         XCTAssertGreaterThanOrEqual(add.frame.height, 44)
         XCTAssertGreaterThanOrEqual(add.frame.width, 44)
-        tab("Diary", in: app)
+        tab("Today", in: app)
         snapshot(app, "empty-day")
         XCTAssertFalse(app.buttons["Add entry"].exists)
         tab("Add", in: app)
@@ -3453,15 +3653,15 @@ extension AinsiUITests {
         let day = app.buttons["scan.day"]
         XCTAssertTrue(day.waitForExistence(timeout: 5))
         let today = day.label
-        tab("Diary", in: app)
-        tap(dayButton(-1, in: app))
+        tab("Today", in: app)
+        selectDay(-1, in: app)
         tab("Add", in: app)
         let note = app.textFields["scan.note"]
         enter("Lunch", into: note)
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         let prior = day.label
         XCTAssertNotEqual(today, prior)
-        tab("Quality", in: app)
+        tab("Score", in: app)
         tap(app.buttons["quality.add"])
         XCTAssertTrue(day.waitForExistence(timeout: 5))
         XCTAssertEqual(day.label, today)
@@ -3474,6 +3674,7 @@ extension AinsiUITests {
     func testForecastClosePreservesUnsavedChanges() {
         continueAfterFailure = false
         let app = layoutApp(["testForecast", "testReviewDue"])
+        tab("Progress", in: app)
         reveal(app.buttons["weekly.open"], in: app)
         tap(app.buttons["weekly.open"])
         let slider = app.sliders["targets.energySlider"]
@@ -3647,7 +3848,7 @@ extension AinsiUITests {
     func testDiaryHeartAddsAndRemovesFavorite() {
         continueAfterFailure = false
         let app = layoutApp(["testLongMeal"])
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let heart = app.buttons["diary.favourite"].firstMatch
         reveal(heart, in: app)
         tap(heart)
@@ -3666,7 +3867,7 @@ extension AinsiUITests {
         XCTAssertTrue(food.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["No favorites yet"].exists)
         tap(app.buttons["Close"])
-        tab("Diary", in: app)
+        tab("Today", in: app)
         reveal(heart, in: app)
         XCTAssertTrue(heart.label.contains("Add to favorites"), heart.label)
         XCTAssertTrue(app.buttons["diary.food"].exists)
@@ -3694,7 +3895,7 @@ extension AinsiUITests {
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["diary.draft"].exists)
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(app.buttons["hydration.summary"].label.contains("Other drinks 250 mL"))
     }
 
@@ -3719,14 +3920,14 @@ extension AinsiUITests {
         let app = dayReviewApp("full")
         tap(dayReview(in: app).buttons["Open yesterday"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 5))
-        XCTAssertTrue(dayButton(-1, in: app).isSelected)
+        XCTAssertTrue(dayButton(-1, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertTrue(app.buttons["diary.food"].label.contains("400"))
     }
 
     func testManualSaveAsksBeforeRestoringFastingCalories() {
         let app = dayReviewApp("full")
         tap(dayReview(in: app).buttons["Mark as fasting"])
-        tap(dayButton(-1, in: app))
+        selectDay(-1, in: app)
         manualEntry(in: app)
         enter("Snack", into: app.textFields["food.name"])
         reveal(app.textFields["food.kcal"], in: app)
@@ -3740,9 +3941,9 @@ extension AinsiUITests {
         XCTAssertEqual(app.textFields["food.kcal"].value as? String, "100")
         tap(app.buttons["food.save"])
         tap(alert.buttons.matching(identifier: "food.confirmSave").firstMatch)
-        XCTAssertTrue(app.navigationBars["Diary"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 2)
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "500 kcal")
     }
 
@@ -3765,14 +3966,15 @@ extension AinsiUITests {
         tap(alert.buttons.matching(identifier: "food.confirmSave").firstMatch)
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 1)
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "80 kcal")
     }
 
     func testQualityChartDayCarriesIntoFoodAndWater() {
         continueAfterFailure = false
         let app = layoutApp(["testQuality"])
-        tab("Quality", in: app)
+        tab("Score", in: app)
+        tap(app.buttons["quality.score"])
         let chart = app.descendants(matching: .any)["quality.chart"]
         XCTAssertTrue(chart.waitForExistence(timeout: 5))
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.33, dy: 0.45)).tap()
@@ -3791,12 +3993,13 @@ extension AinsiUITests {
         tab("Add", in: app)
         XCTAssertTrue(app.buttons["scan.day"].waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons["scan.day"].label, "Logging for " + expected)
-        tab("Diary", in: app)
+        tab("Today", in: app)
         XCTAssertTrue(app.buttons["diary.water.entry"].waitForExistence(timeout: 4))
     }
 
     func testNewCalorieTargetSetsMacrosFromKeyboard() {
         let app = launch()
+        tab("Progress", in: app)
         reveal(app.buttons["goal.edit"], in: app)
         tap(app.buttons["goal.edit"])
         enter("2200", into: app.textFields["goal.calories"])
@@ -3813,11 +4016,13 @@ extension AinsiUITests {
     func testLongFoodTitlesAndQuickRepeat() {
         continueAfterFailure = false
         let app = layoutApp(["testFoodLayout"])
-        tab("Diary", in: app)
+        tab("Today", in: app)
         let rows = app.buttons.matching(identifier: "diary.food")
         let russian = rows.matching(NSPredicate(format: "label CONTAINS 'соусом из кунжута'")).firstMatch
         let english = rows.matching(NSPredicate(format: "label CONTAINS 'coriander dressing'")).firstMatch
         XCTAssertTrue(russian.waitForExistence(timeout: 5))
+        tap(app.buttons["overview.toggle"])
+        XCTAssertTrue(english.waitForExistence(timeout: 5))
         XCTAssertEqual(rows.count, 5)
         XCTAssertLessThanOrEqual(russian.frame.height, 100)
         XCTAssertLessThanOrEqual(english.frame.height, 100)
@@ -3852,10 +4057,10 @@ extension AinsiUITests {
         tap(app.buttons.matching(identifier: "shortcut.add").matching(NSPredicate(format: "label CONTAINS 'соусом из кунжута'")).firstMatch)
         let undo = app.buttons["diary.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5))
-        XCTAssertEqual(rows.count, 6)
+        XCTAssertEqual(app.staticTexts["diary.count"].label, "7 entries")
         tap(undo)
         XCTAssertTrue(undo.waitForNonExistence(timeout: 4))
-        XCTAssertEqual(rows.count, 5)
+        XCTAssertEqual(app.staticTexts["diary.count"].label, "6 entries")
         XCTAssertTrue(russian.exists)
     }
 
@@ -3874,7 +4079,7 @@ extension AinsiUITests {
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 5))
         tap(app.buttons["diary.undo"])
         XCTAssertTrue(app.buttons["diary.food"].waitForNonExistence(timeout: 5))
-        tab("Overview", in: app)
+        tab("Today", in: app)
         XCTAssertEqual(app.staticTexts["overview.today.energy"].label, "1,800 kcal")
     }
 

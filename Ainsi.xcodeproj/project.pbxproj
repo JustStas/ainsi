@@ -61,6 +61,7 @@
 		F300F92A2B3541EEA8E425BC /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF764ECCFE924DA7863C0F58 /* Settings.swift */; };
 		22317AC5B79744258D14B5AE /* InitialSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96D59794F1C94BD790F88939 /* InitialSetup.swift */; };
 		BACABC6987A73724D1A76F6F /* Overview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836FB8A067978128C6CC4CAC /* Overview.swift */; };
+		26121225AA0A451E985BE911 /* DashboardNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26121225BB0A451E985BE912 /* DashboardNavigation.swift */; };
 		BC1D8B43FF39435FA28A2889 /* BarcodeProductTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83DB0D429A1C481CB47D9A27 /* BarcodeProductTests.swift */; };
 		BD9C1FF4F76F3A4EB0C70FC0 /* Coach.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32C284185DD6767E5C6F53D /* Coach.swift */; };
 		D122A77E03B3010E1C53A6A8 /* PortionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */; };
@@ -157,6 +158,7 @@
 		BF764ECCFE924DA7863C0F58 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		96D59794F1C94BD790F88939 /* InitialSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InitialSetup.swift; sourceTree = "<group>"; };
 		836FB8A067978128C6CC4CAC /* Overview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Overview.swift; sourceTree = "<group>"; };
+		26121225BB0A451E985BE912 /* DashboardNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardNavigation.swift; sourceTree = "<group>"; };
 		83DB0D429A1C481CB47D9A27 /* BarcodeProductTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BarcodeProductTests.swift; sourceTree = "<group>"; };
 		84960BE5E3CD21696DC636EE /* AuthProtocol.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AuthProtocol.swift; sourceTree = "<group>"; };
 		861C72BB7F424E9FBA3103EA /* QualityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QualityTests.swift; sourceTree = "<group>"; };
@@ -307,6 +309,7 @@
 				BF764ECCFE924DA7863C0F58 /* Settings.swift */,
 				96D59794F1C94BD790F88939 /* InitialSetup.swift */,
 				836FB8A067978128C6CC4CAC /* Overview.swift */,
+				26121225BB0A451E985BE912 /* DashboardNavigation.swift */,
 				ACD7AC2D88D8485D57DE355E /* WeightHistory.swift */,
 				0AFF23B1863911A54DE34A2D /* Portions.swift */,
 				FB04A14F12A336144C24A547 /* FoodDraft.swift */,
@@ -535,6 +538,7 @@
 				F300F92A2B3541EEA8E425BC /* Settings.swift in Sources */,
 				22317AC5B79744258D14B5AE /* InitialSetup.swift in Sources */,
 				BACABC6987A73724D1A76F6F /* Overview.swift in Sources */,
+				26121225AA0A451E985BE911 /* DashboardNavigation.swift in Sources */,
 				9273CF955405C7E1D52E649A /* WeightHistory.swift in Sources */,
 				52A5B372EE9C5CC9FC2B97D5 /* Portions.swift in Sources */,
 				2EDDE3E67614DBFC6408A810 /* FoodDraft.swift in Sources */,

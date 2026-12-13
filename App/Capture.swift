@@ -496,7 +496,7 @@ struct Capture: View {
             Button("Stop and switch", role: .destructive) { switchMeal(to: request, allowStopping: true) }
                 .accessibilityIdentifier("scan.confirmSwitch")
         } message: { _ in
-            Text("Your description and photos will stay in Diary as a draft. You’ll need to start the analysis again.")
+            Text("Your description and photos will stay in the food log as a draft. You’ll need to start the analysis again.")
         }
         .task(id: barcodeAttempt) {
             guard let barcode else { return }
@@ -566,7 +566,7 @@ struct Capture: View {
                         checkpoint()
                         if !draftWriteFailed { onClose?() }
                     }
-                    .accessibilityHint("Keep any draft in Diary")
+                    .accessibilityHint("Keep any draft in the food log")
                     .accessibilityIdentifier("scan.close")
                 }
             } else {
@@ -1236,10 +1236,11 @@ struct Capture: View {
                 let datedAction = historical && ready ? "Add to " + shortCaptureDate(loggingDay) : action
                 let saveTitle = qualityRequest == nil ? datedAction :
                     (onAddToSelection == nil ? "Save without analysis" : "Add to selection without analysis") + (historical || moving ? " · " + shortCaptureDate(loggingDay) : "")
-                primaryButton(ready ? "\(saveTitle) · \(Int(total.rounded())) kcal" : action,
-                              enabled: ready) {
+                PrimaryActionButton(title: ready ? "\(saveTitle) · \(Int(total.rounded())) kcal" : action) {
                     saveReview()
-                }.accessibilityIdentifier("food.save")
+                }
+                .disabled(!ready)
+                .accessibilityIdentifier("food.save")
             } else if barcode != nil && !readingLabel {
                 EmptyView()
             } else if task != nil {
@@ -1427,18 +1428,6 @@ struct Capture: View {
             if analysisID == id { AnalysisLive.start(id: id) }
         })
         checkpoint()
-    }
-
-    private func primaryButton(_ title: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.headline).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .foregroundStyle(enabled ? theme.bg : theme.muted)
-                .background(enabled ? theme.positive : theme.ink.opacity(0.08), in: Capsule())
-                .contentShape(Capsule())
-        }.buttonStyle(.plain).disabled(!enabled)
     }
 
     private func finishWrite() {
@@ -1759,11 +1748,11 @@ private extension Capture {
                     } else {
                         Text("Resuming won’t send or log your meal.")
                     }
-                    primaryButton("Resume " + shortCaptureDate(draft.day)) { resume(draft) }
+                    PrimaryActionButton(title: "Resume " + shortCaptureDate(draft.day)) { resume(draft) }
                         .accessibilityIdentifier("scan.resume")
                 } else {
                     Text("This draft couldn’t be opened. Try again or keep it for later.")
-                    primaryButton("Try again", action: checkForDraft)
+                    PrimaryActionButton(title: "Try again", action: checkForDraft)
                 }
                 if embedded {
                     Button("New for " + shortCaptureDate(day), action: startNew)

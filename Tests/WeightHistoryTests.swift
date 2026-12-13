@@ -2,6 +2,53 @@ import XCTest
 @testable import Ainsi
 
 final class WeightHistoryTests: XCTestCase {
+    func testPeriodSelectionKeepsTodayAndComparesOnlyMeasuredWeights() {
+        let weights = ["2025-12-12": 85.0, "2025-12-13": 84, "2026-09-14": 82,
+                       "2026-11-14": 81, "2026-12-04": 80, "2026-12-06": 79, "2026-12-12": 78]
+        let periods: [(WeightHistory.Range, String, Double)] = [
+            (.week, "2026-12-06", -1), (.month, "2026-11-14", -3),
+            (.quarter, "2026-09-14", -4), (.year, "2025-12-13", -6)
+        ]
+        for (range, start, delta) in periods {
+            let history = WeightHistory(weights: weights, through: "2026-12-12", range: range)
+            XCTAssertEqual(history.days.first?.day, start)
+            XCTAssertEqual(history.latest?.day, "2026-12-12")
+            XCTAssertEqual(history.days.last?.average, 78.5)
+            XCTAssertEqual(history.measuredChange?.from, start)
+            XCTAssertEqual(history.measuredChange?.kg, delta)
+        }
+    }
+
+    func testSparseHistoryDoesNotUseAnAverageOrInvalidReadingForTheChange() {
+        var measurements = ["2026-12-05": 70.0, "2026-12-07": 80, "2026-12-12": 900]
+        let single = WeightHistory(weights: measurements, through: "2026-12-12", range: .week)
+        XCTAssertNil(single.measuredChange)
+        XCTAssertEqual(single.latest?.day, "2026-12-07")
+        XCTAssertEqual(single.days.first?.average, 70)
+        measurements["2026-12-10"] = 81.5
+        let sparse = WeightHistory(weights: measurements, through: "2026-12-12", range: .week)
+        XCTAssertEqual(sparse.measuredChange?.from, "2026-12-07")
+        XCTAssertEqual(sparse.measuredChange?.kg, 1.5)
+        XCTAssertEqual(sparse.latest?.day, "2026-12-10")
+    }
+
+    func testWeeklyReviewUsesSevenFinishedDaysAndKeepsFastingDistinctFromMissing() {
+        let week = NutritionWeek(ending: Day.date("2026-04-02"), today: Day.date("2026-04-03")) { date in
+            switch Day.key(date) {
+            case "2026-03-27": DayNutrition(date: date, foods: [Food(kcal: 300, multiplier: 0.5)])
+            case "2026-03-28": DayNutrition(date: date, foods: [Food(kcal: 400)], status: .incomplete)
+            case "2026-03-29": DayNutrition(date: date, foods: [], status: .fasting)
+            case "2026-03-30": DayNutrition(date: date, foods: [Food(kcal: 300), Food(name: "Unknown")])
+            case "2026-04-02": DayNutrition(date: date, foods: [Food(kcal: 200)])
+            default: DayNutrition(date: date, foods: [])
+            }
+        }
+        XCTAssertEqual(week.days.map(\.id), [
+            "2026-03-27", "2026-03-28", "2026-03-29", "2026-03-30", "2026-03-31", "2026-04-01", "2026-04-02"
+        ])
+        XCTAssertEqual(week.reviewCalories, [150, nil, 0, nil, nil, nil, 200])
+    }
+
     func testLongerChartKeepsTheSameRecentAverageAndWeekComparison() {
         let measurements = ["2026-10-02": 82.0, "2026-11-22": 80.0, "2026-11-30": 79.5]
         let short = WeightHistory(weights: measurements, through: "2026-12-02")

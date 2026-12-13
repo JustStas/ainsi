@@ -60,10 +60,21 @@ extension QualityRow {
         }
     }
 
-    var amount: String {
+    var amount: String { amount(inGrams: false) }
+    var scoreAmount: String { amount(inGrams: true) }
+
+    private func amount(inGrams: Bool) -> String {
         guard var number = value else { return "—" }
-        if metric == .produce { number /= 80 }
-        let unit = metric.spec.unit
+        let scale: Double
+        switch metric {
+        case .produce where !inGrams: scale = 1 / 80
+        case .saturated where inGrams:
+            guard let averageEnergy else { return "—" }
+            scale = averageEnergy / 900
+        default: scale = 1
+        }
+        number *= scale
+        let unit = inGrams ? "g" : metric.spec.unit
         let suffix = (unit == "%" ? "" : " ") + (unit == "portions" && number == 1 ? "portion" : unit)
         if number > 0 && number < 0.01 { return (partial ? "> 0" : "<0.01") + suffix }
         let digits = number > 0 && number < 1 ? 2 : 1
@@ -72,7 +83,7 @@ extension QualityRow {
         let text = number.formatted(format)
         let boundary: Double?
         switch metric.spec.guide {
-        case .minimum(let target), .maximum(let target): boundary = metric == .produce ? target / 80 : target
+        case .minimum(let target), .maximum(let target): boundary = target * scale
         case .varies(let lower, let upper): boundary = number < lower ? lower : upper
         default: boundary = nil
         }
@@ -82,9 +93,37 @@ extension QualityRow {
         }
         return (partial ? "≥ " : "") + text + suffix
     }
+
+    func comparison(_ impact: QualityReport.Contribution, scored: Int, daily: Bool) -> String {
+        let threshold: Double
+        let direction: String
+        switch metric.spec.guide {
+        case .minimum(let target): threshold = target; direction = "below"
+        case .maximum(let target): threshold = target; direction = "over"
+        default: return metric.spec.target
+        }
+        // A period mean can be within the target while some individual days
+        // lose points. Don't imply those points were lost on the mean.
+        if partial || daysWithData != scored || (status != .high && status != .low) {
+            let count = impact.affected.count
+            return "\(count) \(count == 1 ? "day" : "days") \(direction) target"
+        }
+        let frequency = daily ? "" : " per day"
+        if metric == .saturated {
+            return "\(amount) of energy vs \(Int(threshold))% target"
+        }
+        return "\(scoreAmount)\(frequency) vs \(Int(threshold)) g target"
+    }
 }
 
 private extension QualityReport.Contribution {
+    var points: Double { max(0, 20 - loss) }
+    var scoreText: String {
+        if points > 0 && points < 0.5 { return "<1" }
+        if points < 20 && points >= 19.5 { return "<20" }
+        return String(Int(points.rounded()))
+    }
+
     func summary(_ metric: QualityMetric) -> String {
         let direction = switch metric.spec.guide {
         case .maximum: "over"
@@ -122,20 +161,94 @@ struct QualityFoodDetails: View {
     }
 }
 
+// The ring, key and list all use the same order. This is independent of
+// the order in which equal point losses are resolved by QualityFocus.
+private struct ScoreMeasure: Identifiable {
+    let metric: QualityMetric
+    let symbol: String
+    let tint: Color
+    var id: QualityMetric { metric }
+
+    static func measures(in theme: Theme) -> [Self] {
+        [
+            Self(metric: .produce, symbol: "leaf.fill", tint: theme.fat),
+            Self(metric: .fibre, symbol: "carrot.fill", tint: theme.fibre),
+            Self(metric: .freeSugar, symbol: "cube.fill", tint: theme.carbs),
+            Self(metric: .saturated, symbol: "drop.fill", tint: theme.protein),
+            Self(metric: .salt, symbol: "circle.grid.3x3.fill", tint: FoodIcon.Role.water.colors(in: theme).ink)
+        ]
+    }
+}
+
+// In particular, scrubbing a year of scores must not recalculate two full
+// years of daily reports. Keep the previous period only for the comparison.
+struct ScorePeriod {
+    struct Request: Equatable {
+        let today: Date
+        let length: Int
+        let mealRevision: UInt64
+        let exceptions: [String: DayLogStatus]?
+        let health: HealthState?
+
+        @concurrent func load(using nutrition: @Sendable (Date) -> DayNutrition) async -> ScorePeriod? {
+            guard !Task.isCancelled else { return nil }
+            let current = ScorePeriod.days(through: today, count: length, using: nutrition)
+            guard !Task.isCancelled else { return nil }
+            let previous = ScorePeriod.days(through: today, count: length, offset: length, using: nutrition)
+            guard !Task.isCancelled else { return nil }
+            return ScorePeriod(days: current, previous: previous)
+        }
+    }
+
+    let days: [DayNutrition]
+    let average: QualityFocus
+    let missing: [QualityFocus.Entry]
+    let change: Int?
+
+    static func days(through today: Date, count: Int, offset: Int = 0,
+                     using nutrition: (Date) -> DayNutrition) -> [DayNutrition] {
+        let calendar = Day.calendar
+        return (offset..<(offset + count)).reversed().compactMap { index in
+            calendar.date(byAdding: .day, value: -index, to: today).map(nutrition)
+        }
+    }
+
+    init(days: [DayNutrition], previous: [DayNutrition]) {
+        self.days = days
+        average = QualityFocus(days: days, selected: nil)
+        missing = average.needingReview
+        if let score = average.visible.average, let previousScore = QualityReport(days: previous).average {
+            change = Int((score - previousScore).rounded())
+        } else {
+            change = nil
+        }
+    }
+
+    func focus(on date: Date?) -> QualityFocus {
+        guard let date, let day = days.first(where: { $0.date == date }) else { return average }
+        return QualityFocus(days: [day], selected: date)
+    }
+}
+
 struct QualityScreen: View {
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.takeFoodCorrection) private var takeCorrection
     @EnvironmentObject private var store: Diary
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var scoreSize = 46
+    @ScaledMetric(relativeTo: .largeTitle) private var scoreSize = 39
+    @ScaledMetric(relativeTo: .largeTitle) private var ringSize = 109
     let today: Date
     let onAdd: () -> Void
     @Binding var selectedDate: Date?
     let onMinimize: MinimizeFoodCorrection?
-    @State private var length = 7
+    @State private var requestedLength = 7
+    @State private var period: ScorePeriod?
+    @State private var previousSelection: Date?
+    @State private var showChart = false
     @State private var showGuide = false
     @State private var editing: MealEdit?
     @State private var detail: Detail?
+    @State private var moreDetail: Detail?
 
     init(today: Date, onAdd: @escaping () -> Void, selectedDate: Binding<Date?> = .constant(nil),
          onMinimize: MinimizeFoodCorrection? = nil) {
@@ -170,46 +283,100 @@ struct QualityScreen: View {
         }
     }
 
-    private func days(in store: Diary) -> [DayNutrition] {
-        (0..<length).reversed().compactMap { offset in
-            guard let date = Day.calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            let key = Day.key(date)
-            return DayNutrition(date: date, foods: store.effectiveFoods(key), status: store.logStatus(key))
+    var body: some View {
+        let request = ScorePeriod.Request(today: today, length: requestedLength, mealRevision: store.mealRevision,
+                                          exceptions: store.cloudState.dayExceptions, health: store.cloudState.health)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                DashboardPeriodPicker(selection: $requestedLength) {
+                    // Add must target today immediately. Keep the visible chart still until the replacement is ready.
+                    if period?.days.count == requestedLength { previousSelection = selectedDate }
+                    selectedDate = nil
+                }
+                .accessibilityIdentifier("quality.period")
+                .padding(.bottom, 2)
+                if let period, period.days.last?.date == today {
+                    let switching = period.days.count != requestedLength
+                    cards(period, focus: period.focus(on: switching ? previousSelection : selectedDate))
+                        .allowsHitTesting(!switching)
+                        .accessibilityHidden(switching)
+                        .animation(nil, value: period.days.count)
+                } else {
+                    ProgressView("Calculating score…").frame(maxWidth: .infinity, minHeight: 180).panel()
+                }
+                Button { showGuide = true } label: {
+                    Label("About diet quality", systemImage: "info.circle")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .foregroundStyle(theme.accent)
+                .accessibilityIdentifier("quality.info")
+            }
+            .buttonStyle(.plain)
+            .padding(.top, MainTabLayout.dashboardTop)
+            .padding(.bottom, MainTabLayout.top)
+        }
+        .scrollIndicators(.hidden, axes: .vertical)
+        .mainTabPage()
+        .task(id: request) {
+            guard let result = await request.load(using: store.nutritionSnapshot),
+                  !Task.isCancelled, request.length == requestedLength else { return }
+            period = result
+            previousSelection = nil
+            if let selectedDate, !result.average.period.points.contains(where: { $0.date == selectedDate }) {
+                self.selectedDate = nil
+            }
+        }
+        .onChange(of: today) { _, _ in selectedDate = nil }
+        .navigationTitle("Score").navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showGuide) { QualityGuide() }
+        .sheet(item: $editing) { edit in
+            edit.editor(onMinimize: onMinimize) { editing = nil }
+        }
+        .sheet(item: $detail) { meals($0) }
+    }
+
+    @ViewBuilder private func cards(_ period: ScorePeriod, focus: QualityFocus) -> some View {
+        scoreCard(period, focus: focus)
+        averagesCard(focus)
+        NavigationLink {
+            moreNutrients(focus)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "list.bullet").frame(width: 24).foregroundStyle(theme.accent)
+                    .accessibilityHidden(true)
+                Text("More nutrients")
+                Spacer()
+                chevron
+            }
+            .font(.headline)
+            .frame(minHeight: 22)
+            .panel()
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("quality.more")
+    }
+
+    private func meals(_ active: Detail) -> some View {
+        QualityMeals(title: active.id, metric: active.metric.map(MealMetric.quality),
+                     missing: active.onlyMissing, affectedOnly: active.affectedOnly,
+                     report: period?.focus(on: selectedDate).visible, onMinimize: onMinimize) { diary in
+            let days = ScorePeriod.days(through: today, count: period?.days.count ?? requestedLength,
+                                        using: diary.nutritionSnapshot)
+            let current = QualityFocus(days: days, selected: selectedDate)
+            if case .affected(let metric) = active { return current.affectedEntries(metric) }
+            return active.onlyMissing ? current.needingReview : current.entries
         }
     }
 
-    var body: some View {
-        let period = days(in: store)
-        let focus = QualityFocus(days: period, selected: selectedDate)
-        let report = focus.visible
+    private func moreNutrients(_ focus: QualityFocus) -> some View {
         let subtitle = focus.selected.map { dateText($0.date) } ?? "Average per day with data"
         let energySubtitle = focus.selected == nil ? "Daily averages and shares of total energy" : subtitle
-        ScrollView {
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: MainTabLayout.gap) {
-                periodControl
-                    .padding(.horizontal, 12)
-                    .mainTabHeader()
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("quality.period")
-                scoreCard(focus, start: period.first?.date ?? today)
-                if let metric = focus.priority, let impact = report.contribution(metric) {
-                    Button { detail = .affected(metric) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(metric.spec.name).font(.headline)
-                                Text(impact.summary(metric)).font(.subheadline).foregroundStyle(theme.muted)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(theme.muted).accessibilityHidden(true)
-                        }.frame(minHeight: 44).padding(16)
-                            .background(theme.panel, in: RoundedRectangle(cornerRadius: 16))
-                    }.buttonStyle(.plain).accessibilityHint("Show days and meals with the largest average point loss")
-                        .accessibilityIdentifier("quality.priority")
-                }
-                section("Daily balance", energySubtitle, QualityMetric.core, focus)
                 if focus.selected == nil {
                     let weekly: [QualityMetric] = [.fish, .oilyFish, .redMeat, .processedMeat, .alcohol, .plants]
-                    let note = weekly.contains { report.row($0).partial }
+                    let note = weekly.contains { focus.visible.row($0).partial }
                         ? "The weekly average covers the full period. Intake on missing days is unknown. Choose a period with complete data to compare."
                         : "Average per week"
                     section("Weekly intake", note, weekly, focus)
@@ -221,125 +388,272 @@ struct QualityScreen: View {
         }
         .scrollIndicators(.hidden, axes: .vertical)
         .mainTabPage()
-        .onChange(of: length) { _, _ in selectedDate = nil }
-        .onChange(of: today) { _, _ in selectedDate = nil }
-        .onChange(of: focus.period.points.map(\.date), initial: true) { _, dates in
-            if let selectedDate, !dates.contains(selectedDate) { self.selectedDate = nil }
-        }
-        .navigationTitle("Diet quality").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            Button { showGuide = true } label: { Image(systemName: "info.circle") }
-                .accessibilityLabel("About diet quality").accessibilityIdentifier("quality.info")
-        }
-        .sheet(isPresented: $showGuide) { QualityGuide() }
-        .sheet(item: $editing) { edit in
-            edit.editor(onMinimize: onMinimize) { editing = nil }
-        }
-        .sheet(item: $detail) { active in
-            QualityMeals(title: active.id, metric: active.metric.map(MealMetric.quality),
-                         missing: active.onlyMissing, affectedOnly: active.affectedOnly,
-                         onMinimize: onMinimize) { diary in
-                let current = QualityFocus(days: days(in: diary), selected: selectedDate)
-                if case .affected(let metric) = active { return current.affectedEntries(metric) }
-                return active.onlyMissing ? current.needingReview : current.entries
-            }
-        }
-    }
-
-    @ViewBuilder private var periodControl: some View {
-        if typeSize.isAccessibilitySize {
-            periodPicker.pickerStyle(.menu).frame(minHeight: 44)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                periodPicker.pickerStyle(.segmented).frame(minWidth: 310)
-                periodPicker.pickerStyle(.menu).frame(minHeight: 44)
-            }
-        }
-    }
-
-    private var periodPicker: some View {
-        Picker("Review period", selection: $length) {
-            ForEach([7, 14, 28, 84], id: \.self) { n in
-                Text(n == 84 ? "12 weeks" : "\(n) days").tag(n)
-            }
-        }
+        .navigationTitle("More nutrients").navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $moreDetail) { meals($0) }
     }
 
     private func dateText(_ date: Date) -> String { date.formatted(.dateTime.day().month(.abbreviated).locale(journalLocale)) }
 
-    private func scoreCard(_ focus: QualityFocus, start: Date) -> some View {
-        let report = focus.period
+    private var chevron: some View {
+        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+            .foregroundStyle(theme.muted.opacity(0.85)).accessibilityHidden(true)
+    }
+
+    private func scoreCard(_ period: ScorePeriod, focus: QualityFocus) -> some View {
+        let report = period.average.period
         let selected = focus.selected
-        let missing = focus.needingReview
-        let currentDay = selected.map { Day.calendar.isDate($0.date, inSameDayAs: today) } ??
-            (report.points.count == 1 && report.points.first?.date == today)
-        let range = selected.map { dateText($0.date) } ?? "\(dateText(start)) – \(dateText(today))"
-        let coverage = "\(report.points.count) of \(length) days scored"
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(currentDay ? "Today so far" : selected == nil ? "Ainsi score" : "Daily score")
-                .font(.headline).foregroundStyle(theme.lime)
-            VStack(alignment: .leading, spacing: 8) {
-                CardPair(spacing: 3) {
-                    Text(range).font(.subheadline)
-                } trailing: {
-                    if selected == nil { Text(coverage).font(.caption) }
-                }
-                if let score = focus.visible.displayScore {
-                    let layout = typeSize.isAccessibilitySize ?
-                        AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) :
-                        AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
-                    layout {
-                        Text(score)
-                            .font(.system(size: scoreSize, weight: .semibold, design: .rounded)).monospacedDigit()
-                        Text("/ 100").font(.title3).opacity(0.9)
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("quality.score")
-            if focus.visible.score == nil {
-                Text("No score yet").font(.title2.bold())
+        let missing = selected == nil ? period.missing : focus.needingReview
+        let start = period.days.first?.date ?? today
+        let priorityMetric = focus.priority
+        return VStack(alignment: .leading, spacing: 0) {
+            if report.points.isEmpty {
+                headline(period, focus: focus)
+                Text("No score yet").font(.title3.bold())
                 if focus.visible.recorded == 0 {
                     Button("Add a meal", action: onAdd)
-                        .font(.headline).frame(minHeight: 44).accessibilityIdentifier("quality.add")
+                        .font(.headline).frame(minHeight: 44).foregroundStyle(theme.positive)
+                        .accessibilityIdentifier("quality.add")
                 } else if missing.isEmpty {
                     Text(focus.entries.contains { !$0.editable && !$0.missing.isEmpty }
                          ? "Some imported meals are missing nutrients. Check their source in Apple Health."
                          : "A score needs a day with calories and all five measures.")
-                        .font(.subheadline)
+                        .font(.subheadline).foregroundStyle(theme.muted).padding(.top, 5)
                 }
-            }
-            if !report.points.isEmpty {
-                chart(report, start: start, selected: selected?.date)
-                HStack { Text(dateText(start)); Spacer(); Text("Today") }.font(.caption)
-            }
-            if selected != nil {
-                CardPair(spacing: 0) {
-                    Button("Show average") { selectedDate = nil }
-                        .frame(minHeight: 44).accessibilityIdentifier("quality.average")
-                } trailing: {
-                    if !focus.entries.isEmpty {
+            } else {
+                Button {
+                    showChart.toggle()
+                    if !showChart { selectedDate = nil }
+                } label: {
+                    headline(period, focus: focus)
+                }
+                .accessibilityHint(showChart ? "Hide daily scores and return to the average" : "Show daily scores")
+                .accessibilityIdentifier("quality.score")
+                if showChart {
+                    chart(report, start: start, selected: selected?.date)
+                    HStack { Text(dateText(start)); Spacer(); Text("Today") }.font(.caption).foregroundStyle(theme.muted)
+                    if let selected, Day.calendar.isDate(selected.date, inSameDayAs: today) {
+                        Text("Today so far").font(.subheadline.weight(.semibold)).padding(.top, 6)
+                    }
+                    CardPair(spacing: 0) {
+                        if selected != nil {
+                            Button("Show average") { selectedDate = nil }
+                                .frame(minHeight: 44).accessibilityIdentifier("quality.average")
+                        }
+                    } trailing: {
                         Button("View meals") { detail = .meals }
                             .frame(minHeight: 44).accessibilityIdentifier("quality.meals")
-                    }
-                }.font(.subheadline.bold()).foregroundStyle(theme.lime)
+                    }.font(.subheadline.bold()).foregroundStyle(theme.accent)
+                }
+                if let metric = priorityMetric, let impact = focus.visible.contribution(metric),
+                   let measure = ScoreMeasure.measures(in: theme).first(where: { $0.metric == metric }) {
+                    Divider()
+                    priority(measure, row: focus.visible.row(metric), impact: impact, focus: focus)
+                        .padding(.top, 16)
+                }
             }
             if !missing.isEmpty {
-                Text("Review a meal to enter missing values or choose Fill missing nutrients.").font(.subheadline)
+                Text("Review a meal to enter missing values or choose Fill missing nutrients.")
+                    .font(.subheadline).foregroundStyle(theme.muted).padding(.top, 12)
                 Button(missing.count == 1 ? "Review 1 meal" : "Review \(missing.count) meals") {
                     if missing.count == 1, let entry = missing.first {
                         editing = MealEdit(entry, taking: takeCorrection)
                     } else { detail = .missing }
                 }
-                .font(.headline).foregroundStyle(theme.lime).frame(minHeight: 44)
+                .font(.headline).foregroundStyle(theme.positive).frame(minHeight: 44)
                 .accessibilityIdentifier("quality.review")
             }
+            if report.points.isEmpty, !focus.entries.isEmpty {
+                Button("View meals") { detail = .meals }
+                    .font(.subheadline.bold()).foregroundStyle(theme.accent)
+                    .frame(minHeight: 44).accessibilityIdentifier("quality.meals")
+            }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(theme.heroInk).padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: theme.qualityGradient, startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: Theme.panelShape)
-        .overlay { Theme.panelShape.strokeBorder(theme.cardOutline).allowsHitTesting(false) }
+        .padding(.top, -18)
+        .padding(.bottom, priorityMetric == nil && report.score != nil && missing.isEmpty ? -18 : 0)
+        .panel()
+    }
+
+    private func headline(_ period: ScorePeriod, focus: QualityFocus) -> some View {
+        let report = focus.visible
+        let layout = typeSize > .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 18))
+        return layout {
+            scoreRing(report)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("Diet quality").font(.title2.bold())
+                    if !period.average.period.points.isEmpty {
+                        Image(systemName: showChart ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold)).foregroundStyle(theme.muted)
+                            .accessibilityHidden(true)
+                    }
+                }
+                if let selected = focus.selected {
+                    Text(dateText(selected.date)).foregroundStyle(theme.muted)
+                } else {
+                    Text("\(report.points.count) of \(report.window) days scored").foregroundStyle(theme.muted)
+                    if let change = period.change { comparison(change, length: report.window) }
+                }
+            }
+            .font(.subheadline)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 15)
+        .contentShape(Rectangle())
+    }
+
+    private func comparison(_ change: Int, length: Int) -> some View {
+        let reference = switch length {
+        case 7: "last week"
+        case 28: "prior 4 weeks"
+        case 90: "prior 3 months"
+        default: "last year"
+        }
+        let delta = change > 0 ? "+\(change)" : "\(change)"
+        return HStack(spacing: 5) {
+            Image(systemName: change > 0 ? "arrow.up.right" : change < 0 ? "arrow.down.right" : "arrow.right")
+                .font(.footnote.bold()).accessibilityHidden(true)
+            Text("\(delta) vs \(reference)")
+                .font(.subheadline.weight(.semibold))
+        }.foregroundStyle(change > 0 ? theme.positive : change < 0 ? theme.warning : theme.muted)
+    }
+
+    private func scoreRing(_ report: QualityReport) -> some View {
+        let measures = ScoreMeasure.measures(in: theme)
+        let style = StrokeStyle(lineWidth: ringSize * 0.096, lineCap: .round)
+        return ZStack {
+            ForEach(Array(measures.enumerated()), id: \.element.id) { index, measure in
+                let points = report.contribution(measure.metric)?.points ?? 0
+                ZStack {
+                    Circle().trim(from: 0, to: 55.6 / 360).stroke(measure.tint.opacity(theme.heroAppearance == .dark ? 0.2 : 0.16), style: style)
+                    if points > 0 {
+                        Circle().trim(from: 0, to: (55.6 / 360) * points / 20).stroke(measure.tint, style: style)
+                    }
+                }
+                .rotationEffect(.degrees(-81.8 + Double(index) * 72))
+            }
+            .padding(style.lineWidth / 2)
+            .accessibilityHidden(true)
+            VStack(spacing: -4) {
+                Text(report.displayScore ?? "—")
+                    .font(.system(size: scoreSize, weight: .bold, design: .rounded))
+                Text("out of 100").font(.caption.weight(.medium)).foregroundStyle(theme.muted)
+            }
+            .lineLimit(1).minimumScaleFactor(0.55)
+            .frame(width: ringSize * 0.73)
+        }
+        .frame(width: ringSize, height: ringSize)
+        .padding(.horizontal, 6.5)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func priority(_ measure: ScoreMeasure, row: QualityRow,
+                          impact: QualityReport.Contribution, focus: QualityFocus) -> some View {
+        let loss = impact.loss < 0.5 ? "<1" : String(Int(impact.loss.rounded()))
+        let subtitle = row.comparison(impact, scored: focus.visible.points.count, daily: focus.selected != nil)
+        return Button { detail = .affected(row.metric) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: measure.symbol).font(.title3.weight(.medium))
+                    .foregroundStyle(measure.tint)
+                    .frame(width: 40, height: 40)
+                    .background(measure.tint.opacity(theme.heroAppearance == .dark ? 0.13 : 0.105),
+                                in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    CardPair(spacing: 2) {
+                        Text(row.metric.spec.name).font(.headline)
+                    } trailing: {
+                        Text("−\(loss) pts").font(.system(.headline, design: .rounded))
+                            .foregroundStyle(measure.tint)
+                    }
+                    Text(subtitle).font(.subheadline).foregroundStyle(theme.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                chevron
+            }
+            .frame(minHeight: 44)
+            .multilineTextAlignment(.leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint("Show days and meals with the largest average point loss")
+        .accessibilityIdentifier("quality.priority")
+    }
+
+    private func averagesCard(_ focus: QualityFocus) -> some View {
+        let title = focus.selected.map { dateText($0.date) } ?? "Daily averages"
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.title3.bold())
+                Spacer(minLength: 6)
+                if !typeSize.isAccessibilitySize {
+                    Text("Points").font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
+                        .frame(width: 72).padding(.trailing, 18)
+                }
+            }
+            .padding(.bottom, 6)
+            ForEach(ScoreMeasure.measures(in: theme)) { measure in
+                let row = focus.visible.row(measure.metric)
+                let contribution = focus.visible.contribution(measure.metric)
+                Button { detail = .metric(measure.metric) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: measure.symbol).font(.callout.weight(.medium))
+                            .foregroundStyle(measure.tint).frame(width: 22).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 5) {
+                            CardPair(spacing: 2) {
+                                Text(measure.metric.spec.name).font(.callout.weight(.medium))
+                            } trailing: {
+                                Text(row.scoreAmount).font(.system(.subheadline, design: .rounded, weight: .medium))
+                                    .foregroundStyle(theme.muted)
+                            }
+                            Capsule().fill(theme.ink.opacity(0.085))
+                                .overlay(alignment: .leading) {
+                                    if let contribution, contribution.points > 0 {
+                                        GeometryReader { proxy in
+                                            Capsule().fill(measure.tint)
+                                                .frame(width: proxy.size.width * contribution.points / 20)
+                                        }
+                                    }
+                                }
+                                .frame(height: 4)
+                                .accessibilityHidden(true)
+                            if row.partial || (row.value != nil && row.daysWithData != focus.visible.points.count) {
+                                Text(row.coverage(in: focus.visible.window))
+                                    .font(.caption).foregroundStyle(theme.muted)
+                            }
+                            if row.isEstimatedZero {
+                                Text("Includes a zero from food analysis").font(.caption).foregroundStyle(theme.muted)
+                            }
+                            if typeSize.isAccessibilitySize { points(contribution) }
+                        }
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if !typeSize.isAccessibilitySize {
+                            points(contribution).frame(width: 72)
+                        }
+                        chevron
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityHint("Show meals and sources")
+                .accessibilityIdentifier("quality." + row.metric.rawValue)
+            }
+        }
+        .padding(.bottom, -6)
+        .panel()
+    }
+
+    private func points(_ impact: QualityReport.Contribution?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(impact?.scoreText ?? "—").font(.system(.headline, design: .rounded))
+            Text("/20").font(.system(.subheadline, design: .rounded, weight: .medium)).foregroundStyle(theme.muted)
+        }
+        .lineLimit(1).minimumScaleFactor(0.75)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(impact.map { "\($0.scoreText) out of 20 points" } ?? "No score")
     }
 
     private func chart(_ report: QualityReport, start: Date, selected: Date?) -> some View {
@@ -353,7 +667,7 @@ struct QualityScreen: View {
                          series: .value("Run", point.segment))
                     .foregroundStyle(theme.lime).lineStyle(StrokeStyle(lineWidth: 2.5))
                 PointMark(x: .value("Day", point.date), y: .value("Score", point.score))
-                    .foregroundStyle(theme.lime).symbolSize(length > 28 ? 8 : 30)
+                    .foregroundStyle(theme.lime).symbolSize(report.window > 28 ? 8 : 30)
             }
             if let selectedPoint {
                 RuleMark(x: .value("Day", selectedPoint.date)).foregroundStyle(theme.heroInk.opacity(0.65))
@@ -407,7 +721,7 @@ struct QualityScreen: View {
                 let statusColor = row.colour(in: theme)
                 Divider()
                 Button {
-                    detail = .metric(metric)
+                    moreDetail = .metric(metric)
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         CardPair(spacing: 4) {
@@ -432,10 +746,6 @@ struct QualityScreen: View {
                         }
                         if row.isEstimatedZero {
                             Text("Includes a zero from food analysis").font(.caption).foregroundStyle(theme.muted)
-                        }
-                        if let impact = focus.visible.contribution(metric) {
-                            Text(impact.loss > 0 ? impact.summary(metric) : "20 / 20 points")
-                                .font(.footnote.weight(.medium)).foregroundStyle(theme.accent)
                         }
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).id(metric)
@@ -522,6 +832,7 @@ struct QualityMeals: View {
     let metric: MealMetric?
     let missing: Bool
     var affectedOnly = false
+    var report: QualityReport? = nil
     let onMinimize: MinimizeFoodCorrection?
     let entries: (Diary) -> [QualityFocus.Entry]
     @State private var editing: MealEdit?
@@ -532,6 +843,24 @@ struct QualityMeals: View {
         NavigationStack {
             List {
                 if let metric {
+                    if case .quality(let quality) = metric, let report, QualityMetric.core.contains(quality) {
+                        let row = report.row(quality)
+                        VStack(alignment: .leading, spacing: 6) {
+                            CardPair {
+                                Text(row.amount).font(.headline)
+                            } trailing: {
+                                Text(row.status.rawValue).font(.subheadline.bold()).foregroundStyle(row.colour(in: theme))
+                            }
+                            Text(quality.spec.target).font(.subheadline)
+                            if report.window > 1 {
+                                Text(row.coverage(in: report.window)).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            if let impact = report.contribution(quality) {
+                                Text(impact.loss > 0 ? impact.summary(quality) : "20 / 20 points")
+                                    .font(.footnote.weight(.medium)).foregroundStyle(theme.accent)
+                            }
+                        }
+                    }
                     contributions(metric, entries: current)
                 } else if current.isEmpty {
                     Text(missing ? "All meals reviewed" : "No meals in this period")
@@ -539,6 +868,7 @@ struct QualityMeals: View {
                     ForEach(current) { entry in meal(entry) }
                 }
             }
+            .accessibilityIdentifier("quality.meals.list")
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .sheet(item: $editing, onDismiss: {
@@ -626,13 +956,15 @@ private struct QualityGuide: View {
                 Section("Ainsi score") {
                     Text("Ainsi’s score uses five daily recommendations for adults. It has no clinical validation.")
                     Text("Fruit and veg and fibre each earn up to 20 points in proportion to the target. Salt, free sugars and saturated fat each earn 20 up to the limit, then fall evenly to zero at twice the limit.")
-                    Text("The period score averages the daily scores. Points lost are averaged over those same scored days. Tap the largest loss to see the days and meals involved.")
+                    Text("The period score averages the daily scores. Points lost are averaged over those same scored days. The change compares this score with the preceding period of the same length.")
+                    Text("Tap the ring to choose a day on the chart. Tap the largest loss to see the days and meals involved.")
                 }
                 Section("Reading the numbers") {
                     Text("Unlogged, incomplete and fasting days are excluded. Missing or partial measures leave a gap. Each daily average uses days with data for that measure. Weekly totals are divided by the number of weeks shown.")
                     Text("Label values take priority. Only omitted items in the food group and nutrient analysis count as zero. Missing fibre stays unknown. Invalid values stay unknown until corrected. Partial amounts (≥) can occur with older meals or Apple Health imports.")
                     Text("Free sugars include added sugars, honey, syrups and juice. Whole fruit and the sugars naturally in milk are excluded. Salt is calculated from sodium.")
-                    Text("One portion is 80 g of fruit or vegetables, or 30 g dried. Pulses and juice each count for up to one portion a day. Oily fish counts towards total fish. Processed red meat also counts towards red meat.")
+                    Text("Fruit and veg are shown in equivalent grams. One portion is 80 g of fruit or vegetables, or 30 g dried. Pulses and juice each count for up to one portion a day. Saturated fat is shown in grams and scored as a share of energy.")
+                    Text("Oily fish counts towards total fish. Processed red meat also counts towards red meat.")
                 }
                 Section("Adult references") {
                     Text("Iron is 14.8 mg for women aged 19–49 and 8.7 mg for men and women aged 50+. Magnesium is 270 mg for women and 300 mg for men. Vitamin D from sunlight isn’t included.")

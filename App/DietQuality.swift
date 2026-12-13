@@ -60,6 +60,9 @@ struct QualityRow: Identifiable {
     let value: Double?
     let estimated, partial: Bool
     var daysWithData = 0
+    // Allows the summary to express saturated fat in grams without changing
+    // the share used for scoring or including days without a reading.
+    var averageEnergy: Double?
     var id: QualityMetric { metric }
     var isEstimatedZero: Bool { value == 0 && estimated }
 
@@ -124,7 +127,7 @@ struct QualityReport {
         return Contribution(loss: loss / Double(points.count), affected: affected)
     }
 
-    private var average: Double? {
+    var average: Double? {
         points.isEmpty ? nil : points.reduce(0) { $0 + $1.score } / Double(points.count)
     }
     var score: Int? { average.map { Int($0.rounded()) } }
@@ -161,10 +164,13 @@ struct QualityReport {
             var partial = readings.contains { $0.value != nil && $0.partial } ||
                 (metric.weekly && (values.count < readings.count || eligible.count < max(7, count)))
             var result: Double?
+            var averageEnergy: Double?
             if !values.isEmpty {
                 if metric == .plants {
-                    // Average distinct plants in successive seven-day blocks.
-                    let sets = stride(from: 0, to: count, by: 7).map { start in
+                    // Keep whole-week reports unchanged. For 3M and 1Y use
+                    // rolling weeks so the final 6 or 1 days aren't a full week.
+                    let step = count.isMultiple(of: 7) ? 7 : 1
+                    let sets = stride(from: 0, through: max(0, count - 7), by: step).map { start in
                         Set(days[start..<min(start + 7, count)].filter { $0.status == .recorded }
                             .flatMap(\.foods).flatMap { $0.plantFoods ?? [] })
                     }
@@ -177,6 +183,7 @@ struct QualityReport {
                     let energy = energies.reduce(0,+)
                     // Pair each percentage with the calories from that same day.
                     if energy > 0 {
+                        if metric == .saturated { averageEnergy = energy / Double(values.count) }
                         result = zip(values, energies).reduce(0) { $0 + $1.0 * $1.1 } / energy
                     }
                 } else {
@@ -186,7 +193,8 @@ struct QualityReport {
             if result == nil { partial = false }
             let estimated = readings.contains { $0.value != nil && $0.estimated }
             return (metric, QualityRow(metric: metric, value: result,
-                                       estimated: estimated, partial: partial, daysWithData: values.count))
+                                       estimated: estimated, partial: partial, daysWithData: values.count,
+                                       averageEnergy: averageEnergy))
         })
     }
 

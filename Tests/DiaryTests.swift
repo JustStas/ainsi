@@ -151,6 +151,8 @@ final class DiaryStripTests: XCTestCase {
         let restored = Diary(url: url)
         XCTAssertEqual(restored.journalEntries(day: day, foods: restored.foods(day)),
                        [.food(first), .food(second), .water(glass), .food(last)])
+        XCTAssertNil(restored.loggingTime(for: first))
+        XCTAssertEqual(restored.loggingTime(for: second), Date(timeIntervalSince1970: 100))
         XCTAssertEqual(restored.hydration(day: day).water, 250)
         XCTAssertEqual(restored.dailyCalories[day], 610)
     }

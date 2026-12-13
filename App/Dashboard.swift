@@ -5,6 +5,10 @@ enum MainTabLayout {
     static let margin: CGFloat = 16
     static let top: CGFloat = 12
     static let gap: CGFloat = 16
+    static var dashboardTop: CGFloat {
+        if #available(iOS 26, *) { return 0 }
+        return top
+    }
 }
 
 // Match the period picker to the date strip at every text size.
@@ -39,16 +43,44 @@ private struct PanelStyle: ViewModifier {
     }
 }
 
-private struct ProminentAction: ViewModifier {
+struct PrimaryActionButton: View {
+    @Environment(\.ainsiTheme) private var theme
+    @Environment(\.isEnabled) private var enabled
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.headline).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .foregroundStyle(enabled ? theme.bg : theme.muted)
+                .background(enabled ? theme.positive : theme.ink.opacity(0.08), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ProminentAction: ViewModifier {
+    enum Palette { case hero, positive }
+
     @Environment(\.isEnabled) private var enabled
     @Environment(\.ainsiTheme) private var theme
+    var palette: Palette = .hero
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.buttonStyle(.glassProminent).tint(theme.hero).foregroundStyle(enabled ? theme.heroInk : theme.muted)
-        } else {
-            content.buttonStyle(.borderedProminent).tint(theme.hero).foregroundStyle(enabled ? theme.heroInk : theme.muted)
+        let ink = palette == .positive ? theme.bg : theme.heroInk
+        Group {
+            if #available(iOS 26.0, *) {
+                content.buttonStyle(.glassProminent)
+            } else {
+                content.buttonStyle(.borderedProminent)
+            }
         }
+        .tint(palette == .positive ? theme.positive : theme.hero)
+        .foregroundStyle(enabled ? ink : theme.muted)
     }
 }
 
@@ -359,6 +391,44 @@ struct QuantityEditingArea: UIViewRepresentable {
                 diary.applyHealthSnapshot([sample], at: .now)
                 diary.toggleFavourite(Food(name: "Apple", kcal: 80))
             }
+            if UserDefaults.standard.bool(forKey: "testDashboard"), !FileManager.default.fileExists(atPath: url.path) {
+                let day = Day.key(.now)
+                for n in (1...35).reversed() {
+                    let key = Day.key(Day.calendar.date(byAdding: .day, value: -n, to: .now)!)
+                    if n % 5 != 2 {
+                        diary.setWeight(78.4 + Double(n) * 0.05 + sin(Double(n) * 3.7) * 0.3, day: key)
+                    }
+                    if n % 9 != 4 {
+                        diary.save([Food(name: "Test meals", kcal: 2100 + Double(n % 4 - 2) * 140,
+                                         fiber: 22 + Double(n % 6), quality: [
+                                            "fruitVegG": 350, "legumesG": 30, "juiceMl": 0,
+                                            "freeSugarsG": Double(n < 7 ? 44 : 52), "sodiumMg": 2400, "saturatedFatG": 24
+                                         ])], day: key)
+                    }
+                }
+                _ = diary.setSettings(CoachSettings(goal: .lose, rate: 0.3, baseline: 2200, goalWeight: 75,
+                                                     macroTargets: MacroTargets(protein: 130, fat: 80, carbs: 240, fiber: 30)), today: day)
+                diary.save([Food(name: "Avocado toast", portion: "2 slices", kcal: 348, protein: 12, fat: 20, carbs: 30, fiber: 7,
+                                 servingCount: 1, gramsPerServing: 156, quality: ["fruitVegG": 80, "saturatedFatG": 3, "sodiumMg": 460], icon: "avocado"),
+                            Food(name: "Americano", portion: "1 cup", kcal: 3, protein: 0, fat: 0, carbs: 0, fiber: 0,
+                                 servingCount: 1, millilitresPerServing: 200, quality: ["fluidsMl": 200], icon: "americano")], day: day)
+                _ = diary.saveWater(ml: 400, day: day)
+                diary.save([Food(name: "Greek yogurt", portion: "0% fat", kcal: 128, protein: 22, fat: 0, carbs: 10, fiber: 0,
+                                 servingCount: 1, gramsPerServing: 200, quality: ["sodiumMg": 90], icon: "greek_yogurt"),
+                            Food(name: "Banana", portion: "1 medium", kcal: 105, protein: 1, fat: 0, carbs: 27, fiber: 3,
+                                 servingCount: 1, gramsPerServing: 118, quality: ["fruitVegG": 118]),
+                            Food(name: "Chicken poke", portion: "1 bowl", kcal: 563, protein: 48, fat: 10, carbs: 69, fiber: 5,
+                                 servingCount: 1, gramsPerServing: 420, quality: ["fruitVegG": 140, "legumesG": 40,
+                                                                                   "freeSugarsG": 8, "saturatedFatG": 3, "sodiumMg": 900], icon: "poke_bowl")], day: day)
+                _ = diary.saveWater(ml: 350, day: day)
+                diary.save([Food(name: "Oat latte", portion: "1 cup", kcal: 124, protein: 4, fat: 3, carbs: 17, fiber: 2,
+                                 servingCount: 1, millilitresPerServing: 300, quality: ["fluidsMl": 300, "freeSugarsG": 13, "saturatedFatG": 1], icon: "latte"),
+                            Food(name: "Walnuts", portion: "1 handful", kcal: 193, protein: 5, fat: 19, carbs: 4, fiber: 2,
+                                 servingCount: 1, gramsPerServing: 30, quality: ["saturatedFatG": 2])], day: day)
+                for food in diary.foods(day) where ["Americano", "Greek yogurt"].contains(food.name) {
+                    diary.toggleFavourite(food)
+                }
+            }
             if UserDefaults.standard.bool(forKey: "testQuality"), !FileManager.default.fileExists(atPath: url.path) {
                 for offset in 0..<14 {
                     let date = Day.calendar.date(byAdding: .day, value: -offset, to: Date())!
@@ -565,9 +635,9 @@ struct Home: View {
     @EnvironmentObject private var health: HealthService
     @Binding var themeSelection: ThemeSelection
     @State private var addPinned = false
-    @State private var returnTab = HomeTab.overview
+    @State private var returnTab = HomeTab.today
     @State private var mealRequest: CaptureMealRequest?
-    @State private var tab = HomeTab.overview
+    @State private var tab = HomeTab.today
     @State private var today = Day.calendar.startOfDay(for: Date())
     @State private var date = Day.calendar.startOfDay(for: Date())
     @State private var screen: Sheet?
@@ -624,10 +694,6 @@ struct Home: View {
             .padding(.horizontal).padding(.vertical, 6).frame(minHeight: 44)
             .background(.regularMaterial).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("correction.resume")
-    }
-
-    private enum HomeTab: Hashable {
-        case overview, diary, quality, add
     }
 
     private enum Sheet: Identifiable {
@@ -724,7 +790,7 @@ struct Home: View {
             switch sheet {
             case .water(let day):
                 WaterSheet(day: day, onLoggedDay: { logged in
-                    if tab == .diary || tab == .overview { date = Day.date(logged) }
+                    if tab == .today { date = Day.date(logged) }
                 })
             case .health:
                 HealthScreen()
@@ -734,7 +800,7 @@ struct Home: View {
                 Capture(day: day, manual: true, editing: food, resumedWork: work, onMinimize: { editor in
                     minimizeCorrection(food, day, editor)
                     screen = nil
-                }, onLoggedDay: { date = Day.date($0); tab = .diary })
+                }, onLoggedDay: { date = Day.date($0); tab = .today })
             case .repeatFood(let food, let day):
                 Capture(day: day, manual: false, reusing: food, onLoggedDay: { date = Day.date($0) })
             case .settings:
@@ -786,9 +852,17 @@ struct Home: View {
         dayLogReview = nil
         if response == .open {
             date = Day.date(review.day)
-            tab = .diary
+            tab = .today
         } else if response != .later {
             store.resolveDayLogReview(review, with: response, at: dayLogReviewDate)
+        }
+    }
+
+    private var addDate: Date {
+        switch tab {
+        case .today, .add: date
+        case .progress: today
+        case .score: qualityDate ?? today
         }
     }
 
@@ -803,13 +877,17 @@ struct Home: View {
             .accessibilityHidden(expanded)
             .overlay {
                 AddFan(expanded: expanded, onFood: {
-                    if id == .quality { date = qualityDate ?? today }
+                    date = addDate
                     startMeal()
                 }, onWater: {
                     showingAdd = false
-                    screen = .water(Day.key(id == .quality ? (qualityDate ?? today) : date))
+                    screen = .water(Day.key(addDate))
                 }, onCancel: { showingAdd = false })
             }
+    }
+
+    private var reviewBadge: Int {
+        store.weeklyPlan?.isReviewDue(on: Day.key(today)) == true ? 1 : 0
     }
 
     @ViewBuilder
@@ -820,15 +898,20 @@ struct Home: View {
             modernTabs
         } else {
             TabView(selection: tabSelection) {
-                page(overviewPage, for: .overview)
-                    .tabItem { Label("Overview", systemImage: "chart.bar.xaxis").accessibilityIdentifier("tab.overview") }
-                    .tag(HomeTab.overview)
-                page(diaryPage, for: .diary)
-                    .tabItem { Label("Diary", systemImage: "book").accessibilityIdentifier("tab.diary") }
-                    .tag(HomeTab.diary)
-                page(qualityPage, for: .quality)
-                    .tabItem { Label("Quality", systemImage: "leaf").accessibilityIdentifier("tab.quality") }
-                    .tag(HomeTab.quality)
+                page(diaryPage, for: .today)
+                    .tabItem { Label("Today", systemImage: "book").accessibilityIdentifier("tab.today") }
+                    .tag(HomeTab.today)
+                page(progressPage, for: .progress)
+                    .tabItem {
+                        Label("Progress", systemImage: "chart.xyaxis.line")
+                            .accessibilityIdentifier("tab.progress")
+                            .accessibilityValue(reviewBadge > 0 ? "Weekly review due" : "")
+                    }
+                    .tag(HomeTab.progress)
+                    .badge(reviewBadge)
+                page(qualityPage, for: .score)
+                    .tabItem { Label("Score", systemImage: "leaf").accessibilityIdentifier("tab.score") }
+                    .tag(HomeTab.score)
                 page(addPage, for: .add)
                     .tabItem { Label(addTitle, systemImage: addSymbol).accessibilityIdentifier("tab.add") }
                     .tag(HomeTab.add)
@@ -839,12 +922,14 @@ struct Home: View {
     @available(iOS 18.0, *)
     private var modernTabs: some View {
         TabView(selection: tabSelection) {
-            Tab("Overview", systemImage: "chart.bar.xaxis", value: HomeTab.overview) { page(overviewPage, for: .overview) }
-                .accessibilityIdentifier("tab.overview")
-            Tab("Diary", systemImage: "book", value: HomeTab.diary) { page(diaryPage, for: .diary) }
-                .accessibilityIdentifier("tab.diary")
-            Tab("Quality", systemImage: "leaf", value: HomeTab.quality) { page(qualityPage, for: .quality) }
-                .accessibilityIdentifier("tab.quality")
+            Tab("Today", systemImage: "book", value: HomeTab.today) { page(diaryPage, for: .today) }
+                .accessibilityIdentifier("tab.today")
+            Tab("Progress", systemImage: "chart.xyaxis.line", value: HomeTab.progress) { page(progressPage, for: .progress) }
+                .accessibilityIdentifier("tab.progress")
+                .badge(reviewBadge)
+                .accessibilityValue("Weekly review due", isEnabled: reviewBadge > 0)
+            Tab("Score", systemImage: "leaf", value: HomeTab.score) { page(qualityPage, for: .score) }
+                .accessibilityIdentifier("tab.score")
             Tab(addTitle, systemImage: addSymbol, value: HomeTab.add, role: addTabRole) { page(addPage, for: .add) }
                 .accessibilityIdentifier("tab.add")
         }
@@ -856,11 +941,21 @@ struct Home: View {
         return nil
     }
 
-    private var overviewPage: some View {
+    private var tabSelection: Binding<HomeTab> {
+        Binding(get: { tab }, set: { selection in
+            if selection == .add {
+                showingAdd.toggle()
+            } else {
+                showingAdd = false
+                tab = selection
+            }
+        })
+    }
+
+    private var progressPage: some View {
         NavigationStack {
-            OverviewScreen(today: today, selectedDate: $date,
-                           onAdd: startMeal, onMinimize: minimizeCorrection)
-                .navigationTitle("Overview")
+            ProgressScreen(today: Day.key(today))
+                .navigationTitle("Progress")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(theme.bg, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
@@ -873,8 +968,8 @@ struct Home: View {
             DiaryScreen(date: $date, today: today,
                         onEdit: editFood,
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) },
-                        onOpenDraft: openMeal)
-                .navigationTitle("Diary")
+                        onOpenDraft: openMeal, onAdd: startMeal, onMinimize: minimizeCorrection)
+                .navigationTitle("Today")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(theme.bg, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
@@ -896,19 +991,8 @@ struct Home: View {
 
     private var addPage: some View {
         Capture(day: Day.key(date), manual: false, embedded: true, mealRequest: mealRequest,
-                onMinimize: { _ in tab = .diary }, onClose: { tab = returnTab }, onDatePinned: { addPinned = $0 },
-                onLoggedDay: { date = Day.date($0) }, onSaved: { tab = .diary })
-    }
-
-    private var tabSelection: Binding<HomeTab> {
-        Binding(get: { tab }, set: { selection in
-            if selection == .add {
-                showingAdd.toggle()
-            } else {
-                showingAdd = false
-                tab = selection
-            }
-        })
+                onMinimize: { _ in tab = .today }, onClose: { tab = returnTab }, onDatePinned: { addPinned = $0 },
+                onLoggedDay: { date = Day.date($0) }, onSaved: { tab = .today })
     }
 
     private func startMeal() {
@@ -919,7 +1003,7 @@ struct Home: View {
     }
 
     private func openMeal(_ draftStore: CaptureDraftStore) {
-        returnTab = .diary
+        returnTab = .today
         mealRequest = CaptureMealRequest(store: draftStore, restoresDraft: true)
         tab = .add
     }
@@ -1201,10 +1285,15 @@ struct JournalDateTitle: View {
     let date: Date
     let today: Date
     var showsChevron = true
+    var showsWeekday = false
 
     private var dayTitle: String {
         let calendar = Day.calendar
         let format = Date.FormatStyle.dateTime.day().month(.abbreviated).locale(journalLocale)
+        if showsWeekday {
+            let style = format.weekday(.wide)
+            return date.formatted(calendar.isDate(date, equalTo: today, toGranularity: .year) ? style : style.year())
+        }
         if calendar.isDate(date, inSameDayAs: today) { return "Today, " + date.formatted(format) }
         if !calendar.isDate(date, equalTo: today, toGranularity: .year) { return date.formatted(format.year()) }
         if let previous = calendar.date(byAdding: .day, value: -1, to: today),
@@ -1258,6 +1347,7 @@ struct DiaryFoodRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let food: Food
     var targets: MacroTargets? = nil
+    var loggedAt: Date?
     @ScaledMetric(relativeTo: .subheadline) private var columnWidth: CGFloat = 84
 
     private func subtitle(for quantity: String) -> String {
@@ -1272,7 +1362,8 @@ struct DiaryFoodRow: View {
     var body: some View {
         let imported = food.sourceType == "apple_health"
         let quantity = food.diaryQuantity
-        let subtitle = subtitle(for: quantity)
+        let time = loggedAt?.formatted(.dateTime.hour().minute().locale(journalLocale))
+        let subtitle = [time, subtitle(for: quantity)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         HStack(spacing: 10) {
             if !typeSize.isAccessibilitySize {
                 if imported && food.fromRitmDevice != true {
@@ -1288,7 +1379,7 @@ struct DiaryFoodRow: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: food.name)
-                    .font(.headline).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                    .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                     .truncationMode(.tail)
                 if !subtitle.isEmpty {
                     Text(verbatim: subtitle).font(.footnote).foregroundStyle(theme.muted)
@@ -1330,6 +1421,110 @@ struct DiaryFoodRow: View {
     }
 }
 
+private struct TodayLogMenu: View {
+    @EnvironmentObject private var store: Diary
+    @Environment(\.ainsiTheme) private var theme
+    @State private var confirmFast = false
+    @State private var showingNutrients = false
+    let nutrition: DayNutrition
+
+    private var status: DayLogStatus {
+        switch nutrition.status {
+        case .notLogged, .incomplete: .incomplete
+        case .fasting: .fasting
+        case .recorded, .unresolved: .recorded
+        }
+    }
+
+    private func choose(_ selected: DayLogStatus) {
+        guard selected != status else { return }
+        switch selected {
+        case .recorded, .unresolved: store.setLogStatus(nil, day: nutrition.id)
+        case .incomplete, .notLogged:
+            store.setLogStatus(nutrition.foods.isEmpty ? .notLogged : .incomplete, day: nutrition.id)
+        case .fasting:
+            if nutrition.foods.isEmpty { store.setLogStatus(.fasting, day: nutrition.id) }
+            else { confirmFast = true }
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Picker("Day status", selection: Binding(get: { status }, set: choose)) {
+                Text("As usual").tag(DayLogStatus.recorded)
+                Text("Incomplete").tag(DayLogStatus.incomplete)
+                Text("Fasting").tag(DayLogStatus.fasting)
+            }.labelsHidden()
+            if LabelNutrient.allCases.contains(where: { nutrition.reportingCount($0.field) > 0 }) {
+                Button("More nutrients", systemImage: "list.bullet") { showingNutrients = true }
+                    .accessibilityIdentifier("overview.moreNutrition")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title3).foregroundStyle(theme.muted)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Day status")
+        .accessibilityValue(status == .fasting ? "Fasting" : status == .incomplete ? "Incomplete" : "As usual")
+        .accessibilityIdentifier("overview.dayStatus")
+        .alert("Count this day as 0 kcal?", isPresented: $confirmFast) {
+            Button("Cancel", role: .cancel) {}
+            Button("Count as fasting") { store.setLogStatus(.fasting, day: nutrition.id, overridingFood: true) }
+        } message: { Text("Your entries will stay in the diary.") }
+        .sheet(isPresented: $showingNutrients) {
+            NavigationStack {
+                List(LabelNutrient.allCases, id: \.self) { nutrient in
+                    LabelNutrientRow(nutrient: nutrient, amount: nutrition.amount(nutrient.field))
+                        .accessibilityIdentifier("overview.today." + nutrient.rawValue)
+                }
+                .navigationTitle("More nutrients")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { showingNutrients = false } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+}
+
+private struct TodayEmptyLog: View {
+    @Environment(\.ainsiTheme) private var theme
+    let nutrition: DayNutrition
+    let isToday: Bool
+    let onAdd: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 0) {
+                FoodIconBadge(key: "banana", role: .carbs, size: 50).rotationEffect(.degrees(-13))
+                FoodIconBadge(key: "poke_bowl", role: .protein, size: 62)
+                    .background(theme.panel, in: RoundedRectangle(cornerRadius: 19))
+                    .offset(y: -8)
+                FoodIconBadge(key: "avocado", role: .fat, size: 50).rotationEffect(.degrees(13))
+            }
+            .padding(.top, 18).padding(.bottom, 8)
+            Text(isToday ? "What did you eat?" : "No entries yet").font(.title2.bold())
+            Text("Describe a meal, take a photo\nor scan a barcode.")
+                .font(.callout).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
+            Button(action: onAdd) {
+                Label("Add food", systemImage: "plus").font(.headline).foregroundStyle(theme.bg)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(theme.positive, in: Capsule()).contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 18)
+            .accessibilityIdentifier("overview.food")
+        }
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 5)
+        .panel()
+        .overlay(alignment: .topTrailing) {
+            TodayLogMenu(nutrition: nutrition).padding(7)
+        }
+    }
+}
+
 private struct DiaryDraftRow: View {
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1358,17 +1553,84 @@ private struct DiaryDraftRow: View {
     }
 }
 
+// The top content margin occupies the collapsible part of the card.
+// Scrolling must never resize the viewport that supplies the offset.
+struct DiarySummaryFold {
+    var expandedHeight: CGFloat
+    var compactHeight: CGFloat
+
+    var travel: CGFloat { max(0, expandedHeight - compactHeight) }
+
+    func distance(offset: CGFloat, maximum: CGFloat) -> CGFloat {
+        min(travel, max(0, min(offset, maximum)))
+    }
+}
+
+@available(iOS 18, *)
+private struct PinnedDayLog<Log: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title2) private var compactHeight: CGFloat = 66
+    @State private var expandedHeight: CGFloat = 230
+    @State private var scrolled: CGFloat = 0
+    @State private var manualShift: CGFloat = 0
+    let summary: DayNutritionCard
+    let log: Log
+
+    var body: some View {
+        let fold = DiarySummaryFold(expandedHeight: expandedHeight, compactHeight: max(66, compactHeight))
+        let travel = fold.travel
+        // UIKit keeps the first visible row in place when content margins change.
+        // Move the viewport instead for explicit taps, including a one-row log.
+        let shift = min(travel, max(-scrolled, manualShift))
+        let distance = min(travel, scrolled + shift)
+        let progress = travel > 0 ? distance / travel : 0
+        let height = expandedHeight - distance
+        let shape = RoundedRectangle(cornerRadius: 26 - 3 * progress)
+        ZStack(alignment: .top) {
+            log.contentMargins(.top, travel, for: .scrollContent)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    let y = geometry.contentOffset.y + geometry.contentInsets.top
+                    let limit = geometry.contentSize.height + geometry.contentInsets.top
+                        + geometry.contentInsets.bottom - geometry.containerSize.height
+                    return fold.distance(offset: y, maximum: limit)
+                } action: { _, next in
+                    scrolled = next
+                    if manualShift < -next { manualShift = -next }
+                }
+                .padding(.top, -max(0, shift))
+                .clipShape(Theme.panelShape)
+                .contentShape(Theme.panelShape)
+                .padding(.top, expandedHeight - travel + MainTabLayout.gap - min(0, shift))
+            summary.folding(progress) {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.32)) {
+                    manualShift = (progress < 0.5 ? travel : 0) - scrolled
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { expandedHeight = $0 }
+            .frame(height: height, alignment: .top)
+            .clipShape(shape)
+            .contentShape(shape)
+        }
+    }
+
+}
+
 struct DiaryScreen: View {
     @EnvironmentObject private var store: Diary
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("fluidGoalMl") private var fluidGoal = FluidProgress.defaultGoal
     @Binding var date: Date
     let today: Date
     let onEdit: (Food) -> Void
     let onRepeat: (Food) -> Void
     let onCopy: (Food) -> Void
     var onOpenDraft: (CaptureDraftStore) -> Void = { _ in }
+    var onAdd: () -> Void = {}
+    var onMinimize: MinimizeFoodCorrection? = nil
 
     private struct WaterSelection: Identifiable {
         let day: String
@@ -1379,25 +1641,33 @@ struct DiaryScreen: View {
     @State private var editingWater: WaterSelection?
     @State private var deletingWater: WaterSelection?
     @State private var pickingDate = false
+    @State private var loggingWeight = false
+    @State private var compactDay: String?
     @State private var inspected: UUID?
     // A drag that ends inside the same plain button can otherwise open its editor.
     @State private var suppressRowTap = false
     @State private var dayMotion = DiaryDayMotion()
     @State private var drafts: [CaptureDraftSummary] = []
     private var day: String { Day.key(date) }
+    private var title: String {
+        if Day.calendar.isDate(date, inSameDayAs: today) { return "Today" }
+        if Day.calendar.date(byAdding: .day, value: -1, to: today).map(Day.key) == day { return "Yesterday" }
+        return "Diary"
+    }
 
     var body: some View {
         GeometryReader { geometry in
             let wide = horizontalSizeClass == .regular && geometry.size.width >= 700 - 2 * MainTabLayout.margin && !typeSize.isAccessibilitySize
             VStack(spacing: 0) {
                 JournalDateStrip(date: $date, today: today, motion: dayMotion)
-                    .padding(.top, MainTabLayout.top)
+                    .padding(.top, MainTabLayout.dashboardTop)
                 DiaryDayPager(date: $date, today: today, motion: dayMotion, suppressRowTap: $suppressRowTap) { page in
                     let key = Day.key(page)
-                    let nutrition = DayNutrition(date: page, foods: store.effectiveFoods(key), status: store.logStatus(key))
+                    let nutrition = store.nutrition(on: page)
                     let visibleFoods = store.foods(key) + [store.healthFood(key)].compactMap { $0 }
                     HStack(spacing: MainTabLayout.gap) {
-                        entries(nutrition, visibleFoods: visibleFoods, wide: wide)
+                        entries(nutrition, visibleFoods: visibleFoods, wide: wide,
+                                pinSummary: geometry.size.height >= 510 && typeSize <= .xxLarge)
                         if wide, let food = visibleFoods.first(where: { $0.id == inspected }) ?? visibleFoods.first {
                             detail(food, on: page)
                                 .frame(width: geometry.size.width * 0.46)
@@ -1416,7 +1686,7 @@ struct DiaryScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button { pickingDate = true } label: {
-                    JournalDateTitle(title: "Diary", date: date, today: today)
+                    JournalDateTitle(title: title, date: date, today: today, showsWeekday: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Choose a date or return to today")
@@ -1431,6 +1701,11 @@ struct DiaryScreen: View {
         .sheet(item: $editingWater) { selection in
             WaterSheet(day: selection.day, entry: selection.entry)
         }
+        .sheet(isPresented: $loggingWeight) {
+            NavigationStack { WeightEditor(day: day, weight: store.weights[day]) }
+                .tint(theme.accent)
+                .environment(\.locale, journalLocale)
+        }
         .alert("Delete water entry?", isPresented: Binding(
             get: { deletingWater != nil },
             set: { if !$0 { deletingWater = nil } }
@@ -1442,7 +1717,10 @@ struct DiaryScreen: View {
         } message: { selection in
             Text("Remove \(String(selection.entry.ml)) mL of water from this day?")
         }
-        .onChange(of: day) { inspected = nil }
+        .onChange(of: day) {
+            inspected = nil
+            compactDay = nil
+        }
         .onAppear(perform: refreshDrafts)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { notification in
             guard let directory = notification.object as? URL,
@@ -1491,11 +1769,38 @@ struct DiaryScreen: View {
         }.id(food.id).accessibilityIdentifier("diary.detail")
     }
 
-    private func entries(_ nutrition: DayNutrition, visibleFoods: [Food], wide: Bool) -> some View {
-        let unfinished = drafts.filter { $0.day == nutrition.id && !$0.alreadyLogged(visibleFoods) }
-        let journal = store.journalEntries(day: nutrition.id, foods: visibleFoods)
-        let targets = store.targets(on: nutrition.id)?.macros
-        return List {
+    private func setSummary(compact: Bool, for key: String) {
+        guard key == day, compact != (compactDay == key) else { return }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+            compactDay = compact ? key : nil
+        }
+    }
+
+    private func entries(_ nutrition: DayNutrition, visibleFoods: [Food], wide: Bool, pinSummary: Bool) -> some View {
+        let key = nutrition.id
+        let unfinished = drafts.filter { $0.day == key && !$0.alreadyLogged(visibleFoods) }
+        let journal = store.journalEntries(day: key, foods: visibleFoods)
+        let goals = store.targets(on: key)
+        let targets = goals?.macros
+        let drinks = store.hydration(day: key)
+        let isToday = Day.calendar.isDate(nutrition.date, inSameDayAs: today)
+        let compact = compactDay == key
+        let summary = DayNutritionCard(nutrition: nutrition,
+                                       fluids: FluidProgress(water: drinks.water, fluids: drinks.fluids, goal: fluidGoal),
+                                       target: goals?.calories, macroTargets: targets, isToday: isToday,
+                                       compact: compact, onToggle: { setSummary(compact: !compact, for: key) },
+                                       onMinimize: onMinimize, onWaterLogged: { date = Day.date($0) })
+        let empty = journal.isEmpty && unfinished.isEmpty && nutrition.status == .unresolved
+        let log = List {
+            if !pinSummary {
+                Section {
+                    summary
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                }
+                .listSectionSeparator(.hidden)
+            }
             if !unfinished.isEmpty {
                 Section {
                     ForEach(unfinished) { draft in
@@ -1517,46 +1822,96 @@ struct DiaryScreen: View {
                 }
                 .listSectionSeparator(.hidden)
             }
-            Section {
-                logHeader(nutrition, hasEntries: !journal.isEmpty)
-                    .id(nutrition.id)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .listRowInsets(EdgeInsets(top: 15, leading: 18, bottom: 12, trailing: 18))
-                    .listRowBackground(
-                        UnevenRoundedRectangle(topLeadingRadius: 26,
-                                               bottomLeadingRadius: journal.isEmpty ? 26 : 0,
-                                               bottomTrailingRadius: journal.isEmpty ? 26 : 0,
-                                               topTrailingRadius: 26)
-                            .fill(theme.panel)
-                    )
-                ForEach(journal) { entry in
-                    let last = entry.id == journal.last?.id
-                    let shape = UnevenRoundedRectangle(bottomLeadingRadius: last ? 26 : 0,
-                                                       bottomTrailingRadius: last ? 26 : 0)
-                    switch entry {
-                    case .food(let food):
-                        let selected = wide && (inspected ?? visibleFoods.first?.id) == food.id
-                        foodRow(food, wide: wide, day: nutrition.id, targets: targets)
-                            .listRowInsets(EdgeInsets(top: 13, leading: 16, bottom: 13, trailing: food.canRepeat ? 10 : 16))
-                            .listRowBackground(
-                                shape.fill(theme.panel)
-                                    .overlay { if selected { shape.fill(theme.accent.opacity(0.12)) } }
-                                    .keepsDiaryRowGestures()
-                            )
-                    case .water(let water):
-                        waterRow(water, day: nutrition.id)
-                            .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 10))
-                            .listRowBackground(shape.fill(theme.panel).keepsDiaryRowGestures())
+            if empty {
+                Section {
+                    TodayEmptyLog(nutrition: nutrition, isToday: isToday, onAdd: onAdd)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                .listSectionSeparator(.hidden)
+                if isToday && store.weights[key] == nil {
+                    Section {
+                        Button { loggingWeight = true } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "scalemass").foregroundStyle(theme.muted)
+                                Text("Log weight").fontWeight(.medium)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(theme.muted)
+                            }
+                            .frame(minHeight: 64)
+                            .padding(.horizontal, 18).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("overview.weight.log")
+                        .listRowBackground(Theme.panelShape.fill(theme.panel))
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                    }
+                    .listSectionSeparator(.hidden)
+                }
+            } else {
+                Section {
+                    logHeader(nutrition, count: journal.count)
+                        .id(nutrition.id)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 3, trailing: 7))
+                        .listRowBackground(
+                            UnevenRoundedRectangle(topLeadingRadius: 26,
+                                                   bottomLeadingRadius: journal.isEmpty ? 26 : 0,
+                                                   bottomTrailingRadius: journal.isEmpty ? 26 : 0,
+                                                   topTrailingRadius: 26)
+                                .fill(theme.panel)
+                        )
+                    ForEach(journal) { entry in
+                        let last = entry.id == journal.last?.id
+                        let shape = UnevenRoundedRectangle(bottomLeadingRadius: last ? 26 : 0,
+                                                           bottomTrailingRadius: last ? 26 : 0)
+                        switch entry {
+                        case .food(let food):
+                            let selected = wide && (inspected ?? visibleFoods.first?.id) == food.id
+                            foodRow(food, wide: wide, day: nutrition.id, targets: targets)
+                                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: food.canRepeat ? 10 : 16))
+                                .listRowBackground(
+                                    shape.fill(theme.panel)
+                                        .overlay { if selected { shape.fill(theme.accent.opacity(0.12)) } }
+                                        .keepsDiaryRowGestures()
+                                )
+                        case .water(let water):
+                            waterRow(water, day: nutrition.id)
+                                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 10))
+                                .listRowBackground(shape.fill(theme.panel).keepsDiaryRowGestures())
+                        }
                     }
                 }
+                .listSectionSeparator(.hidden)
             }
-            .listSectionSeparator(.hidden)
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(MainTabLayout.gap)
         .contentMargins(.horizontal, 0, for: .scrollContent)
-        .contentMargins(.top, MainTabLayout.gap, for: .scrollContent)
         .scrollContentBackground(.hidden)
+        // Soften rows crossing the edge without painting over gaps between sections.
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [theme.panel, theme.panel.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: MainTabLayout.gap)
+                .blendMode(.sourceAtop)
+                .allowsHitTesting(false)
+        }
+        .compositingGroup()
+        .clipShape(Theme.panelShape)
+
+        return Group {
+            if #available(iOS 18, *), pinSummary, !empty {
+                PinnedDayLog(summary: summary, log: log)
+            } else {
+                VStack(spacing: MainTabLayout.gap) {
+                    if pinSummary { summary }
+                    log.contentMargins(.top, 0, for: .scrollContent)
+                }
+            }
+        }
+        .padding(.top, MainTabLayout.gap)
     }
 
     private func waterRow(_ entry: WaterEntry, day: String) -> some View {
@@ -1577,7 +1932,7 @@ struct DiaryScreen: View {
                     .frame(width: typeSize.isAccessibilitySize ? nil : 44)
             }
             .font(.subheadline).monospacedDigit().foregroundStyle(theme.ink)
-            .frame(minHeight: 46).contentShape(Rectangle())
+            .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Water, \(String(entry.ml)) mL" +
@@ -1590,44 +1945,26 @@ struct DiaryScreen: View {
         }
     }
 
-    private func logHeader(_ nutrition: DayNutrition, hasEntries: Bool) -> some View {
-        let energy = nutrition.amount(\.kcal)
-        let emptyTitle = nutrition.foods.isEmpty ? emptyDayTitle(nutrition.status, day: nutrition.id, hasEntries: hasEntries) : nil
-        return VStack(alignment: .leading, spacing: 12) {
-            if typeSize.isAccessibilitySize {
-                if nutrition.foods.isEmpty {
-                    Text(emptyTitle ?? "Food log").font(.headline)
-                } else {
-                    Text(nutrition.energyDescription).font(.headline).monospacedDigit().foregroundStyle(theme.accent)
-                }
-            } else {
-                CardPair {
-                    Text("Food log").font(.title2.bold())
-                } trailing: {
-                    if energy.value != nil {
-                        Text(nutrition.energyDescription).font(.subheadline.bold()).foregroundStyle(theme.accent)
-                    }
-                }
+    private func logHeader(_ nutrition: DayNutrition, count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Food log").font(.title3.bold()).layoutPriority(1)
+                Spacer(minLength: 0)
+                Text(count == 1 ? "1 entry" : "\(count) entries")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
+                    .accessibilityIdentifier("diary.count")
+                TodayLogMenu(nutrition: nutrition)
             }
-            if let emptyTitle, !typeSize.isAccessibilitySize {
-                Text(emptyTitle).font(.headline)
-            } else if !nutrition.foods.isEmpty && (nutrition.status == .fasting || nutrition.status == .incomplete) {
+            if nutrition.status == .fasting || nutrition.status == .incomplete || nutrition.status == .notLogged {
                 Text(nutrition.status == .fasting
-                     ? "Fasting · Saved entries count as zero."
-                     : "Incomplete · Excluded from trends.")
+                     ? (nutrition.foods.isEmpty ? "Fasting" : "Fasting · Saved entries count as zero.")
+                     : (nutrition.foods.isEmpty ? "Incomplete" : "Incomplete · Excluded from trends."))
                     .font(.footnote.weight(.medium)).foregroundStyle(theme.ink)
+                    .padding(.bottom, 8)
                     .accessibilityIdentifier("diary.status.summary")
+            } else if count == 0 {
+                Text("No saved entries yet").font(.subheadline).foregroundStyle(theme.muted).padding(.bottom, 8)
             }
-        }
-    }
-
-    private func emptyDayTitle(_ status: DayLogStatus, day: String, hasEntries: Bool) -> String? {
-        switch status {
-        case .fasting: return "Fasting"
-        case .incomplete, .notLogged: return "Incomplete"
-        default:
-            guard !hasEntries else { return nil }
-            return drafts.contains { $0.day == day } ? "No saved entries yet" : "No entries yet"
         }
     }
 
@@ -1636,7 +1973,7 @@ struct DiaryScreen: View {
             if wide {
                 rowWithFavourite(food) {
                     Button { if !suppressRowTap { inspected = food.id } } label: {
-                        DiaryFoodRow(food: food, targets: targets)
+                        DiaryFoodRow(food: food, targets: targets, loggedAt: store.loggingTime(for: food))
                     }.buttonStyle(.plain)
                 }
             } else { importedFood(food, targets: targets) }
@@ -1653,7 +1990,7 @@ struct DiaryScreen: View {
     private func importedFood(_ food: Food, targets: MacroTargets?) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             rowWithFavourite(food) {
-                DiaryFoodRow(food: food, targets: targets)
+                DiaryFoodRow(food: food, targets: targets, loggedAt: store.loggingTime(for: food))
             }
             if food.fromRitmDevice == true {
                 QualityFoodDetails(food: food)
@@ -1691,7 +2028,7 @@ struct DiaryScreen: View {
                 guard !suppressRowTap else { return }
                 if wide { inspected = food.id } else { onEdit(food) }
             } label: {
-                DiaryFoodRow(food: food, targets: targets)
+                DiaryFoodRow(food: food, targets: targets, loggedAt: store.loggingTime(for: food))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("diary.food")

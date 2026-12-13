@@ -104,84 +104,69 @@ struct FluidProgress {
 struct HydrationRow: View {
     let day: String
     let progress: FluidProgress
-    let showRemaining: Bool
+    let simple: Bool
     var onLoggedDay: ((String) -> Void)? = nil
     @Environment(\.ainsiTheme) private var theme
     @State private var openedDay: String?
 
-    private var waterColor: Color { theme.heroAppearance == .dark ? .cyan : .blue }
-    private var otherColor: Color { theme.heroAppearance == .dark ? .mint : .teal }
+    private var waterColor: Color {
+        theme.heroAppearance == .dark
+            ? Color(red: 0.388, green: 0.831, blue: 0.937)
+            : Color(red: 0.067, green: 0.439, blue: 0.647)
+    }
+
+    private var caption: String {
+        let amount = progress.fluids.formatted(.number.precision(.fractionLength(0)).locale(journalLocale))
+        guard progress.goal > 0 else { return amount + " mL" }
+        let goal = progress.goal.formatted(.number.locale(journalLocale))
+        return amount + (simple ? " of " : " / ") + goal + " mL"
+    }
 
     var body: some View {
         let total = volume(progress.fluids)
-        let target = volume(Double(progress.goal))
-        let amount = progress.goal > 0 ? "\(total) of \(target)" : total
-        let remaining = showRemaining && progress.goal > 0
-        let caption = remaining ? "\(volume(progress.remaining)) left" : amount
+        let amount = progress.goal > 0 ? "\(total) of \(volume(Double(progress.goal)))" : total
         Button { openedDay = day } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        title
-                        Spacer(minLength: 4)
-                        value(caption)
-                    }
-                    VStack(alignment: .leading, spacing: 4) { title; value(caption) }
-                }
-                if let bar = progress.bar(showRemaining: showRemaining) {
-                    GeometryReader { proxy in
-                        switch bar {
-                        case .consumed(let water, let other):
-                            HStack(spacing: 0) {
-                                waterColor.frame(width: proxy.size.width * water)
-                                otherColor.frame(width: proxy.size.width * other)
+            HStack(spacing: 9) {
+                Image(systemName: "drop.fill").foregroundStyle(waterColor)
+                if simple {
+                    Text(caption).foregroundStyle(theme.muted)
+                    Spacer(minLength: 0)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            Text("Fluids").fixedSize()
+                            if progress.goal > 0 {
+                                NutritionProgressBar(value: progress.fluids, goal: Double(progress.goal),
+                                                     tint: waterColor, height: 6)
+                                    .frame(minWidth: 32)
+                            } else {
+                                Spacer(minLength: 0)
                             }
-                        case .remaining(let fraction):
-                            theme.lime.frame(width: proxy.size.width * fraction)
+                            value.fixedSize()
                         }
+                        CardPair { Text("Fluids") } trailing: { value }
                     }
-                    .frame(height: 8)
-                    .background(theme.heroInk.opacity(0.12))
-                    .clipShape(Capsule())
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        legend("Water", progress.water, waterColor)
-                        Spacer(minLength: 0)
-                        legend("Other drinks", progress.other, otherColor)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        legend("Water", progress.water, waterColor)
-                        legend("Other drinks", progress.other, otherColor)
-                    }
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.muted)
                 }
             }
-            .monospacedDigit().foregroundStyle(theme.heroInk)
-            .padding(9).background(waterColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityIdentifier("hydration.summary")
         .accessibilityLabel("Fluids \(amount), Water \(volume(progress.water)), Other drinks \(volume(progress.other))")
-        .accessibilityValue(remaining ? caption : "")
+        .accessibilityValue(progress.goal > 0 ? "\(volume(progress.remaining)) left" : "")
         .accessibilityHint("Log water or change your daily fluid goal.")
         .sheet(isPresented: Binding(get: { openedDay != nil }, set: { if !$0 { openedDay = nil } })) {
             if let openedDay { WaterSheet(day: openedDay, onLoggedDay: onLoggedDay) }
         }
     }
 
-    private var title: some View {
-        Label("Fluids", systemImage: "drop.fill").font(.subheadline.weight(.medium))
-    }
-
-    private func value(_ text: String) -> some View {
-        Text(text).font(.system(.body, design: .rounded, weight: .semibold))
-    }
-
-    private func legend(_ name: String, _ ml: Double, _ color: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text("\(name) \(volume(ml))").font(.caption.weight(.medium))
-        }
+    private var value: some View {
+        Text(caption)
+            .font(.system(.subheadline, design: .rounded, weight: .medium))
+            .kerning(-0.16)
     }
 }
 
@@ -243,9 +228,12 @@ struct WaterSheet: View {
                                 dismiss()
                             } else { failed = true }
                         } label: {
-                            Text(editing == nil ? "Add water" : "Save changes").frame(maxWidth: .infinity)
+                            Text(editing == nil ? "Add water" : "Save changes")
+                                .font(.headline).frame(maxWidth: .infinity)
                         }
-                        .controlSize(.large).ainsiActionStyle(prominent: true).disabled(amount == nil)
+                        .controlSize(.large)
+                        .modifier(ProminentAction(palette: .positive))
+                        .disabled(amount == nil)
                         .accessibilityIdentifier("water.save")
                         if editing != nil {
                             Button("Delete water", role: .destructive) { confirmDelete = true }

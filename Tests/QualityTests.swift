@@ -115,6 +115,82 @@ final class QualityTests: XCTestCase {
         XCTAssertEqual(report.row(.saturated).status, .high)
     }
 
+    func testScorePeriodComparesScoredDaysBeforeRoundingAndKeepsTheDayScope() {
+        var previous = meal()
+        previous.fiber = 15.6 // 90.4 points
+        var current = meal()
+        current.fiber = 15.9 // 90.6 points
+        let days = [day([current], offset: -1), day([meal()], .incomplete)]
+        let earlier = [day([], .unresolved, offset: -3), day([previous], offset: -2)]
+        let period = ScorePeriod(days: days, previous: earlier)
+        XCTAssertEqual(period.change, 0)
+        XCTAssertEqual(period.average.visible.score, 91)
+        XCTAssertEqual(period.focus(on: days[0].date).selected?.date, days[0].date)
+        XCTAssertEqual(period.focus(on: nil).visible.window, 2)
+        let gap = [day([], .unresolved), day([], .unresolved, offset: -1)]
+        XCTAssertNil(ScorePeriod(days: days, previous: gap).change)
+        XCTAssertNil(ScorePeriod(days: gap, previous: earlier).change)
+    }
+
+    @MainActor func testScoreRequestUsesOneDiaryRevisionForBothPeriods() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let today = Day.date("2026-12-03")
+        var lowFibre = meal()
+        lowFibre.fiber = 0
+        XCTAssertTrue(diary.save([lowFibre], day: "2026-11-26"))
+        XCTAssertTrue(diary.save([meal()], day: "2026-11-27"))
+        XCTAssertTrue(diary.save([lowFibre], day: "2026-12-02"))
+        diary.setLogStatus(.incomplete, day: "2026-12-02")
+        let week = ScorePeriod.Request(today: today, length: 7, mealRevision: diary.mealRevision,
+                                       exceptions: diary.cloudState.dayExceptions, health: nil)
+        let snapshot = diary.nutritionSnapshot
+        diary.setLogStatus(.recorded, day: "2026-12-02")
+        XCTAssertTrue(diary.save([meal()], day: "2026-11-25"))
+        let loaded = await week.load(using: snapshot)
+        let result = try XCTUnwrap(loaded)
+        XCTAssertEqual(result.days.first?.id, "2026-11-27")
+        XCTAssertEqual(result.days.last?.date, today)
+        XCTAssertEqual(result.average.visible.window, 7)
+        XCTAssertEqual(result.average.visible.points.map { Day.key($0.date) }, ["2026-11-27"])
+        XCTAssertEqual(result.change, 20)
+    }
+
+    func testScoreSummaryUsesEquivalentGramsAndKeepsReportingUnitsInDetails() {
+        var first = meal()
+        first.kcal = 900
+        first.saturatedFat = 0
+        var second = meal()
+        second.kcal = 2700
+        second.saturatedFat = 60
+        var missing = meal()
+        missing.quality?["saturatedFatG"] = nil
+        missing.rejectedQuality = ["saturatedFatG"]
+        let report = QualityReport(days: [day([first], offset: -2), day([second], offset: -1), day([missing])])
+        XCTAssertEqual(report.row(.saturated).scoreAmount, "30 g")
+        XCTAssertEqual(report.row(.saturated).amount, "15%")
+        XCTAssertEqual(report.row(.saturated).daysWithData, 2)
+        XCTAssertEqual(report.contribution(.saturated)?.loss, 10)
+        XCTAssertEqual(report.row(.produce).scoreAmount, "400 g")
+        XCTAssertEqual(report.row(.produce).amount, "5 portions")
+        XCTAssertEqual(QualityReport(days: [day([missing])]).row(.saturated).scoreAmount, "—")
+        XCTAssertEqual(QualityReport(days: [day([first])]).row(.saturated).scoreAmount, "0 g")
+    }
+
+    func testScoreSummaryShowsLostDaysWhenTheMeanMeetsTheTarget() throws {
+        var salty = meal()
+        salty.sodium = 4800
+        var low = meal()
+        low.sodium = 0
+        let report = QualityReport(days: [day([salty], offset: -1), day([low])])
+        let row = report.row(.salt)
+        let impact = try XCTUnwrap(report.contribution(.salt))
+        XCTAssertEqual(row.scoreAmount, "6 g")
+        XCTAssertEqual(row.comparison(impact, scored: report.points.count, daily: false), "1 day over target")
+        XCTAssertEqual(impact.loss, 10)
+    }
+
     func testDailyCapsAndScore() {
         let report = QualityReport(days: [day([meal()])])
         XCTAssertEqual(report.row(.produce).value, 400)
@@ -161,6 +237,17 @@ final class QualityTests: XCTestCase {
         let sparse = QualityReport(days: week + [day([], .unresolved, offset: -7)])
         XCTAssertTrue(sparse.row(.fish).partial)
         XCTAssertEqual(sparse.points.count, 7)
+    }
+
+    func testLongScorePeriodsComparePlantVarietyAcrossFullWeeks() {
+        let days = (0..<365).map { index in
+            day([Food(name: "Fruit", kcal: 80, plantFoods: ["fruit-\(index % 7)"])], offset: index)
+        }
+        for length in [90, 365] {
+            let report = QualityReport(days: Array(days.prefix(length)))
+            XCTAssertEqual(report.row(.plants).value, 7)
+            XCTAssertFalse(report.row(.plants).partial)
+        }
     }
 
     func testWeeklyLowerBoundUsesAllFourWeeksAndShowsDaysWithData() {

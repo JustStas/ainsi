@@ -184,6 +184,12 @@ struct FoodIconBadge: View {
     private let role: FoodIcon.Role
     private let size: CGFloat
 
+    init(key: String, role: FoodIcon.Role, size: CGFloat) {
+        self.key = key
+        self.role = role
+        self.size = size
+    }
+
     init(food: Food, targets: MacroTargets?, size: CGFloat = 44) {
         key = FoodIcon.key(for: food)
         role = .contribution(of: food, to: targets)

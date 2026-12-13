@@ -1,7 +1,21 @@
 import Foundation
 
 struct WeightHistory {
-    enum Range: Int { case month = 29, quarter = 90 }
+    enum Range: Int, CaseIterable {
+        case week = 7, month = 28, quarter = 90, year = 365
+
+        var title: String {
+            switch self {
+            case .week: "7 days"
+            case .month: "4 weeks"
+            case .quarter: "3 months"
+            case .year: "1 year"
+            }
+        }
+
+        // Four weekly intervals include both today's reading and the one four weeks ago.
+        var visibleDays: Int { self == .month ? rawValue + 1 : rawValue }
+    }
     struct DayValue: Identifiable {
         let day: String
         let weight: Double?
@@ -18,8 +32,17 @@ struct WeightHistory {
         var id: String { start.day }
     }
 
+    let range: Range
     let days: [DayValue]
     let segments: [Segment]
+
+    var latest: DayValue? { days.last { $0.weight != nil } }
+
+    var measuredChange: (from: String, kg: Double)? {
+        guard let first = days.first(where: { $0.weight != nil }), let start = first.weight,
+              let last = latest, first.day != last.day, let end = last.weight else { return nil }
+        return (from: first.day, kg: end - start)
+    }
 
     var weeklyDifference: Double? {
         guard let current = days.last?.average, let previous = days.dropLast(7).last?.average else { return nil }
@@ -29,7 +52,8 @@ struct WeightHistory {
     init(weights: [String: Double], through: String, range: Range = .month) {
         let calendar = Day.calendar
         let last = Day.date(through)
-        let visibleDays = range.rawValue
+        self.range = range
+        let visibleDays = range.visibleDays
         let previousDaysInAverage = 6
         let firstOffset = -(visibleDays - 1 + previousDaysInAverage)
         let keys = (firstOffset...0).compactMap { offset in
@@ -305,7 +329,7 @@ struct ForecastDrag {
 import SwiftUI
 
 /// Let the enclosing scroll view take vertical pans before the chart accepts them.
-private struct ForecastTouchSurface: UIViewRepresentable {
+struct ChartDayTouchSurface: UIViewRepresentable {
     let horizon: Int
     @Binding var selection: Int?
 
@@ -329,11 +353,11 @@ private struct ForecastTouchSurface: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var surface: ForecastTouchSurface
+        var surface: ChartDayTouchSurface
         private var drag = ForecastDrag()
         private var previous: Int?
 
-        init(_ surface: ForecastTouchSurface) { self.surface = surface }
+        init(_ surface: ChartDayTouchSurface) { self.surface = surface }
 
         private func sample(_ pan: UIPanGestureRecognizer) {
             guard let view = pan.view else { return }
@@ -553,7 +577,7 @@ struct WeightForecastView<GoalField: View>: View {
                 drawPlot(&context, size: size, series: series, forecast: forecast, isPlan: isPlan, day: day)
             }
             .frame(height: 118)
-            .overlay { ForecastTouchSurface(horizon: series.horizon, selection: $inspectedDay) }
+            .overlay { ChartDayTouchSurface(horizon: series.horizon, selection: $inspectedDay) }
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("forecast.plot")
             .accessibilityLabel(isPlan ? "Planned weight and daily calories" : "Weight at fixed daily calories")
