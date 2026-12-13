@@ -970,3 +970,52 @@ extension HealthTests {
         XCTAssertTrue(Diary(url: url).healthPendingWrites.isEmpty)
     }
 }
+
+extension HealthTests {
+    func testNutritionRollsIntoDailyTotalsWithNoChangesAtNinetyDays() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        defer { try? FileManager.default.removeItem(at: diary.healthIndexURL.deletingLastPathComponent()) }
+        enable(diary)
+        let stamp = Day.date(day).addingTimeInterval(16 * 3600)
+        let date = Day.calendar.date(byAdding: .day, value: 89, to: stamp)!
+        let all = Set(HealthMetric.allCases)
+        let samples = [sample(.energy, 100), sample(.energy, 140), sample(.fat, 0), sample(.weight, 77)]
+        let initial = HealthChanges(added: samples, deleted: [], anchors: [.energy: Data([1])], reset: all)
+        let recent = try HealthImport.merge(previous: [], history: HealthHistory(), changes: initial,
+                                            metrics: all, ownSource: "app", now: date, indexURL: diary.healthIndexURL)
+        XCTAssertEqual(recent.samples.count, 4)
+        XCTAssertTrue(recent.history.archive.isEmpty)
+        let tomorrow = Day.calendar.date(byAdding: .day, value: 1, to: date)!
+        let noChanges = HealthChanges(added: [], deleted: [], anchors: initial.anchors, reset: [])
+        let rolled = try HealthImport.merge(previous: recent.samples, history: recent.history, changes: noChanges,
+                                            metrics: all, ownSource: "app", now: tomorrow, indexURL: diary.healthIndexURL)
+        XCTAssertEqual(rolled.samples.map(\.metric), [.weight])
+        XCTAssertEqual(rolled.history.archive["tracker.a"]?.days.count, 1)
+        try XCTUnwrap(rolled.index).save(to: diary.healthIndexURL)
+        XCTAssertTrue(try diary.healthIndexURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        XCTAssertTrue(diary.applyHealthSnapshot(rolled.samples, at: tomorrow, history: rolled.history))
+        let reopened = Diary(url: url)
+        XCTAssertEqual(reopened.dailyCalories[day], 240)
+        XCTAssertEqual(reopened.healthFood(day)?.fat, 0)
+        XCTAssertNil(reopened.healthFood(day)?.carbs)
+        XCTAssertEqual(reopened.healthImportedDays, 1)
+        XCTAssertEqual(reopened.weights[day], 77)
+    }
+
+    func testOnlyAffectedHistoryRestartsAfterClockOrTimeZoneChange() async throws {
+        let metrics = Set(HealthMetric.allCases)
+        let anchors: [HealthMetric: Data] = [.weight: Data([1]), .energy: Data([2]), .fat: Data([3])]
+        let later = sample(.weight, 75, day: otherDay)
+        let changes = HealthChanges(added: [later], deleted: [], anchors: anchors, reset: metrics)
+        let imported = try HealthImport.merge(previous: [], history: HealthHistory(), changes: changes,
+                                              metrics: metrics, ownSource: "app", now: syncDate, indexURL: temporaryURL())
+        XCTAssertTrue(imported.samples.isEmpty)
+        XCTAssertEqual(imported.history.cursors(for: metrics, now: syncDate), anchors)
+        XCTAssertEqual(imported.history.cursors(for: metrics, now: later.date), anchors.filter { $0.key != .weight })
+        var travelled = imported.history
+        travelled.timeZone = "another zone"
+        XCTAssertEqual(travelled.cursors(for: metrics, now: syncDate), [.weight: Data([1])])
+    }
+}

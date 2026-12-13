@@ -20,15 +20,9 @@ enum HealthWritePermission {
     func requestAuthorization(toShare: Set<HealthMetric>, read: Set<HealthMetric>) async throws
     func writePermission(for metric: HealthMetric) -> HealthWritePermission
     func changes(for metrics: Set<HealthMetric>) -> AsyncStream<Void>
-    func readSamples(for metrics: Set<HealthMetric>, from start: Date, through end: Date) async throws -> [HealthSample]
+    func readChanges(for metrics: Set<HealthMetric>, since anchors: [HealthMetric: Data]) async throws -> HealthChanges
     func readAinsiSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample]
     func write(_ write: HealthWrite) async throws
-}
-
-extension HealthBackend {
-    func readAinsiSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample] {
-        try await readSamples(for: metrics, from: .distantPast, through: end)
-    }
 }
 
 private extension HealthSample {
@@ -75,6 +69,7 @@ private extension HealthSample {
     func requestPermissions(_ diary: Diary, applying proposed: HealthSettings? = nil) async {
         guard available, !requestingPermissions else { return }
         let settings = proposed ?? diary.healthSettings
+        let managingAccess = diary.healthSettings.enabled && settings == diary.healthSettings
         let toShare = writeMetrics(settings)
         let read = readMetrics(settings)
         guard !toShare.isEmpty || !read.isEmpty else {
@@ -101,6 +96,12 @@ private extension HealthSample {
                 error = "Could not save Apple Health settings."
                 return
             }
+        }
+        // Manage access can reveal previously hidden records. Persist the
+        // replay request without clearing the visible data, even across restarts.
+        if managingAccess, !diary.invalidateHealthAnchors() {
+            error = "Could not save Apple Health settings."
+            return
         }
         await synchronize(diary)
     }
@@ -223,24 +224,20 @@ private extension HealthSample {
         var readFailed = false
         var cacheFailed = false
         if !metrics.isEmpty {
-            let calendar = Day.calendar
-            let today = calendar.startOfDay(for: now)
-            let start = calendar.date(byAdding: .day, value: -89, to: today) ?? today
+            let prior = diary.healthHistory
             do {
-                let samples = try await backend.readSamples(for: metrics, from: start, through: now)
+                let imported = try await externalHistory(diary, metrics: metrics, now: now, prior: prior)
                 let current = diary.healthSettings
-                guard current.enabled, !requestingPermissions else { return }
-                guard readMetrics(current) == metrics else {
+                guard current.enabled, !requestingPermissions, !Task.isCancelled else { return }
+                guard readMetrics(current) == metrics, prior.anchors == diary.healthHistory.anchors else {
                     needsSync = true
                     return
                 }
-                let ownSource = backend.ownSourceID
-                let imported = samples.filter {
-                    $0.sourceID != ownSource && metrics.contains($0.metric) &&
-                    $0.date >= start && $0.date <= now
-                }
-                cacheFailed = !diary.applyHealthSnapshot(imported, at: now)
+                let removeIndex = diary.healthHistory.indexID != nil && imported.history.indexID == nil
+                cacheFailed = !diary.applyHealthSnapshot(imported.samples, at: now, history: imported.history)
+                if !cacheFailed && removeIndex { try? FileManager.default.removeItem(at: diary.healthIndexURL) }
             } catch {
+                if Task.isCancelled { return }
                 readFailed = true
             }
             if diary.healthSettings.enabled && diary.healthSettings.syncAinsi && !requestingPermissions {
@@ -285,6 +282,31 @@ private extension HealthSample {
             if !writeBlocked, !metrics.isEmpty || !writeMetrics(diary.healthSettings).isEmpty,
                !diary.markHealthSync(at: now) {
                 error = "Could not save the time of the last sync."
+            }
+        }
+    }
+
+    private func externalHistory(_ diary: Diary, metrics: Set<HealthMetric>, now: Date,
+                                 prior: HealthHistory) async throws -> HealthImport {
+        let previous = diary.healthSamples
+        let url = diary.healthIndexURL
+        let source = backend.ownSourceID
+        var anchors = prior.cursors(for: metrics, now: now)
+        while true {
+            let changes = try await backend.readChanges(for: metrics, since: anchors)
+            try Task.checkCancellation()
+            do {
+                return try await Task.detached(priority: .utility) {
+                    let result = try HealthImport.merge(previous: previous, history: prior, changes: changes,
+                                                        metrics: metrics, ownSource: source, now: now, indexURL: url)
+                    try result.index?.save(to: url)
+                    return result
+                }.value
+            } catch HealthImport.ImportError.missingIndex {
+                // The diary and its disposable index may have been interrupted
+                // between atomic replacements. Replay nutrition, retaining weight.
+                guard anchors.keys.contains(where: { $0 != .weight }) else { throw HealthImport.ImportError.missingIndex }
+                anchors = anchors.filter { $0.key == .weight }
             }
         }
     }
@@ -335,9 +357,55 @@ private extension HealthSample {
         }
     }
 
-    func readSamples(for metrics: Set<HealthMetric>, from start: Date, through end: Date) async throws -> [HealthSample] {
-        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
-        return try await samples(for: metrics, matching: predicate, withIdentity: false)
+    func readChanges(for metrics: Set<HealthMetric>, since anchors: [HealthMetric: Data]) async throws -> HealthChanges {
+        try await Self.readChanges(for: metrics, since: anchors, in: store)
+    }
+
+    // Keep the query identical across launches. A moving date predicate can skip
+    // edits to older days. Only publish new anchors after every page succeeds.
+    private nonisolated static func readChanges(for metrics: Set<HealthMetric>, since anchors: [HealthMetric: Data],
+                                                in store: HKHealthStore) async throws -> HealthChanges {
+        var added = [HealthSample]()
+        var deleted = Set<UUID>()
+        var next = [HealthMetric: Data]()
+        var reset = Set<HealthMetric>()
+        for metric in HealthMetric.allCases where metrics.contains(metric) {
+            let unit = metric.unit
+            let type = metric.quantityType
+            var anchor = anchors[metric].flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: $0) }
+            var firstPage = true
+            while true {
+                try Task.checkCancellation()
+                let query = HKAnchoredObjectQueryDescriptor<HKQuantitySample>(
+                    predicates: [.quantitySample(type: type)], anchor: anchor, limit: 1_000
+                )
+                let page: HKAnchoredObjectQueryDescriptor<HKQuantitySample>.Result
+                do {
+                    page = try await query.result(for: store)
+                } catch let error as HKError where firstPage && anchor != nil && error.code == .errorInvalidArgument {
+                    // HealthKit rejected a decoded anchor. Restart just this type once.
+                    anchor = nil
+                    continue
+                }
+                try Task.checkCancellation()
+                if anchor == nil { reset.insert(metric) }
+                firstPage = false
+                anchor = page.newAnchor
+                if page.addedSamples.isEmpty && page.deletedObjects.isEmpty {
+                    next[metric] = try NSKeyedArchiver.archivedData(withRootObject: page.newAnchor, requiringSecureCoding: true)
+                    break
+                }
+                for sample in page.addedSamples {
+                    let source = sample.sourceRevision.source
+                    added.append(HealthSample(id: sample.uuid, metric: metric, value: sample.quantity.doubleValue(for: unit),
+                                              date: sample.startDate, sourceID: source.bundleIdentifier, sourceName: source.name))
+                }
+                deleted.formUnion(page.deletedObjects.map(\.uuid))
+            }
+        }
+        // A later page can remove an object seen earlier in the same import.
+        if !deleted.isEmpty { added.removeAll { deleted.contains($0.id) } }
+        return HealthChanges(added: added, deleted: deleted, anchors: next, reset: reset)
     }
 
     func readAinsiSamples(for metrics: Set<HealthMetric>, through end: Date) async throws -> [HealthSample] {
@@ -346,11 +414,6 @@ private extension HealthSample {
             HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier),
             HKQuery.predicateForSamples(withStart: nil, end: end, options: .strictStartDate)
         ])
-        return try await samples(for: metrics, matching: predicate, withIdentity: true)
-    }
-
-    private func samples(for metrics: Set<HealthMetric>, matching predicate: NSPredicate,
-                         withIdentity: Bool) async throws -> [HealthSample] {
         var imported: [HealthSample] = []
         for metric in HealthMetric.allCases where metrics.contains(metric) {
             let query = HKSampleQueryDescriptor(
@@ -362,7 +425,7 @@ private extension HealthSample {
                 let source = sample.sourceRevision.source
                 var item = HealthSample(id: sample.uuid, metric: metric, value: sample.quantity.doubleValue(for: metric.unit),
                                         date: sample.startDate, sourceID: source.bundleIdentifier, sourceName: source.name)
-                guard withIdentity, source.bundleIdentifier == ownSourceID, let metadata = sample.metadata else { return item }
+                guard source.bundleIdentifier == ownSourceID, let metadata = sample.metadata else { return item }
                 item.syncID = metadata[HKMetadataKeySyncIdentifier] as? String
                 item.syncVersion = metadata[HKMetadataKeySyncVersion] as? Int
                 if metric == .energy, item.hasAinsiIdentity, let json = metadata[Self.mealKey] as? String,

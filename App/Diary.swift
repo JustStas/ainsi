@@ -324,7 +324,7 @@ enum JournalEntry: Identifiable, Equatable {
         let sources = health.sources
         let needsSource = health.settings.enabled && health.settings.readNutrition && sources.count > 1 &&
             health.settings.resolvedNutritionSource(in: sources) == nil
-        let pending = needsSource ? Set(health.samples.filter { $0.metric != .weight }.map { Day.key($0.date) }) : []
+        let pending = needsSource ? health.nutritionDates : []
         let days = HealthDays(timeZone: timeZone, nutrition: health.nutritionByDay, pendingSourceDays: pending,
                               deviceMeals: health.deviceMeals, weights: health.weightsByDay)
         cachedHealthDays = days
@@ -381,6 +381,7 @@ enum JournalEntry: Identifiable, Equatable {
                 if deletion != nil { invalidateStaleUndo() }
             }
             if state.health?.settings != oldValue.health?.settings || state.health?.samples != oldValue.health?.samples ||
+                state.health?.history?.indexID != oldValue.health?.history?.indexID ||
                 state.health?.deviceSamples != oldValue.health?.deviceSamples {
                 cachedHealthDays = nil
             }
@@ -433,6 +434,20 @@ enum JournalEntry: Identifiable, Equatable {
         healthDays?.pendingSourceDays.contains(day) == true && !hasFood(day)
     }
     var healthSamples: [HealthSample] { state.health?.samples ?? [] }
+    var healthHistory: HealthHistory { state.health?.history ?? HealthHistory() }
+    var healthIndexURL: URL {
+        url.deletingLastPathComponent()
+            .appendingPathComponent("." + url.lastPathComponent + "-health", isDirectory: true)
+            .appendingPathComponent("nutrition.index")
+    }
+    var healthImportedDays: Int {
+        guard let health = state.health, health.displaysData else { return 0 }
+        var dates = health.settings.readNutrition ? health.nutritionDates : []
+        if health.settings.readWeight {
+            for sample in health.samples where sample.metric == .weight { dates.insert(Day.key(sample.date)) }
+        }
+        return dates.count
+    }
     var healthPendingWrites: [HealthWrite] {
         state.health?.pending.values.sorted { $0.version < $1.version } ?? []
     }
@@ -455,6 +470,20 @@ enum JournalEntry: Identifiable, Equatable {
     var dailyCalories: [String: Double] {
         var calories = [String: Double]()
         for day in nutritionDays {
+            calories[day] = knownCalories(on: day)
+        }
+        return calories
+    }
+
+    // A full Health import can span years. The weekly recommendation only
+    // examines the recent window, independent of the selected Progress range.
+    func coachCalories(through today: String) -> [String: Double] {
+        let calendar = Day.calendar
+        let end = Day.date(today)
+        var calories = [String: Double]()
+        for offset in Coach.observationOffsets {
+            guard let date = calendar.date(byAdding: .day, value: offset, to: end) else { continue }
+            let day = Day.key(date)
             calories[day] = knownCalories(on: day)
         }
         return calories
@@ -770,7 +799,7 @@ enum JournalEntry: Identifiable, Equatable {
         }
     }
 
-    private nonisolated static func excludeFromBackup(_ path: URL) throws {
+    nonisolated static func excludeFromBackup(_ path: URL) throws {
         var path = path
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -998,7 +1027,7 @@ enum JournalEntry: Identifiable, Equatable {
                                   nutritionDays: 0, weightDays: 0, unresolvedDays: [], incompleteDays: [],
                                   canAdapt: false, macroMessage: "Your existing macro targets are unchanged.")
         }
-        let calories = dailyCalories
+        let calories = coachCalories(through: today)
         let weights = weights
         let coach = Coach.result(weights: weights, calories: calories, settings: settings, today: today)
         let current = weeklyPlan?.targets(on: today) ?? initialTargets(today: today, settings: settings)
@@ -1159,7 +1188,7 @@ enum JournalEntry: Identifiable, Equatable {
     }
 
     private func initialTargets(today: String, settings: CoachSettings) -> DailyTargets {
-        let coach = Coach.result(weights: weights, calories: dailyCalories, settings: settings, today: today)
+        let coach = Coach.result(weights: weights, calories: coachCalories(through: today), settings: settings, today: today)
         let macros = DailyTargets(macros: settings.macroTargets).isValid ? settings.macroTargets : nil
         return DailyTargets(calories: coach.target, macros: macros)
     }
@@ -1176,6 +1205,10 @@ enum JournalEntry: Identifiable, Equatable {
             let oldSettings = health.settings
             health.settings = value
             if value.enabled { health.reconnect() }
+            if !value.enabled || !value.readWeight { health.history?.anchors[.weight] = nil }
+            if !value.enabled || !value.readNutrition {
+                for metric in HealthMetric.nutrition { health.history?.anchors[metric] = nil }
+            }
             if !value.shareDayLabels { health.forgetRemoteChanges() }
             if !value.syncAinsi {
                 health.deviceSamples = nil
@@ -1228,13 +1261,30 @@ enum JournalEntry: Identifiable, Equatable {
         }
     }
 
+    func invalidateHealthAnchors() -> Bool {
+        guard state.health?.history?.anchors.isEmpty == false else { return true }
+        return update { $0.health?.history?.anchors = [:] }
+    }
+
     @discardableResult
-    func applyHealthSnapshot(_ samples: [HealthSample], at date: Date) -> Bool {
+    func applyHealthSnapshot(_ samples: [HealthSample], at date: Date, history: HealthHistory? = nil) -> Bool {
         update { next in
-            guard next.health?.settings.enabled == true,
-                  next.health?.snapshotDate.map({ $0 <= date }) ?? true else { return }
-            next.health?.samples = HealthSample.normalized(samples)
-            next.health?.snapshotDate = date
+            guard var health = next.health, health.settings.enabled,
+                  health.snapshotDate.map({ $0 <= date }) ?? true else { return }
+            if let history, health.history == history && health.samples == samples { return }
+            // Upgrading can surface an old app that wasn't in the 90-day window.
+            // Keep the single source already in use if it still owns all recent meals.
+            if health.history == nil, let history, !history.archive.isEmpty,
+               health.settings.readNutrition, health.settings.nutritionSourceID == nil,
+               health.sources.count == 1, let prior = health.sources.first?.id,
+               history.archive.keys.contains(where: { $0 != prior }),
+               Set(samples.lazy.filter { $0.metric != .weight }.map(\.sourceID)) == [prior] {
+                health.settings.nutritionSourceID = prior
+            }
+            health.samples = history == nil ? HealthSample.normalized(samples) : samples
+            health.history = history
+            health.snapshotDate = date
+            next.health = health
             next.clearEmptyDayDecisionsForImports(previous: state)
         }
     }

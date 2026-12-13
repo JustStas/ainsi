@@ -114,14 +114,16 @@ enum Coach {
         return (recent.reduce(0, +) / Double(recent.count) * 100).rounded() / 100
     }
 
+    // Up to six days since the latest weigh-in, then two 28-day windows.
+    static let observationOffsets = -62...0
+
     static func result(weights: [String: Double], calories: [String: Double],
                        settings: CoachSettings, today: String) -> CoachResult {
         var history = [WeightPoint]()
         let calendar = Calendar(identifier: .gregorian)
         let date = Day.date(today)
         var meals = [Int: Double]()
-        // Up to six days since the latest weigh-in, then two 28-day windows.
-        for offset in -62...0 {
+        for offset in observationOffsets {
             let day = Day.key(calendar.date(byAdding: .day, value: offset, to: date)!)
             if let weight = weights[day], weightRange.contains(weight) {
                 history.append(WeightPoint(day: day, offset: offset, kg: weight))

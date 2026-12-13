@@ -464,7 +464,8 @@ struct WeeklyReview: View {
                   previous.goal != value.goal || previous.rate != value.rate || previous.baseline != value.baseline ||
                   previous.goalWeight != value.goalWeight || (proposal.referenceKg == nil && previous.planningWeight != value.planningWeight) else { return }
             let next = value == initialSettings ? proposal.coach.target :
-                Coach.result(weights: store.weights, calories: store.dailyCalories, settings: value, today: today).target
+                Coach.result(weights: store.weights, calories: store.coachCalories(through: today),
+                             settings: value, today: today).target
             let preserveIntake = previous.goalWeight != value.goalWeight && daily != nil && daily != recommendation
             recommendation = next
             if !customEnergy && !preserveIntake {

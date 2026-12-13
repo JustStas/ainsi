@@ -195,6 +195,7 @@ struct HealthState: Codable, Equatable {
     var settings = HealthSettings()
     var samples = [HealthSample]()
     var snapshotDate: Date?
+    var history: HealthHistory?
     var lastSync: Date?
     private(set) var pending = [String: HealthWrite]()
     private var desired = [String: HealthWrite]()
@@ -264,6 +265,9 @@ struct HealthState: Codable, Equatable {
         for sample in samples where sample.metric != .weight && sources[sample.sourceID] == nil {
             sources[sample.sourceID] = sample.source
         }
+        for (id, source) in history?.archive ?? [:] where sources[id] == nil {
+            sources[id] = HealthSource(id: id, name: source.name)
+        }
         return sources.values.sorted {
             if $0.name != $1.name { return $0.name < $1.name }
             return $0.id < $1.id
@@ -272,16 +276,22 @@ struct HealthState: Codable, Equatable {
 
     var nutritionByDay: [String: HealthNutrition] {
         guard displaysData, settings.readNutrition else { return [:] }
-        guard let sourceID = settings.resolvedNutritionSource(in: sources) else { return [:] }
-        let selected = samples.filter { $0.metric != .weight && $0.sourceID == sourceID }
-        return Dictionary(grouping: selected, by: { Day.key($0.date) }).compactMapValues { day in
-            guard let first = day.first else { return nil }
-            var totals = [HealthMetric: Double]()
-            for sample in day {
-                totals[sample.metric, default: 0] += sample.value
-            }
-            return HealthNutrition(id: first.id, source: first.source, totals: totals.filter { $0.value.isFinite })
+        let available = sources
+        guard let sourceID = settings.resolvedNutritionSource(in: available),
+              let source = available.first(where: { $0.id == sourceID }) else { return [:] }
+        var days = history?.archive[sourceID]?.days ?? [:]
+        for sample in samples where sample.metric != .weight && sample.sourceID == sourceID {
+            days[Day.key(sample.date), default: .init(id: sample.id)].amounts[sample.metric, default: 0] += sample.value
         }
+        return days.mapValues { day in
+            HealthNutrition(id: day.id, source: source, totals: day.amounts.filter { $0.value.isFinite })
+        }
+    }
+
+    var nutritionDates: Set<String> {
+        var dates = Set(samples.lazy.filter { $0.metric != .weight }.map { Day.key($0.date) })
+        for (_, source) in history?.archive ?? [:] { dates.formUnion(source.days.keys) }
+        return dates
     }
 
     var weightsByDay: [String: HealthSample] {

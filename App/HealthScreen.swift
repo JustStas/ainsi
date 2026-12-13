@@ -92,7 +92,7 @@ struct HealthScreen: View {
                         Toggle("Calories, macros and fibre", isOn: setting(\.readNutrition))
                             .accessibilityIdentifier("health.readNutrition")
                     } header: { Text("Read from Health") }
-                    footer: { Text("Read up to 90 days from other apps. Your Ainsi meals take priority over other apps’ totals for the same day.") }
+                    footer: { Text("Import all available history for the data you select. Your Ainsi meals take priority over other apps’ daily totals.") }
 
                     if draft.readNutrition && connected { sources }
 
@@ -192,7 +192,7 @@ struct HealthScreen: View {
         var parts = [String]()
         if draft.readWeight || draft.readNutrition {
             let types = [draft.readWeight ? "weight" : nil, draft.readNutrition ? "nutrition" : nil].compactMap { $0 }
-            parts.append("Read " + types.joined(separator: " and ") + " from Health.")
+            parts.append("Read " + types.joined(separator: " and ") + " for all available dates from Health.")
         }
         if draft.writeWeight || draft.writeNutrition {
             let types = [draft.writeWeight ? "weigh-ins" : nil, draft.writeNutrition ? "nutrition" : nil].compactMap { $0 }
@@ -256,7 +256,7 @@ struct HealthScreen: View {
                     Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "en_GB"))))
                 }
             }
-            LabeledContent("Samples imported", value: String(store.healthSamples.count))
+            LabeledContent("Days imported", value: String(store.healthImportedDays))
             LabeledContent("Pending writes", value: String(store.healthPendingWrites.count))
         }
         if !health.writeStatus.isEmpty {
