@@ -106,7 +106,7 @@ final class AinsiUITests: XCTestCase {
     func testAddTabRetainsDraftWhenWaterIsCancelled() {
         let app = launch()
         tab("Add", in: app)
-        let note = app.textFields["scan.note"]
+        let note = app.textViews["scan.note"]
         enter("Flat white", into: note)
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         if app.keyboards.firstMatch.exists { app.navigationBars.firstMatch.tap() }
@@ -411,16 +411,57 @@ final class AinsiUITests: XCTestCase {
         let action = app.buttons["scan.analyze"]
         XCTAssertTrue(app.buttons["scan.manual"].waitForExistence(timeout: 8))
         XCTAssertFalse(action.exists)
-        enter("Coffee", into: app.textFields["scan.note"])
+        enter("Coffee", into: app.textViews["scan.note"])
         XCTAssertTrue(action.waitForExistence(timeout: 3))
         XCTAssertTrue(action.label.contains("Sign in to analyze") || action.label.contains("Analyze meal"))
         snapshot(app, "Meal analysis action")
     }
 
+    // An empty canvas can still have a blinking caret and the right accessibility value.
+    // Compare the light and dark ends of the image, excluding isolated pixels.
+    private func hasVisibleLines(_ image: CGImage) -> Bool {
+        var pixels = [UInt8](repeating: 0, count: 96 * 48)
+        pixels.withUnsafeMutableBytes { bytes in
+            let context = CGContext(data: bytes.baseAddress, width: 96, height: 48,
+                                    bitsPerComponent: 8, bytesPerRow: 96,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: 96, height: 48))
+        }
+        pixels.sort()
+        let trim = pixels.count / 50
+        return pixels[pixels.count - 1 - trim] - pixels[trim] > 40
+    }
+
+    func testMealDescriptionStaysVisibleDuringTyping() throws {
+        let app = launch()
+        tab("Add", in: app)
+        let note = app.textViews["scan.note"]
+        tap(note)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        var description = ""
+        for chunk in ["Овсяная каша с ягодами и миндалём, яблоко и два кусочка хлеба с сыром",
+                      "\n\n", "Кофе с молоком и корицей", "\nБанан\nВода\nЧай без сахара"] {
+            note.typeText(chunk)
+            description += chunk
+            XCTAssertEqual(note.value as? String, description)
+            XCTAssertTrue(keyboard.exists)
+            let image = note.screenshot()
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "Meal description while typing"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTAssertTrue(hasVisibleLines(try XCTUnwrap(image.image.cgImage)))
+        }
+        tap(app.buttons["Done"])
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(note.value as? String, description)
+    }
+
     func testFoodDescriptionUsesLibraryWithoutPaperclip() {
         let app = launch()
         tab("Add", in: app)
-        let note = app.textFields["scan.note"]
+        let note = app.textViews["scan.note"]
         enter("Flat white", into: note)
 
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -459,7 +500,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertEqual(saved.count, 0)
 
         tab("Add", in: app)
-        let note = app.textFields["scan.note"]
+        let note = app.textViews["scan.note"]
         enter("Oatmeal at breakfast", into: note)
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
         tab("Today", in: app)
@@ -549,12 +590,12 @@ final class AinsiUITests: XCTestCase {
         tab("Today", in: app)
         tap(app.buttons["date.week.previous"])
         tab("Add", in: app)
-        enter("Овсянка с бананом", into: app.textFields["scan.note"])
+        enter("Овсянка с бананом", into: app.textViews["scan.note"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         let selectedDay = app.buttons["scan.day"].label
         tab("Today", in: app)
         openDraft(in: app)
-        XCTAssertEqual(app.textFields["scan.note"].value as? String, "Овсянка с бананом")
+        XCTAssertEqual(app.textViews["scan.note"].value as? String, "Овсянка с бананом")
         XCTAssertEqual(app.buttons["scan.day"].label, selectedDay)
         let manual = app.buttons["scan.manual"]
         reveal(manual, in: app)
@@ -568,7 +609,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["diary.food"].label.contains("Historical meal"))
         openDraft(in: app)
-        XCTAssertEqual(app.textFields["scan.note"].value as? String, "Овсянка с бананом")
+        XCTAssertEqual(app.textViews["scan.note"].value as? String, "Овсянка с бананом")
         tab("Today", in: app)
         XCTAssertTrue(app.staticTexts["overview.today.energy"].label.contains("300"))
         tab("Today", in: app)
@@ -651,7 +692,7 @@ final class AinsiUITests: XCTestCase {
         continueAfterFailure = false
         let app = layoutApp(["testCorrection"])
         tab("Add", in: app)
-        let note = app.textFields["scan.note"]
+        let note = app.textViews["scan.note"]
         let description = "Oatmeal with berries"
         enter(description, into: note)
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
@@ -2416,14 +2457,14 @@ final class AinsiUITests: XCTestCase {
         reveal(app.buttons["scan.sample"], in: app)
         tap(app.buttons["scan.sample"])
         #endif
-        for _ in 0..<5 where !app.textFields["scan.note"].isHittable { app.swipeDown() }
-        enter("Half the order", into: app.textFields["scan.note"])
+        for _ in 0..<5 where !app.textViews["scan.note"].isHittable { app.swipeDown() }
+        enter("Half the order", into: app.textViews["scan.note"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         app.terminate()
         app.launch()
         openDraft(in: app, dayOffset: -1)
         XCTAssertEqual(app.buttons["scan.day"].label, original)
-        XCTAssertEqual(app.textFields["scan.note"].value as? String, "Half the order")
+        XCTAssertEqual(app.textViews["scan.note"].value as? String, "Half the order")
         #if targetEnvironment(simulator)
         XCTAssertTrue(app.buttons["scan.removePhoto"].exists)
         tap(app.buttons["scan.previewPhoto"])
@@ -2440,7 +2481,7 @@ final class AinsiUITests: XCTestCase {
     func testMoveHistoricalFoodAndEditPortionWithoutDuplicatingIt() {
         let app = launch()
         tab("Add", in: app)
-        enter("Unfinished dinner", into: app.textFields["scan.note"])
+        enter("Unfinished dinner", into: app.textViews["scan.note"])
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         tab("Today", in: app)
         selectDay(-1, in: app)
@@ -2632,7 +2673,7 @@ extension AinsiUITests {
         let app = startSlowCorrection(saved: false)
         tap(app.buttons["correction.minimize"])
         tab("Add", in: app)
-        let note = app.textFields["scan.note"]
+        let note = app.textViews["scan.note"]
         enter("Oatmeal", into: note)
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
         tab("Today", in: app)
@@ -3229,7 +3270,7 @@ extension AinsiUITests {
         let add = layoutApp([])
         tab("Add", in: add)
         snapshot(add, "empty-add")
-        let note = add.textFields["scan.note"]
+        let note = add.textViews["scan.note"]
         for _ in 0..<4 where !note.isHittable { scrollToMacros(add) }
         tap(note)
         snapshot(add, "add-keyboard")
@@ -3298,7 +3339,7 @@ extension AinsiUITests {
     func testResumingMealKeepsItsCountryAndThePreferredCountry() {
         let app = launch()
         let preferredCountry = app.buttons["settings.country"]
-        let note = app.textFields["scan.note"]
+        let note = app.textViews["scan.note"]
         let draftCountry = app.buttons["scan.country"]
 
         func chooseCountry(_ name: String, code: String) {
@@ -3355,7 +3396,7 @@ extension AinsiUITests {
         selectDay(-1, in: app)
         tab("Add", in: app)
         let old = app.buttons["scan.day"].label
-        enter("Pending breakfast", into: app.textFields["scan.note"])
+        enter("Pending breakfast", into: app.textViews["scan.note"])
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         tab("Today", in: app)
         let draft = app.buttons.matching(identifier: "diary.draft").firstMatch
@@ -3376,7 +3417,7 @@ extension AinsiUITests {
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].waitForExistence(timeout: 8))
         openDraft(in: app, dayOffset: -1)
-        XCTAssertEqual(app.textFields["scan.note"].value as? String,"Pending breakfast")
+        XCTAssertEqual(app.textViews["scan.note"].value as? String,"Pending breakfast")
         XCTAssertEqual(app.buttons["scan.day"].label,old)
     }
 }
@@ -3396,7 +3437,7 @@ extension AinsiUITests {
         XCTAssertTrue(app.buttons["scan.previewPhoto"].exists)
         tap(app.buttons["food.close"])
         tap(app.alerts.buttons["Discard changes"])
-        XCTAssertTrue(app.buttons["scan.note"].exists || app.textFields["scan.note"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["scan.note"].exists || app.textViews["scan.note"].waitForExistence(timeout: 5))
     }
 }
 extension AinsiUITests {
@@ -3656,7 +3697,7 @@ extension AinsiUITests {
         tab("Today", in: app)
         selectDay(-1, in: app)
         tab("Add", in: app)
-        let note = app.textFields["scan.note"]
+        let note = app.textViews["scan.note"]
         enter("Lunch", into: note)
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         let prior = day.label
@@ -3697,7 +3738,7 @@ extension AinsiUITests {
         continueAfterFailure = false
         let app = layoutApp([])
         tab("Add", in: app)
-        enter("One plain croissant and one black coffee at Pret A Manger, London", into: app.textFields["scan.note"])
+        enter("One plain croissant and one black coffee at Pret A Manger, London", into: app.textViews["scan.note"])
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
         let sample = app.buttons["scan.sample"]
         reveal(sample, in: app)
@@ -3732,7 +3773,7 @@ extension AinsiUITests {
         continueAfterFailure = false
         let app = layoutApp(["ainsiStreamFixture", "ainsiPartialResult"])
         tab("Add", in: app)
-        enter("Lunch", into: app.textFields["scan.note"])
+        enter("Lunch", into: app.textViews["scan.note"])
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
         tap(app.buttons["scan.analyze"])
         let save = app.buttons["food.save"]
@@ -3765,7 +3806,7 @@ extension AinsiUITests {
         continueAfterFailure = false
         let app = layoutApp(["ainsiStreamFixture"])
         tab("Add", in: app)
-        enter("Lunch", into: app.textFields["scan.note"])
+        enter("Lunch", into: app.textViews["scan.note"])
         if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
         tap(app.buttons["scan.analyze"])
         XCTAssertTrue(app.buttons["scan.stop"].waitForExistence(timeout: 4))
@@ -3840,7 +3881,7 @@ extension AinsiUITests {
         XCTAssertTrue(rows.firstMatch.label.contains("0.4 servings"), rows.firstMatch.label)
         XCTAssertFalse(app.buttons.matching(identifier: "diary.draft").firstMatch.exists)
         tab("Add", in: app)
-        XCTAssertTrue(app.textFields["scan.note"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textViews["scan.note"].waitForExistence(timeout: 5))
     }
 }
 
@@ -3878,7 +3919,7 @@ extension AinsiUITests {
     func testFoodNoteContinuesIntoManualDrinkWithoutExtraDraft() {
         let app = launch()
         tab("Add", in: app)
-        enter("Tea", into: app.textFields["scan.note"])
+        enter("Tea", into: app.textViews["scan.note"])
         reveal(app.buttons["scan.manual"], in: app)
         tap(app.buttons["scan.manual"])
         let name = app.textFields["food.name"]
@@ -3902,7 +3943,7 @@ extension AinsiUITests {
     func testKeepAnalysisWhenStartingANewMeal() {
         let app = layoutApp(["ainsiStreamFixture"])
         tab("Add", in: app)
-        enter("Lunch", into: app.textFields["scan.note"])
+        enter("Lunch", into: app.textViews["scan.note"])
         if app.buttons["Done"].exists { tap(app.buttons["Done"]) }
         tap(app.buttons["scan.analyze"])
         tap(app.buttons["scan.options"])
@@ -4125,7 +4166,7 @@ extension AinsiUITests {
         XCTAssertTrue(app.buttons["diary.food"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 6)
         tab("Add", in: app)
-        enter("Flat white", into: app.textFields["scan.note"])
+        enter("Flat white", into: app.textViews["scan.note"])
         snapshot(app, "Description-keyboard")
         tap(app.buttons["scan.manual"])
         XCTAssertTrue(app.textFields["food.name"].waitForExistence(timeout: 4))

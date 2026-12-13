@@ -653,24 +653,46 @@ struct Capture: View {
         .accessibilityIdentifier(embedded || editing != nil ? "scan.day" : "food.day")
     }
 
+    private var mealDescription: some View {
+        // Keep a single native multiline editor and a stable font throughout composition.
+        // Only the sizing text is capped. The editor can scroll past the sixth line.
+        let font = Font.title3.weight(.medium)
+        return ZStack(alignment: .topLeading) {
+            if session.note.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("What did you eat?").font(noteFocused ? font : .title2.bold())
+                        .foregroundStyle(noteFocused ? theme.muted : theme.ink)
+                    if !noteFocused {
+                        Text("Tap to describe your meal or add a photo")
+                            .font(.subheadline).foregroundStyle(theme.muted)
+                    }
+                }
+            } else {
+                // A zero-width space counts a trailing Return without changing the draft.
+                Text(verbatim: session.note + "\u{200B}").font(font).lineLimit(6).hidden()
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
+        .accessibilityHidden(true)
+        .overlay {
+            TextEditor(text: $work.session.note)
+                .font(font)
+                .foregroundStyle(theme.ink)
+                .scrollContentBackground(.hidden)
+                .focused($noteFocused)
+                .accessibilityLabel("What did you eat?")
+                .accessibilityIdentifier("scan.note")
+                // Align the text container with the card and clip scrolled lines to it.
+                .padding(.vertical, -8)
+                .clipped()
+                .padding(.horizontal, -5)
+        }
+    }
+
     @ViewBuilder private var choosePhoto: some View {
         VStack(alignment: .leading, spacing: 14) {
             if barcode == nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    if session.note.isEmpty {
-                        Text("What did you eat?").font(.title2.bold()).accessibilityHidden(true)
-                    }
-                    let hint = Text("Tap to describe your meal or add a photo").foregroundColor(theme.muted)
-                    TextField("What did you eat?", text: $work.session.note, prompt: hint, axis: .vertical)
-                        .font(session.note.isEmpty ? .subheadline : .title3.weight(.medium))
-                        .focused($noteFocused)
-                        .lineLimit(1...6)
-                        .accessibilityLabel("What did you eat?")
-                        .accessibilityIdentifier("scan.note")
-                }
-                .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
-                .contentShape(Rectangle())
-                .onTapGesture { noteFocused = true }
+                mealDescription
             } else {
                 Text("Include the nutrition table and product name.").font(.subheadline)
                 TextField("Product name or portion (optional)", text: $work.session.note, axis: .vertical)
