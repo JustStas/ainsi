@@ -71,6 +71,33 @@ Start with native SwiftUI or UIKit controls and use Apple’s Liquid Glass style
 
 Select a simulator in Xcode and press **⌘U**. Unit tests are in [Tests](Tests), and UI tests are in [UITests](UITests). To check layouts at different text sizes, run `bash Scripts/check-layout.sh <UDID>` on a dedicated simulator.
 
+## TestFlight releases
+
+The release command targets the **Ainsi Beta** external group. It builds the committed snapshot at `HEAD`, runs `AinsiTests` alongside the archive, checks both signatures and entitlements, and uploads through Xcode. Fastlane’s Spaceship client handles build numbering, What to Test, automatic notifications, Beta App Review and the final check for **Testing** in the group. The command never submits an App Store release.
+
+On a new release Mac, sign in to Xcode, install a compatible Ruby with Bundler (tested with Homebrew Ruby 3.3) and run `make beta-setup`. Store the App Store Connect team key with the App Manager role at `~/.config/ainsi/testflight/AuthKey_<key_id>.p8`. In the same directory, put the following fields in `config.json`. Use strings, keep both files outside Git and restrict access to the owner (`700` on the directory, `600` on each file).
+
+```json
+{
+  "key_id": "<App Store Connect key ID>",
+  "issuer_id": "<issuer UUID>",
+  "team_id": "<Apple Developer team ID>",
+  "app_id": "<numeric Apple app ID>",
+  "group_id": "<external group UUID>"
+}
+```
+
+| Command | Action |
+| --- | --- |
+| `make beta-test` | Run the release tests against simulated Apple responses. |
+| `make beta-status` | Read the latest build and the next number. Use `BUILD=123` to inspect a specific build. |
+| `make beta-dry-run` | Run local tests and verify the signed archive without uploading. Use `SIMULATOR_ID` to select a specific iPhone simulator. |
+| `make beta` | Release to external testers and wait for confirmation. Use `NOTES=/path/to/notes.txt` to replace the [default English test plan](Scripts/what-to-test.en-GB.txt). |
+| `make beta-bg` | Start the same release in the background and print the log path. |
+| `make beta-resume` | Continue the last confirmed upload on this Mac, using its original build number and notes. |
+
+The first upload must complete before a release can resume. If Xcode reports a connection failure during upload, check `make beta-status` before retrying. Repeating `make beta` for the last successfully uploaded commit reuses the recorded build. The command waits up to two hours for processing and review. Use `make beta-resume` if the wait times out. Logs go to `~/Library/Logs/Ainsi/TestFlight`, and uploaded archives go to Xcode Organizer.
+
 ## License
 
 The app’s source code is available under the [MIT License](LICENSE).

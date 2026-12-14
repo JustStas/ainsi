@@ -1,0 +1,4 @@
+• Update in place and check that your diary, goals and settings are still there.
+• In Today, log a meal, adjust its portion and check the calorie and macro totals.
+• Add water and a weigh-in from the + menu. Check Today and Progress for the new entries.
+• If something looks wrong, send a screenshot and the steps to reproduce it using TestFlight.
