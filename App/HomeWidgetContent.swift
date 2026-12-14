@@ -365,9 +365,7 @@ struct HomeWidgetContent: View {
     }
 
     private func actionLabel(_ action: WidgetButtonAction, title: Bool) -> some View {
-        let water = action == .water || action == .glass
-        let tint = water ? blue : title ? theme.positive : theme.ink
-        return HStack(spacing: 4) {
+        HStack(spacing: 4) {
             if action == .glass && !title {
                 Image(systemName: "plus").font(.caption.bold())
             }
@@ -375,8 +373,8 @@ struct HomeWidgetContent: View {
             if title { Text(action.label).font(.subheadline.weight(.semibold)) }
         }
         .frame(minWidth: 44, maxWidth: title ? .infinity : 44, minHeight: 44)
-        .foregroundStyle(tint)
-        .background(tint.opacity(water || title ? 0.14 : 0.08), in: Capsule())
+        .foregroundStyle(theme.ink)
+        .background(theme.ink.opacity(0.08), in: Capsule())
         .contentShape(Rectangle())
     }
 }
