@@ -17,6 +17,28 @@ enum CloudTransportError: Error {
     case accountChanged, invalidSnapshot, missingSaveResult
 }
 
+#if DEBUG
+/// Isolated UI fixture for an offline launch followed by a manual retry.
+@MainActor final class CloudRetryFixture: CloudTransport {
+    private var offline = true
+    private var data: Data?
+
+    func account() async throws -> String { "ui-fixture" }
+
+    func fetch() async throws -> CloudSnapshot {
+        if offline {
+            offline = false
+            throw CKError(.networkUnavailable)
+        }
+        return CloudSnapshot(data: data)
+    }
+
+    func save(_ data: Data, replacing snapshot: CloudSnapshot) async throws {
+        self.data = data
+    }
+}
+#endif
+
 @MainActor
 final class AppleCloudTransport: CloudTransport {
     private lazy var container = CKContainer(identifier: "iCloud.local.ration.Ritm")

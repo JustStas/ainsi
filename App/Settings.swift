@@ -5,150 +5,115 @@ struct SettingsScreen: View {
     @Binding var selection: ThemeSelection
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: Diary
     @EnvironmentObject private var health: HealthService
     @ObservedObject private var auth = Auth.shared
     @AppStorage(FoodAnalysisPreferences.modelKey) private var analysisModel = ""
     @AppStorage("foodRegion") private var country = "GB"
     @AppStorage("progressChangesFirst") private var changesFirst = false
-    @State private var detail: Detail?
-    @Environment(\.colorScheme) private var scheme
+    @AppStorage("barcodeAutoFill") private var autoFill: Bool?
 
-    private enum Detail: String, Identifiable {
-        case health, account, country
-        var id: Self { self }
+    private var healthStatus: (text: String, warning: Bool) {
+        if !health.available { return ("Unavailable", false) }
+        if !store.healthSettings.enabled { return ("Not connected", false) }
+        if store.needsHealthNutritionSource { return ("Choose source", true) }
+        if health.needsWriteAccess { return ("Check access", true) }
+        if health.isSyncing { return ("Syncing…", false) }
+        if health.error != nil { return ("Check sync", true) }
+        return ("Connected", false)
     }
 
-    private var healthStatus: String {
-        if !health.available { return "Unavailable" }
-        if !store.healthSettings.enabled { return "Not connected" }
-        if store.needsHealthNutritionSource { return "Choose source" }
-        return health.needsWriteAccess ? "Check access" : "Connected"
+    private var barcodeStatus: String {
+        guard autoFill == true else { return "Labels only" }
+        return auth.connected ? "Auto-fill" : "Sign in to fill"
     }
 
     var body: some View {
         List {
-            Section("Appearance") {
+            Section("Data & sync") {
+                CloudSettingsLink()
                 NavigationLink {
-                    ThemeGallery(appliedTheme: $selection)
+                    HealthScreen(embedded: true)
                 } label: {
-                    row("Theme", icon: "paintpalette", value: selection.surfaceName(system: scheme))
-                }
-                .accessibilityIdentifier("settings.theme")
-                .listRowBackground(theme.panel)
-
-                Picker("Below weight in Progress", selection: $changesFirst) {
-                    Text("Energy balance").tag(false)
-                    Text("Weight changes").tag(true)
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.progress.order")
-                .listRowBackground(theme.panel)
-            }
-
-            Section("Connections") {
-                Button { detail = .health } label: {
-                    row("Apple Health", icon: "heart", value: healthStatus)
+                    SettingsRow("Apple Health", "heart.fill", .pink, healthStatus.text, warning: healthStatus.warning)
                 }
                 .accessibilityIdentifier("settings.health")
-                .listRowBackground(theme.panel)
-
-                Button { detail = .account } label: {
-                    row("Account", icon: "person.crop.circle", value: auth.connected ? "Connected" : "Signed out")
+            }
+            .listRowBackground(theme.panel)
+            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            Section("Food analysis") {
+                NavigationLink {
+                    LoginScreen(embedded: true)
+                } label: {
+                    SettingsRow("ChatGPT", "person.crop.circle", .mint, auth.connected ? "Connected" : "Sign in")
                 }
                 .accessibilityIdentifier("settings.account")
-                .listRowBackground(theme.panel)
-
-                Label(store.cloudStatus, systemImage: "icloud")
-                    .font(.subheadline)
-                    .foregroundStyle(theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("settings.icloud")
-                    .listRowBackground(theme.panel)
-            }
-
-            Section {
-                Button { detail = .country } label: {
-                    row("Preferred country", icon: "globe", value: RegionPicker.name(country))
-                }
-                .accessibilityIdentifier("settings.country")
-                .listRowBackground(theme.panel)
 
                 NavigationLink {
                     FoodModelSettings()
                 } label: {
-                    row("Model settings", icon: "sparkles",
-                        value: analysisModel.isEmpty ? "Automatic" : FoodAnalysisPreferences.modelName(analysisModel))
+                    SettingsRow("Model & instructions", "sparkles", .purple,
+                                analysisModel.isEmpty ? "Automatic" : FoodAnalysisPreferences.modelName(analysisModel))
                 }
                 .accessibilityIdentifier("settings.model")
-                .listRowBackground(theme.panel)
 
-                BarcodeAnalysisPreference(showsPanel: false)
-                    .foregroundStyle(theme.ink)
-                    .listRowBackground(theme.panel)
-            } header: {
-                Text("Food analysis")
+                NavigationLink {
+                    RegionPicker(preferredCountry: country) { country = $0 }
+                } label: {
+                    SettingsRow("Preferred country", "globe", .blue, RegionPicker.name(country))
+                }
+                .accessibilityIdentifier("settings.country")
+
+                NavigationLink {
+                    BarcodeSettings()
+                } label: {
+                    SettingsRow("Barcode scans", "barcode", theme.muted, barcodeStatus, warning: autoFill == true && !auth.connected)
+                }
+                .accessibilityIdentifier("settings.barcode")
             }
-
-            Section {
-                Link(destination: URL(string: "https://t.me/+2U5n1B-C5NBiZWQy")!) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 12) {
-                            Image("TelegramLogo")
-                                .accessibilityHidden(true)
-                            if !textSize.isAccessibilitySize { telegramTitle }
-                            Spacer(minLength: 0)
-                            Image(systemName: "arrow.up.right")
-                                .font(.subheadline)
-                                .foregroundStyle(theme.muted)
-                                .accessibilityHidden(true)
-                        }
-                        if textSize.isAccessibilitySize { telegramTitle }
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+            .listRowBackground(theme.panel)
+            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            Section("Personalisation") {
+                NavigationLink {
+                    ThemeGallery(appliedTheme: $selection)
+                } label: {
+                    SettingsRow("Appearance", "paintpalette", .orange, selection.surfaceName(system: scheme))
                 }
-                .accessibilityIdentifier("settings.telegram")
-                .listRowBackground(theme.panel)
+                .accessibilityIdentifier("settings.theme")
 
-                ShareDiagnosticsButton()
-                    .accessibilityIdentifier("settings.diagnostics")
-                    .listRowBackground(theme.panel)
-            } header: {
-                Text("Feedback")
-            } footer: {
-                Text("Diagnostics for the last 20 analysis attempts and connection tests stay on this iPhone until you share them. They exclude meal and account details.")
+                NavigationLink {
+                    ProgressLayoutSettings(changesFirst: $changesFirst)
+                } label: {
+                    SettingsRow("Progress layout", "chart.xyaxis.line", .orange,
+                                changesFirst ? "Weight → Changes" : "Weight → Energy")
+                }
+                .accessibilityIdentifier("settings.progress.order")
             }
-
-            Section {
-                externalLink("GitHub", destination: URL(string: "https://github.com/JustStas/ainsi")!) {
-                    Image("GitHubLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 22, height: 22)
+            .listRowBackground(theme.panel)
+            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            Section("Support") {
+                NavigationLink {
+                    FeedbackSettings()
+                } label: {
+                    SettingsRow("Feedback & diagnostics", "bubble.left.and.bubble.right", .blue)
                 }
-                .accessibilityIdentifier("settings.github")
+                .accessibilityIdentifier("settings.feedback")
 
-                externalLink("Privacy Policy", destination: URL(string: "https://github.com/JustStas/ainsi/blob/main/PRIVACY.md")!) {
-                    Image(systemName: "hand.raised").foregroundStyle(theme.accent)
+                NavigationLink {
+                    AboutSettings()
+                } label: {
+                    SettingsRow("About Ainsi", "info.circle", theme.muted, AboutSettings.version)
                 }
-                .accessibilityIdentifier("settings.privacyPolicy")
-
-                Text("[Food Icon Pack Classic](https://foodiconpack.com) by Michael Bollin · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Icons resized and tinted for Ainsi.")
-                    .font(.footnote).foregroundStyle(theme.muted)
-                    .listRowBackground(theme.panel)
-            } header: {
-                Text("About")
-            } footer: {
-                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-                   let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-                    Text(verbatim: "Ainsi \(version) (\(build))")
-                        .accessibilityIdentifier("settings.version")
-                }
+                .accessibilityIdentifier("settings.about")
             }
+            .listRowBackground(theme.panel)
+            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(.custom(10))
+        .contentMargins(.top, 4, for: .scrollContent)
+        .environment(\.defaultMinListRowHeight, 50)
         .scrollContentBackground(.hidden)
         .background(theme.bg)
         .navigationTitle("Settings")
@@ -160,58 +125,239 @@ struct SettingsScreen: View {
                     .accessibilityIdentifier("settings.close")
             }
         }
-        .sheet(item: $detail) { detail in
-            Group {
-                switch detail {
-                case .health: HealthScreen()
-                case .account: LoginScreen()
-                case .country: RegionPicker { country = $0 }
+    }
+}
+
+struct SettingsIcon: View {
+    let symbol: String
+    let color: Color
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 29
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.body.weight(.medium))
+            .foregroundStyle(color)
+            .frame(width: size, height: size)
+            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.29))
+            .accessibilityHidden(true)
+    }
+}
+
+struct SettingsRow: View {
+    @Environment(\.ainsiTheme) private var theme
+    let title: String
+    let symbol: String
+    let color: Color
+    let value: String
+    let warning: Bool
+
+    init(_ title: String, _ symbol: String, _ color: Color, _ value: String = "", warning: Bool = false) {
+        self.title = title
+        self.symbol = symbol
+        self.color = color
+        self.value = value
+        self.warning = warning
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SettingsIcon(symbol: symbol, color: color)
+            CardPair(alignment: .center, spacing: 2) {
+                Text(title).foregroundStyle(theme.ink)
+            } trailing: {
+                if !value.isEmpty {
+                    Text(value)
+                        .font(.subheadline.weight(warning ? .medium : .regular))
+                        .foregroundStyle(warning ? theme.warning : theme.muted)
                 }
             }
-            .preferredColorScheme(selection.mode.override)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(value))
+    }
+}
+
+private struct ProgressLayoutSettings: View {
+    @Binding var changesFirst: Bool
+    @Environment(\.ainsiTheme) private var theme
+
+    private enum SectionKind: String {
+        case weight = "Weight", energy = "Energy balance", change = "Weight changes"
+
+        var details: (symbol: String, color: Color, description: String) {
+            switch self {
+            case .weight: ("scalemass", .green, "Weigh-ins, trend and goal")
+            case .energy: ("chart.bar.fill", .orange, "Intake, estimated burn and balance")
+            case .change: ("chart.xyaxis.line", .green, "Change over time and per week")
+            }
         }
     }
 
-    private var telegramTitle: some View {
-        Text("Join Ainsi Beta on Telegram")
-            .foregroundStyle(theme.ink)
-            .fixedSize(horizontal: false, vertical: true)
+    private var order: [SectionKind] {
+        changesFirst ? [.weight, .change, .energy] : [.weight, .energy, .change]
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Show below Weight", selection: $changesFirst) {
+                    Text("Energy balance").tag(false)
+                    Text("Weight changes").tag(true)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                .listRowBackground(theme.panel)
+            } header: {
+                Text("Show below Weight")
+            } footer: {
+                Text("Weight always appears first.")
+            }
+            Section("Preview") {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(order.enumerated()), id: \.element) { index, item in
+                        let details = item.details
+                        HStack(spacing: 12) {
+                            Text("\(index + 1)").font(.subheadline.monospacedDigit()).foregroundStyle(theme.muted)
+                            SettingsIcon(symbol: details.symbol, color: details.color)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.rawValue)
+                                Text(details.description).font(.footnote).foregroundStyle(theme.muted)
+                            }
+                        }
+                    }
+                }
+                .animation(.default, value: changesFirst)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("settings.progress.preview")
+                .accessibilityLabel("Preview")
+                .accessibilityValue(Text(order.map(\.rawValue).joined(separator: ", ")))
+                .listRowBackground(theme.panel)
+            }
+        }
+        .settingsPage("Progress layout", theme: theme)
+    }
+}
+
+private struct BarcodeSettings: View {
+    @Environment(\.ainsiTheme) private var theme
+    @ObservedObject private var auth = Auth.shared
+    @AppStorage("barcodeAutoFill") private var autoFill: Bool?
+
+    var body: some View {
+        Form {
+            Section {
+                BarcodeAnalysisPreference(showsPanel: false)
+                    .listRowBackground(theme.panel)
+                if autoFill == true && !auth.connected {
+                    NavigationLink("Sign in to ChatGPT") { LoginScreen(embedded: true) }
+                        .listRowBackground(theme.panel)
+                }
+            } header: {
+                Text("Product labels")
+            } footer: {
+                Text("Scans start with the nutrition label. Automatic estimates use a separate model and skip web search and your additional instructions.")
+            }
+        }
+        .settingsPage("Barcode scans", theme: theme)
+    }
+}
+
+extension View {
+    func settingsPage(_ title: String, theme: Theme) -> some View {
+        self.foregroundStyle(theme.ink)
+            .scrollContentBackground(.hidden)
+            .background(theme.bg)
+            .tint(theme.accent)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct FeedbackSettings: View {
+    @Environment(\.ainsiTheme) private var theme
+
+    var body: some View {
+        Form {
+            Section("Feedback") {
+                Link(destination: URL(string: "https://t.me/+2U5n1B-C5NBiZWQy")!) {
+                    HStack(spacing: 12) {
+                        Image("TelegramLogo").accessibilityHidden(true)
+                        Text("Join Ainsi Beta on Telegram")
+                            .foregroundStyle(theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right").font(.subheadline)
+                            .foregroundStyle(theme.muted).accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("settings.telegram")
+                .listRowBackground(theme.panel)
+            }
+            Section {
+                ShareDiagnosticsButton()
+                    .accessibilityIdentifier("settings.diagnostics")
+                    .listRowBackground(theme.panel)
+            } header: {
+                Text("Diagnostics")
+            } footer: {
+                Text("Diagnostics for the last 20 analysis attempts and connection tests stay on this iPhone until you share them. They exclude meal and account details.")
+            }
+        }
+        .settingsPage("Feedback & diagnostics", theme: theme)
+    }
+}
+
+private struct AboutSettings: View {
+    @Environment(\.ainsiTheme) private var theme
+
+    static var version: String {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return "" }
+        return "\(version) (\(build))"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                externalLink("Privacy Policy", destination: URL(string: "https://github.com/JustStas/ainsi/blob/main/PRIVACY.md")!) {
+                    Image(systemName: "hand.raised").foregroundStyle(theme.accent)
+                }
+                .accessibilityIdentifier("settings.privacyPolicy")
+
+                externalLink("GitHub", destination: URL(string: "https://github.com/JustStas/ainsi")!) {
+                    Image("GitHubLogo").resizable().scaledToFit().frame(width: 22, height: 22)
+                }
+                .accessibilityIdentifier("settings.github")
+            } header: {
+                Text(verbatim: "Ainsi \(Self.version)")
+                    .accessibilityIdentifier("settings.version")
+            }
+            Section("Credits") {
+                Text("[Food Icon Pack Classic](https://foodiconpack.com) by Michael Bollin · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Icons resized and tinted for Ainsi.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+                    .listRowBackground(theme.panel)
+            }
+        }
+        .settingsPage("About Ainsi", theme: theme)
     }
 
     private func externalLink<Icon: View>(_ title: LocalizedStringKey, destination: URL, @ViewBuilder icon: () -> Icon) -> some View {
         Link(destination: destination) {
             HStack {
-                Label {
-                    Text(title).foregroundStyle(theme.ink)
-                } icon: {
-                    icon().accessibilityHidden(true)
-                }
+                Label { Text(title).foregroundStyle(theme.ink) } icon: { icon().accessibilityHidden(true) }
                 Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.subheadline)
-                    .foregroundStyle(theme.muted)
-                    .accessibilityHidden(true)
+                Image(systemName: "arrow.up.right").font(.subheadline)
+                    .foregroundStyle(theme.muted).accessibilityHidden(true)
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .listRowBackground(theme.panel)
     }
-
-    private func row(_ title: LocalizedStringKey, icon: String, value: String) -> some View {
-        LabeledContent {
-            Text(value).foregroundStyle(theme.muted)
-        } label: {
-            Label {
-                Text(title).foregroundStyle(theme.ink)
-            } icon: {
-                Image(systemName: icon).foregroundStyle(theme.accent)
-            }
-        }
-        .frame(minHeight: 44)
-    }
 }
-
 private struct ShareDiagnosticsButton: View {
     @Environment(\.ainsiTheme) private var theme
     @State private var diagnostics: DiagnosticReport?
@@ -274,7 +420,7 @@ struct ThemeGallery: View {
                 .toolbarBackground(palette.bg, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
                 .toolbarColorScheme(palette.heroAppearance, for: .navigationBar)
-                .navigationTitle("Theme")
+                .navigationTitle("Appearance")
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationBarBackButtonHidden(applying)
                 .toolbar {
@@ -302,6 +448,8 @@ struct ThemeGallery: View {
                         Spacer()
                         Text("1 of 2").font(.subheadline).foregroundStyle(palette.muted)
                     }
+                } else {
+                    modePicker
                 }
                 ThemeSample(palette: palette, compact: compact)
                 VStack(alignment: .leading, spacing: compact ? 7 : 12) {
@@ -343,13 +491,14 @@ struct ThemeGallery: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: compact ? 6 : 10) {
-                    Text("Appearance").font(.headline)
-                    Picker("Appearance", selection: $draft.mode) {
-                        ForEach(ThemeMode.allCases) { mode in Text(mode.name).tag(mode) }
+                if onContinue != nil {
+                    VStack(alignment: .leading, spacing: compact ? 6 : 10) {
+                        Text("Appearance").font(.headline)
+                        modePicker
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("settings.theme.mode")
+                } else {
+                    Text("The app icon sets the accent and nutrient colours. Tap the tick to apply your changes.")
+                        .font(.footnote).foregroundStyle(palette.muted)
                 }
             }
             .padding(.horizontal, 16)
@@ -370,6 +519,14 @@ struct ThemeGallery: View {
         } message: {
             Text(failure ?? "")
         }
+    }
+
+    private var modePicker: some View {
+        Picker("Appearance", selection: $draft.mode) {
+            ForEach(ThemeMode.allCases) { mode in Text(mode.name).tag(mode) }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("settings.theme.mode")
     }
 
     private func option<Artwork: View>(_ name: String, selected: Bool, palette: Theme, compact: Bool,
@@ -483,12 +640,10 @@ private struct FoodModelSettings: View {
     @State private var loading = false
     @State private var loadFailed = false
     @State private var refresh = 0
-    @State private var testID: UUID?
-    @State private var testResult: TestResult?
 
-    private enum TestResult {
-        case success(String)
-        case failure(String)
+    private struct CatalogRequest: Equatable {
+        let account: String?
+        let refresh: Int
     }
 
     private var effectiveModel: String? {
@@ -504,7 +659,128 @@ private struct FoodModelSettings: View {
         Binding(get: { efforts.contains(effort) ? effort : "" }, set: { effort = $0 })
     }
 
-    private var connectionTest: some View {
+    var body: some View {
+        Form {
+            if !auth.connected {
+                Section {
+                    NavigationLink {
+                        LoginScreen(embedded: true)
+                    } label: {
+                        Label("Sign in to ChatGPT", systemImage: "person.crop.circle")
+                    }
+                    .accessibilityIdentifier("modelSettings.signIn")
+                    .listRowBackground(theme.panel)
+                } footer: {
+                    Text("Sign in to see models available on your plan.")
+                }
+            }
+            Section {
+                Picker("Model", selection: $model) {
+                    Text("Automatic").tag("")
+                    if !model.isEmpty && !(catalog ?? []).contains(model) {
+                        Text(FoodAnalysisPreferences.modelName(model)).tag(model)
+                    }
+                    ForEach(catalog ?? [], id: \.self) { slug in
+                        Text(FoodAnalysisPreferences.modelName(slug)).tag(slug)
+                    }
+                }
+                .disabled(!auth.connected)
+                .accessibilityIdentifier("modelSettings.model")
+                .listRowBackground(theme.panel)
+                if loading {
+                    ProgressView("Loading models…").listRowBackground(theme.panel)
+                } else if loadFailed {
+                    Button("Retry loading models") { refresh += 1 }.listRowBackground(theme.panel)
+                }
+                Picker("Reasoning effort", selection: effortSelection) {
+                    Text("Model default").tag("")
+                    ForEach(efforts, id: \.self) { value in
+                        Text(value == "xhigh" ? "Extra high" : value.capitalized).tag(value)
+                    }
+                }
+                .accessibilityIdentifier("modelSettings.effort")
+                .disabled(!auth.connected || efforts.isEmpty)
+                .listRowBackground(theme.panel)
+            } footer: {
+                if let catalog, let automatic = Analyzer.automaticModel(in: catalog) {
+                    if !model.isEmpty && !catalog.contains(model) {
+                        Text("Your selected model is unavailable. Choose another model or Automatic.")
+                    } else {
+                        Text("Automatic currently uses \(FoodAnalysisPreferences.modelName(automatic)) for photos. Higher reasoning effort can take longer.")
+                    }
+                } else if catalog?.isEmpty == true {
+                    Text("Your account has no models available for photo analysis.")
+                }
+                Text("Applies to meal analysis and corrections. Barcode estimates use a separate model.")
+            }
+
+            Section {
+                TextEditor(text: $instructions)
+                    .accessibilityLabel("Additional instructions")
+                    .accessibilityIdentifier("modelSettings.instructions")
+                    .frame(minHeight: 110)
+                    .scrollContentBackground(.hidden)
+                    .listRowBackground(theme.panel)
+            } header: {
+                Text("Additional instructions")
+            } footer: {
+                Text("For example, “My usual coffee is a flat white with oat milk.” Saved on this device and sent with food analyses. Notes for the current meal take priority.")
+            }
+
+            Section {
+                Picker("Web search", selection: $search) {
+                    Text("Automatic").tag("auto")
+                    Text("Always").tag("always")
+                    Text("Off").tag("off")
+                }
+                .accessibilityIdentifier("modelSettings.search")
+                .listRowBackground(theme.panel)
+            } header: {
+                Text("Advanced")
+            } footer: {
+                switch search {
+                case "off":
+                    Text("Meals and corrections still use ChatGPT. Without web search, values missing from photos and notes are estimated.")
+                case "always":
+                    Text("Requests a web search for each meal analysis or correction.")
+                default:
+                    Text("Searches when needed, including for menus and branded products.")
+                }
+            }
+        }
+        .settingsPage("Model & instructions", theme: theme)
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: CatalogRequest(account: auth.connected ? auth.active?.id : nil, refresh: refresh)) {
+            catalog = nil
+            loadFailed = false
+            loading = false
+            guard auth.connected else { return }
+            loading = true
+            do {
+                let models = try await Analyzer.foodAnalysisModels()
+                try Task.checkCancellation()
+                catalog = models
+            } catch {
+                if !Task.isCancelled { loadFailed = true }
+            }
+            if !Task.isCancelled { loading = false }
+        }
+    }
+}
+
+struct ChatGPTConnectionTest: View {
+    @Environment(\.ainsiTheme) private var theme
+    @ObservedObject private var auth = Auth.shared
+    @AppStorage(FoodAnalysisPreferences.modelKey) private var model = ""
+    @State private var testID: UUID?
+    @State private var testResult: TestResult?
+
+    private enum TestResult {
+        case success(String)
+        case failure(String)
+    }
+
+    var body: some View {
         Section {
             Button {
                 guard testID == nil, auth.connected else { return }
@@ -519,7 +795,7 @@ private struct FoodModelSettings: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .disabled(!auth.connected || testID != nil)
+            .disabled(!auth.connected || auth.busy || testID != nil)
             .accessibilityIdentifier("modelSettings.testConnection")
             .listRowBackground(theme.panel)
 
@@ -545,95 +821,11 @@ private struct FoodModelSettings: View {
             if auth.connected {
                 Text("Asks the model to reply “OK”. This uses your ChatGPT plan and sends no meal data or additional instructions.")
             } else {
-                Text("Sign in to ChatGPT in Settings → Account to test the connection.")
+                Text("Sign in to test the connection.")
             }
         }
-    }
-
-    private func resetTest() {
-        testID = nil
-        testResult = nil
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                Picker("Model", selection: $model) {
-                    Text("Automatic").tag("")
-                    if !model.isEmpty && !(catalog ?? []).contains(model) {
-                        Text(FoodAnalysisPreferences.modelName(model)).tag(model)
-                    }
-                    ForEach(catalog ?? [], id: \.self) { slug in
-                        Text(FoodAnalysisPreferences.modelName(slug)).tag(slug)
-                    }
-                }
-                .accessibilityIdentifier("modelSettings.model")
-                .listRowBackground(theme.panel)
-                if loading {
-                    ProgressView("Loading models…").listRowBackground(theme.panel)
-                } else if loadFailed {
-                    Button("Retry loading models") { refresh += 1 }.listRowBackground(theme.panel)
-                }
-                Picker("Reasoning effort", selection: effortSelection) {
-                    Text("Model default").tag("")
-                    ForEach(efforts, id: \.self) { value in
-                        Text(value == "xhigh" ? "Extra high" : value.capitalized).tag(value)
-                    }
-                }
-                .accessibilityIdentifier("modelSettings.effort")
-                .disabled(efforts.isEmpty)
-                .listRowBackground(theme.panel)
-            } footer: {
-                if !auth.connected {
-                    Text("Connect your ChatGPT account to see available models.")
-                } else if let catalog, let automatic = Analyzer.automaticModel(in: catalog) {
-                    if !model.isEmpty && !catalog.contains(model) {
-                        Text("Your selected model is unavailable. Choose another model or Automatic.")
-                    } else {
-                        Text("Automatic currently uses \(FoodAnalysisPreferences.modelName(automatic)) for photos. Higher reasoning effort can take longer.")
-                    }
-                } else if catalog?.isEmpty == true {
-                    Text("Your account has no models available for photo analysis.")
-                }
-                Text("These settings apply to meal analysis and corrections. “Fill missing nutrients” selects its own model and skips web search and additional instructions.")
-            }
-
-            connectionTest
-
-            Section {
-                TextEditor(text: $instructions)
-                    .accessibilityLabel("Additional instructions")
-                    .accessibilityIdentifier("modelSettings.instructions")
-                    .frame(minHeight: 110)
-                    .scrollContentBackground(.hidden)
-                    .listRowBackground(theme.panel)
-            } header: {
-                Text("Additional instructions")
-            } footer: {
-                Text("For example, “My usual coffee is a flat white with oat milk.” Saved on this device and sent with food analyses. Notes for the current meal take priority.")
-            }
-
-            Section {
-                Picker("Web search", selection: $search) {
-                    Text("Automatic").tag("auto")
-                    Text("Always").tag("always")
-                }
-                .accessibilityIdentifier("modelSettings.search")
-                .listRowBackground(theme.panel)
-            } header: {
-                Text("Advanced")
-            } footer: {
-                Text("Automatic searches when needed, including for menus and branded products. Always requests a search for each meal analysis or correction.")
-            }
-        }
-        .foregroundStyle(theme.ink)
-        .scrollContentBackground(.hidden)
-        .background(theme.bg)
-        .tint(theme.accent)
-        .navigationTitle("Model settings")
-        .navigationBarTitleDisplayMode(.inline)
         .onChange(of: model) { _, _ in resetTest() }
-        .onChange(of: auth.active?.id) { _, _ in resetTest() }
+        .onChange(of: auth.connected ? auth.active?.id : nil) { _, _ in resetTest() }
         .task(id: testID) {
             guard let id = testID else { return }
             defer { if testID == id { testID = nil } }
@@ -646,20 +838,10 @@ private struct FoodModelSettings: View {
                 testResult = .failure(error.localizedDescription)
             }
         }
-        .task(id: "\(auth.connected)-\(refresh)") {
-            catalog = nil
-            loadFailed = false
-            loading = false
-            guard auth.connected else { return }
-            loading = true
-            do {
-                let models = try await Analyzer.foodAnalysisModels()
-                try Task.checkCancellation()
-                catalog = models
-            } catch {
-                if !Task.isCancelled { loadFailed = true }
-            }
-            if !Task.isCancelled { loading = false }
-        }
+    }
+
+    private func resetTest() {
+        testID = nil
+        testResult = nil
     }
 }

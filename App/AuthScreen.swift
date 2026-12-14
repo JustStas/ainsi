@@ -10,86 +10,104 @@ struct LoginScreen: View {
     @State private var copied = false
     #endif
 
+    var embedded = false
+    @State private var confirmingSignOut = false
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Image(systemName: auth.connected ? "checkmark.seal.fill" : "viewfinder.circle.fill")
-                            .font(.largeTitle).accessibilityHidden(true)
-                            .foregroundStyle(theme.accent)
-                        Text(auth.connected ? "ChatGPT connected" : "Food analysis")
-                            .font(.title2.bold())
-                        Text("Analysis and web searches use your ChatGPT plan or credits.")
-                            .foregroundStyle(theme.muted)
-                        if auth.connected, let current = auth.active {
-                            Text(label(current)).font(.subheadline.weight(.medium))
-                            CardPair {
-                                Button("Sign in again") { signIn(current) }
-                            } trailing: {
-                                Button("Sign out", role: .destructive) {
-                                    act { try await auth.signOut() }
-                                }
-                            }
-                        } else {
-                            if let current = auth.active { Text(label(current)).font(.subheadline) }
-                            Button { signIn(auth.active) } label: {
-                                Text("Continue with ChatGPT")
-                                    .font(.headline)
-                                    .multilineTextAlignment(.center)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity)
-                                    .foregroundStyle(.white)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .buttonBorderShape(.roundedRectangle(radius: 18))
-                            .controlSize(.large)
-                            .tint(.black)
-                            .accessibilityIdentifier("chatgpt-login")
+        Group {
+            if embedded {
+                account.navigationBarBackButtonHidden(auth.busy)
+            } else {
+                NavigationStack {
+                    account.toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { dismiss() }.disabled(auth.busy)
                         }
                     }
-                    .panel()
-                    .disabled(auth.busy)
-                    #if targetEnvironment(simulator)
-                    macSignIn
-                    #endif
-                    if !auth.accounts.isEmpty || auth.hasPendingRegistration {
-                        VStack(alignment: .leading, spacing: 14) {
-                            ForEach(auth.accounts.filter { $0.id != auth.active?.id }) { item in
-                                Button(label(item)) { signIn(item) }
-                            }
-                            if auth.hasPendingRegistration && auth.active != nil {
-                                Button("Resume sign-in") { signIn(nil) }
-                            }
-                            Button("Add a ChatGPT account") { signIn(nil, startNew: true) }
-                        }.frame(maxWidth: .infinity, alignment: .leading).panel().disabled(auth.busy)
-                    }
-                    if auth.busy { ProgressView("Please wait…") }
-                    if let error { Text(error).foregroundStyle(.red).font(.subheadline) }
-                    Text("Analysis sends your description, selected photos, restaurant details and region to OpenAI. Switching accounts keeps the same diary.")
-                        .font(.footnote).foregroundStyle(theme.muted)
-                    Link("ChatGPT usage and settings", destination: URL(string: "https://chatgpt.com/#settings/Usage")!)
-                        .font(.subheadline)
                 }
-                .padding(20)
-            }
-            .foregroundStyle(theme.ink)
-            .background(theme.bg)
-            .tint(theme.accent)
-            .navigationTitle("Account")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.disabled(auth.busy)
-                }
-            }
-            .alert("ChatGPT connected", isPresented: $welcome) {
-                Button("Continue") { dismiss() }
-            } message: {
-                Text("AI requests use your ChatGPT plan. Manage your usage limits in ChatGPT settings.")
             }
         }
         .interactiveDismissDisabled(auth.busy)
+        .alert("ChatGPT connected", isPresented: $welcome) {
+            Button("Continue") { dismiss() }
+        } message: {
+            Text("AI requests use your ChatGPT plan. Manage your usage limits in ChatGPT settings.")
+        }
+        .confirmationDialog("Sign out of ChatGPT?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) { act { try await auth.signOut() } }
+        } message: {
+            Text("Your diary stays on this iPhone. Meal analysis will pause until you sign in again.")
+        }
+    }
+
+    private var account: some View {
+        Form {
+            Section {
+                VStack(spacing: 8) {
+                    Image(systemName: auth.connected ? "checkmark.seal.fill" : "person.crop.circle")
+                        .font(.largeTitle)
+                        .foregroundStyle(theme.accent)
+                        .accessibilityHidden(true)
+                    Text(auth.connected ? "ChatGPT connected" : "Connect ChatGPT").font(.title2.bold())
+                    Text("Analysis and web searches use your ChatGPT plan or credits.")
+                        .font(.subheadline).foregroundStyle(theme.muted)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+            }
+            Section {
+                if let current = auth.active {
+                    Text(label(current)).font(.subheadline.weight(.medium))
+                }
+                if auth.connected, let current = auth.active {
+                    Button("Sign in again") { signIn(current) }
+                    Button("Sign out", role: .destructive) { confirmingSignOut = true }
+                } else {
+                    Button { signIn(auth.active) } label: {
+                        Text("Continue with ChatGPT")
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(.black)
+                    .accessibilityIdentifier("chatgpt-login")
+                }
+            } footer: {
+                Text("Analysis sends your description, selected photos, restaurant details and region to OpenAI. Switching accounts keeps the same diary.")
+            }
+            .disabled(auth.busy)
+            .listRowBackground(theme.panel)
+
+            if auth.busy { ProgressView("Please wait…").listRowBackground(theme.panel) }
+            if let error {
+                Text(error).foregroundStyle(.red).font(.subheadline)
+                    .listRowBackground(theme.panel)
+            }
+            if embedded { ChatGPTConnectionTest() }
+            if !auth.accounts.isEmpty || auth.hasPendingRegistration {
+                Section("Accounts") {
+                    ForEach(auth.accounts.filter { $0.id != auth.active?.id }) { item in
+                        Button(label(item)) { signIn(item) }
+                    }
+                    if auth.hasPendingRegistration && auth.active != nil {
+                        Button("Resume sign-in") { signIn(nil) }
+                    }
+                    Button("Add a ChatGPT account") { signIn(nil, startNew: true) }
+                }
+                .listRowBackground(theme.panel)
+                .disabled(auth.busy)
+            }
+            #if targetEnvironment(simulator)
+            macSignIn.listRowBackground(theme.panel)
+            #endif
+            Link("ChatGPT usage and settings", destination: URL(string: "https://chatgpt.com/#settings/Usage")!)
+                .listRowBackground(theme.panel)
+        }
+        .settingsPage(embedded ? "ChatGPT" : "Account", theme: theme)
     }
 
     #if targetEnvironment(simulator)
@@ -107,7 +125,7 @@ struct LoginScreen: View {
                 }
                 .accessibilityIdentifier("copy-mac-login")
                 Button("Cancel sign-in", role: .cancel) { auth.cancelMacSignIn() }
-            }.panel()
+            }
         } else {
             Button("Sign in using a Mac browser") {
                 copied = false

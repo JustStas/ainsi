@@ -319,7 +319,15 @@ struct QuantityEditingArea: UIViewRepresentable {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var health = HealthService()
     @State private var healthReadyForPlan = false
-    @StateObject private var cloud = CloudSync(transport: AppleCloudTransport())
+    @StateObject private var cloud: CloudSync = {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "testCloudRetry"),
+           let id = UserDefaults.standard.string(forKey: "testDiary"), UUID(uuidString: id) != nil {
+            return CloudSync(transport: CloudRetryFixture())
+        }
+        #endif
+        return CloudSync(transport: AppleCloudTransport())
+    }()
     @AppStorage("foodRegion") private var foodRegion = "GB"
     @State private var themeSelection = ThemeSelection(defaults: Ainsi.themeDefaults, icon: .current)
     @AppStorage("initialSetup", store: Ainsi.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
@@ -383,14 +391,21 @@ struct QuantityEditingArea: UIViewRepresentable {
                                          foods: FoodDraft.recognized([CorrectionFixture.wrap(corrected: false)]))
                 try? diary.captureDraftStore.save(draft, photos: [])
             }
-            if UserDefaults.standard.bool(forKey: "testImportedTotal"), !FileManager.default.fileExists(atPath: url.path) {
+            let multipleSources = UserDefaults.standard.bool(forKey: "testHealthSources")
+            if multipleSources || UserDefaults.standard.bool(forKey: "testImportedTotal"),
+               !FileManager.default.fileExists(atPath: url.path) {
                 var settings = HealthSettings(enabled: true)
                 settings.writeNutrition = false
                 settings.writeWeight = false
                 diary.setHealthSettings(settings)
                 let sample = HealthSample(id: UUID(), metric: .energy, value: 1800, date: .now,
                                           sourceID: "fixture", sourceName: "Test tracker")
-                diary.applyHealthSnapshot([sample], at: .now)
+                var samples = [sample]
+                if multipleSources {
+                    samples.append(HealthSample(id: UUID(), metric: .energy, value: 1450, date: .now,
+                                                sourceID: "second", sourceName: "Other tracker"))
+                }
+                diary.applyHealthSnapshot(samples, at: .now)
                 diary.toggleFavourite(Food(name: "Apple", kcal: 80))
             }
             if UserDefaults.standard.bool(forKey: "testProgress"), !FileManager.default.fileExists(atPath: url.path) {
@@ -610,7 +625,7 @@ struct QuantityEditingArea: UIViewRepresentable {
                     Home(themeSelection: savedTheme, healthReadyForPlan: healthReadyForPlan)
                 }
             }
-                .environmentObject(store).environmentObject(health)
+                .environmentObject(store).environmentObject(health).environmentObject(cloud)
                 .modifier(ThemePresentation(selection: themeSelection))
                 .preferredColorScheme(showsInitialSetup && initialSetup == .theme ? nil : themeSelection.mode.override)
                 .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
@@ -643,10 +658,13 @@ struct QuantityEditingArea: UIViewRepresentable {
                 .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { _ in
                     cloud.schedule(store, files: true)
                 }
-                .task(id: store.healthSettings) { await health.observeChanges(store) }
+                .task(id: store.healthSettings) {
+                    if !Self.isTestRun { await health.observeChanges(store) }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         themeSelection.icon = .current
+                        guard !Self.isTestRun else { return }
                         Task {
                             await health.synchronize(store)
                             healthReadyForPlan = true
@@ -655,9 +673,11 @@ struct QuantityEditingArea: UIViewRepresentable {
                     if phase == .background { Task { await cloud.refresh(store) } }
                 }
                 .onChange(of: store.localRevision) { _, _ in
+                    guard !Self.isTestRun else { return }
                     Task { await health.synchronize(store) }
                 }
                 .onChange(of: store.healthSettings) { _, _ in
+                    guard !Self.isTestRun else { return }
                     Task { await health.synchronize(store) }
                 }
         }
@@ -772,14 +792,6 @@ struct Home: View {
                 }
             } else {
                 tabs.environment(\.takeFoodCorrection, takeFoodCorrection).safeAreaInset(edge: .top, spacing: 0) {
-                    if tab != .add && store.needsHealthNutritionSource {
-                        Button { screen = .health } label: {
-                            Label("Choose a source to import nutrition from Apple Health", systemImage: "exclamationmark.circle")
-                                .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
-                                .padding(.horizontal).background(.regularMaterial)
-                        }
-                        .accessibilityIdentifier("health.chooseSource")
-                    }
                     if minimized.count == 1, let edit = minimized.first {
                         correctionBanner(edit)
                     } else if !minimized.isEmpty {
@@ -1025,9 +1037,23 @@ struct Home: View {
         })
     }
 
+    // Inset the page itself. An inset on the outer TabView can intercept
+    // taps on the navigation bar, including the Settings button.
+    @ViewBuilder private var healthSourceBanner: some View {
+        if store.needsHealthNutritionSource {
+            Button { screen = .health } label: {
+                Label("Choose a nutrition source in Apple Health", systemImage: "exclamationmark.circle")
+                    .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.horizontal).background(.regularMaterial)
+            }
+            .accessibilityIdentifier("health.chooseSource")
+        }
+    }
+
     private var progressPage: some View {
         NavigationStack {
             ProgressScreen(today: Day.key(today))
+                .safeAreaInset(edge: .top, spacing: 0) { healthSourceBanner }
                 .navigationTitle("Progress")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(theme.bg, for: .navigationBar)
@@ -1043,6 +1069,7 @@ struct Home: View {
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) },
                         onOpenDraft: openMeal, onAdd: startMeal,
                         onLogWeight: { screen = .weight($0) }, onMinimize: minimizeCorrection)
+                .safeAreaInset(edge: .top, spacing: 0) { healthSourceBanner }
                 .navigationTitle("Today")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(theme.bg, for: .navigationBar)
@@ -1057,6 +1084,7 @@ struct Home: View {
                 date = qualityDate ?? today
                 startMeal()
             }, selectedDate: $qualityDate, onMinimize: minimizeCorrection)
+            .safeAreaInset(edge: .top, spacing: 0) { healthSourceBanner }
             .toolbarBackground(theme.bg, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar { settingsButton }

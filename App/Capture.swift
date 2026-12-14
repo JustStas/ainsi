@@ -2691,6 +2691,7 @@ private struct FoodEditor<QualityAction: View>: View {
 struct RegionPicker: View {
     @Environment(\.ainsiTheme) private var theme
     var title = "Preferred country"
+    var preferredCountry: String?
     var select: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -2709,22 +2710,55 @@ struct RegionPicker: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List(Self.countries.filter(matches), id: \.self) { code in
-                Button {
-                    select(code)
-                    dismiss()
-                } label: {
-                    HStack {
-                        Text(Self.name(code)).foregroundStyle(theme.ink)
-                        Spacer()
-                        Text(code).foregroundStyle(theme.muted)
-                    }
-                }
-            }.navigationTitle(title)
-                .searchable(text: $query, prompt: "Country or code")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        if preferredCountry != nil {
+            choices
+        } else {
+            NavigationStack {
+                choices.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            }
         }
+    }
+
+    private var choices: some View {
+        List {
+            if let preferredCountry, query.isEmpty {
+                Section {
+                    row(preferredCountry)
+                } header: {
+                    Text("For new meals")
+                } footer: {
+                    Text("Helps identify local products and portions. Existing drafts keep their original country.")
+                }
+            }
+            Section {
+                ForEach(Self.countries.filter { ($0 != preferredCountry || !query.isEmpty) && matches($0) }, id: \.self) { code in
+                    row(code)
+                }
+            } header: {
+                if preferredCountry != nil && query.isEmpty { Text("Other countries") }
+            }
+        }
+        .settingsPage(title, theme: theme)
+        .searchable(text: $query, prompt: "Country or code")
+    }
+
+    private func row(_ code: String) -> some View {
+        Button {
+            select(code)
+            dismiss()
+        } label: {
+            HStack {
+                Text(Self.name(code)).foregroundStyle(theme.ink)
+                Spacer()
+                if code == preferredCountry {
+                    Image(systemName: "checkmark").foregroundStyle(theme.accent)
+                        .accessibilityHidden(true)
+                }
+                Text(code).foregroundStyle(theme.muted)
+            }
+        }
+        .accessibilityAddTraits(code == preferredCountry ? .isSelected : [])
+        .listRowBackground(theme.panel)
     }
 }
 

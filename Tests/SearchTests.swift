@@ -27,6 +27,19 @@ final class SearchTests: XCTestCase {
         XCTAssertNil(input.payload(model: "gpt-6.2-sol", preferences: preferences)["reasoning"])
     }
 
+    func testWebSearchOffOmitsToolsEvenForVenueRequests() throws {
+        let input = try Analyzer.requestInput(images: [], note: "Latte", restaurant: "Example Café",
+                                              country: "GB", city: "", website: "https://example.org")
+        let model = "gpt-6.1-terra"
+        XCTAssertEqual(input.payload(model: model)["tool_choice"] as? String, "required")
+        let payload = input.payload(model: model, preferences: .init(search: "off"))
+        for key in ["tools", "include", "tool_choice"] { XCTAssertNil(payload[key], key) }
+        let instructions = try XCTUnwrap(payload["instructions"] as? String)
+        XCTAssertFalse(instructions.contains("web_search"))
+        XCTAssertTrue(instructions.contains("sourceType estimate"))
+        XCTAssertEqual(payload["stream"] as? Bool, true)
+    }
+
     func testDescriptionOnlyPayloadCanUseTextModel() throws {
         let input = try Analyzer.requestInput(images: [], note: "  120 г риса\n", restaurant: "", country: "GB", city: "", website: "")
         let catalog = Data(#"{"models":[{"slug":"text-sol","visibility":"list","input_modalities":["text"]},{"slug":"vision","visibility":"list","input_modalities":["text","image"]}]}"#.utf8)

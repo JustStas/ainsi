@@ -224,15 +224,53 @@ private struct CloudFiles {
 }
 
 @MainActor final class CloudSync: ObservableObject {
+    enum Status: Equatable {
+        case checking, synced, empty, signedOut, accountChanged, retrying
+    }
+
+    @Published private(set) var status: Status = .checking
+    @Published private(set) var isSyncing = false
+    @Published private(set) var retryAfter = Date.distantPast
+
     private let transport: CloudTransport
-    private var running = false
     private var requested = false
     private var fileRevision = 0
     private var debounce: Task<Void, Never>?
-    private var retryAfter = Date.distantPast
+    private weak var lastDiary: Diary?
     private var lastTag: String?
     private var lastRevision: (Int, Int)?
     init(transport: CloudTransport) { self.transport = transport }
+
+    // Local only. A successful unchanged check must not rewrite the entire diary
+    // or notify its other consumers on every foreground poll.
+    private struct Receipt: Codable {
+        let ownerHash: Data
+        let date: Date
+    }
+    private var latest: (url: URL, receipt: Receipt)?
+
+    func lastSuccessfulSync(for diary: Diary) -> Date? {
+        guard !diary.readFailed, status != .accountChanged, let owner = diary.cloudState.cloud?.owner else { return nil }
+        let url = diary.cloudSyncURL
+        if latest?.url != url {
+            guard let data = try? Data(contentsOf: url),
+                  let receipt = try? JSONDecoder().decode(Receipt.self, from: data) else { return nil }
+            latest = (url, receipt)
+        }
+        guard latest?.receipt.ownerHash == Data(SHA256.hash(data: Data(owner.utf8))) else { return nil }
+        return latest?.receipt.date
+    }
+
+    private func recordSuccess(for diary: Diary, account: String) {
+        let receipt = Receipt(ownerHash: Data(SHA256.hash(data: Data(account.utf8))), date: Date())
+        let url = diary.cloudSyncURL
+        latest = (url, receipt)
+        // The exchange already succeeded. A local timestamp failure should never replay a save.
+        if let data = try? JSONEncoder().encode(receipt) {
+            try? data.write(to: url, options: [.atomic, .completeFileProtection])
+            try? Diary.excludeFromBackup(url)
+        }
+    }
 
     func schedule(_ diary: Diary, files: Bool = false) {
         if files { fileRevision &+= 1 }
@@ -244,42 +282,66 @@ private struct CloudFiles {
         }
     }
 
-    func refresh(_ diary: Diary) async {
-        #if DEBUG
-        if UserDefaults.standard.string(forKey: "testDiary") != nil ||
-            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
-        #endif
-        guard !diary.readFailed, Date() >= retryAfter else { return }
-        if running { requested = true; return }
-        running = true
-        defer { running = false }
-        repeat {
-            requested = false
-            do {
-                try await exchange(diary)
-                diary.cloudStatus = "Synced with iCloud"
-            } catch is CancellationError { return }
-            catch CloudTransportError.accountChanged {
-                diary.cloudStatus = "Sync paused. Sign in to the original iCloud account."
-                return
-            } catch {
-                if let seconds = (error as? CKError)?.retryAfterSeconds { retryAfter = Date().addingTimeInterval(seconds) }
-                diary.cloudStatus = (error as? CKError)?.code == .notAuthenticated
-                    ? "Saved on this iPhone. Sign in to iCloud to sync."
-                    : "Saved on this iPhone. iCloud sync will retry automatically."
-                return
-            }
-        } while requested
+    func syncNow(_ diary: Diary) async {
+        // A second tap has no new input. Automatic requests may carry local edits.
+        guard !isSyncing else { return }
+        await refresh(diary)
     }
 
-    func exchange(_ diary: Diary) async throws {
+    func refresh(_ diary: Diary) async {
+        #if DEBUG
+        if transport is AppleCloudTransport && (UserDefaults.standard.string(forKey: "testDiary") != nil ||
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil) { return }
+        #endif
+        guard !diary.readFailed, Date() >= retryAfter, !Task.isCancelled else { return }
+        if isSyncing { requested = true; return }
+        isSyncing = true
+        defer { isSyncing = false }
+        do {
+            repeat {
+                requested = false
+                debounce?.cancel()
+                debounce = nil
+                status = try await exchange(diary)
+            } while requested && !Task.isCancelled
+        } catch is CancellationError { return }
+        catch CloudTransportError.accountChanged {
+            status = .accountChanged
+        } catch {
+            let cloudError = error as? CKError
+            if let seconds = cloudError?.retryAfterSeconds, seconds.isFinite, seconds > 0 {
+                let deadline = Date().addingTimeInterval(seconds)
+                retryAfter = deadline
+                Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                    if self?.retryAfter == deadline { self?.retryAfter = .distantPast }
+                }
+            }
+            status = cloudError?.code == .notAuthenticated ? .signedOut : .retrying
+        }
+    }
+
+    @discardableResult
+    func exchange(_ diary: Diary) async throws -> Status {
         guard !diary.readFailed else { throw CocoaError(.fileReadUnknown) }
         let account = try await transport.account()
         if let owner = diary.cloudState.cloud?.owner, owner != account { throw CloudTransportError.accountChanged }
+        guard try await merge(diary, account: account) else { return .empty }
+        try Task.checkCancellation()
+        recordSuccess(for: diary, account: account)
+        return .synced
+    }
+
+    private func merge(_ diary: Diary, account: String) async throws -> Bool {
         for attempt in 0..<3 {
+            if attempt > 0 {
+                try Task.checkCancellation()
+                guard try await transport.account() == account else { throw CloudTransportError.accountChanged }
+            }
             let snapshot = try await transport.fetch()
             let tag = snapshot.record?.recordChangeTag
-            if let tag, tag == lastTag, let lastRevision, lastRevision == (diary.cloudRevision, fileRevision) { return }
+            if lastDiary === diary, let tag, tag == lastTag,
+               let lastRevision, lastRevision == (diary.cloudRevision, fileRevision) { return true }
             let drafts = diary.captureDraftStore, products = diary.barcodeStore
             let region = UserDefaults.standard.string(forKey: "foodRegion")
             let revision = fileRevision
@@ -294,7 +356,7 @@ private struct CloudFiles {
             var archive = CloudArchive(state)
             files.add(to: &archive, index: index)
             if let remote { try archive.merge(remote) }
-            guard !archive.versions.isEmpty else { return }
+            guard !archive.versions.isEmpty else { return false }
             try archive.apply(to: &state)
             index.owner = account
             index.versions = archive.versions
@@ -302,10 +364,12 @@ private struct CloudFiles {
             state.cloud = index
             try diary.commitCloud(state)
             if let remote, remote.versions == archive.versions && remote.values == archive.values {
+                lastDiary = diary
                 lastTag = tag
                 lastRevision = (diary.cloudRevision, revision)
-                return
+                return true
             }
+            let diaryRevision = diary.cloudRevision
             let merged = archive
             let data = try await Task.detached(priority: .utility) {
                 let encoder = PropertyListEncoder()
@@ -313,9 +377,15 @@ private struct CloudFiles {
                 return try encoder.encode(merged)
             }.value
             do {
+                try Task.checkCancellation()
+                guard diaryRevision == diary.cloudRevision, revision == fileRevision else { continue }
                 try await transport.save(data, replacing: snapshot)
-                return
-            } catch let error as CKError where error.code == .serverRecordChanged && attempt < 2 {
+                // An edit can arrive before the debounce has fired. Catch it in
+                // the next pass without spending the CloudKit conflict budget.
+                if diaryRevision != diary.cloudRevision || revision != fileRevision { requested = true }
+                return true
+            } catch let error as CKError where error.code == .serverRecordChanged &&
+                    (error.retryAfterSeconds ?? 0) <= 0 && attempt < 2 {
                 continue
             }
         }

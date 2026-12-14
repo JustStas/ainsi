@@ -1505,21 +1505,155 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["onboarding.finish"].exists)
     }
 
-    func testFoodModelSettingsOpensAndRetainsInstructions() {
-        continueAfterFailure = false
-        let app = launch()
-        tap(app.buttons["settings.open"])
-        let row = app.buttons["settings.model"]
+    private func tapSetting(_ identifier: String, in app: XCUIApplication) {
+        let row = app.buttons[identifier]
         for _ in 0..<3 where !row.isHittable { app.swipeUp() }
         tap(row)
+    }
+
+    private func backToSettings(from title: String, in app: XCUIApplication) {
+        tap(app.navigationBars[title].buttons.firstMatch)
+        XCTAssertTrue(app.buttons["settings.close"].waitForExistence(timeout: 5))
+    }
+
+    private func requireSignedOutSettings(in app: XCUIApplication) throws {
+        tap(app.buttons["settings.open"])
+        let account = app.buttons["settings.account"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        let status = account.label + " " + (account.value as? String ?? "")
+        try XCTSkipUnless(status.contains("Sign in"), "Use a signed-out simulator to avoid loading the live model catalog.")
+    }
+
+    func testSettingsGroupsAndCloudStatus() throws {
+        continueAfterFailure = false
+        let app = layoutApp(["testSummary", "testCloudRetry"])
+        tap(app.buttons["settings.open"])
+        let cloud = app.buttons["settings.icloud"]
+        XCTAssertTrue(cloud.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(cloud.frame.height, 44)
+        XCTAssertLessThan(cloud.frame.midY, app.buttons["settings.health"].frame.midY)
+        XCTAssertLessThan(app.buttons["settings.health"].frame.midY, app.buttons["settings.account"].frame.midY)
+        XCTAssertFalse(app.switches["barcode.autoFill"].exists)
+        snapshot(app, "settings-groups")
+        tap(cloud)
+        let lastSync = app.descendants(matching: .any)["settings.icloud.lastSync"].firstMatch
+        XCTAssertTrue(lastSync.waitForExistence(timeout: 5))
+        XCTAssertTrue(lastSync.label.contains("Last successful sync"), lastSync.label)
+        XCTAssertEqual(lastSync.value as? String, "No sync recorded")
+        let sync = app.buttons["settings.icloud.sync"]
+        XCTAssertEqual(sync.label, "Try again")
+        snapshot(app, "settings-icloud-offline")
+        tap(sync)
+        XCTAssertTrue(app.staticTexts["Diary up to date"].waitForExistence(timeout: 5))
+        XCTAssertEqual(sync.label, "Sync now")
+        let timestamp = try XCTUnwrap(lastSync.value as? String)
+        XCTAssertFalse(timestamp.isEmpty)
+        XCTAssertNotEqual(timestamp, "No sync recorded")
+        snapshot(app, "settings-icloud")
+        backToSettings(from: "iCloud", in: app)
+        XCTAssertTrue(cloud.label.contains("Synced just now") || cloud.value as? String == "Synced just now")
+        snapshot(app, "settings-synced")
+    }
+
+    func testSettingsProgressLayout() {
+        continueAfterFailure = false
+        let app = layoutApp(["testProgress"])
+        tap(app.buttons["settings.open"])
+        tapSetting("settings.progress.order", in: app)
+        let preview = app.descendants(matching: .any)["settings.progress.preview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        let energyFirst = "Weight, Energy balance, Weight changes"
+        let changesFirst = "Weight, Weight changes, Energy balance"
+        let original = preview.value as? String
+        XCTAssertTrue(original == energyFirst || original == changesFirst)
+        let showChanges = original == energyFirst
+        let alternate = showChanges ? changesFirst : energyFirst
+
+        func select(_ title: String) {
+            tap(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch)
+        }
+
+        select(showChanges ? "Weight changes" : "Energy balance")
+        XCTAssertEqual(preview.value as? String, alternate)
+        snapshot(app, "settings-progress-layout")
+        backToSettings(from: "Progress layout", in: app)
+        tap(app.buttons["settings.close"])
+        tab("Progress", in: app)
+        let changes = app.buttons["progress.changes.7"]
+        let energy = app.descendants(matching: .any)["progress.energy.chart"]
+        XCTAssertTrue(changes.waitForExistence(timeout: 6))
+        XCTAssertTrue(energy.exists)
+        XCTAssertEqual(changes.frame.midY < energy.frame.midY, showChanges)
+
+        tap(app.buttons["settings.open"])
+        tapSetting("settings.progress.order", in: app)
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertEqual(preview.value as? String, alternate)
+        select(showChanges ? "Energy balance" : "Weight changes")
+        XCTAssertEqual(preview.value as? String, original)
+    }
+
+    func testSettingsBarcodePreference() {
+        // Set the preference only for this launch. Never change consent on the test device.
+        let app = layoutApp(["barcodeAutoFill"])
+        tap(app.buttons["settings.open"])
+        tapSetting("settings.barcode", in: app)
+        let preference = app.switches["barcode.autoFill"].firstMatch
+        XCTAssertTrue(preference.waitForExistence(timeout: 5))
+        XCTAssertEqual(preference.value as? String, "1")
+        let disclosure = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@", "ingredients", "OpenAI"
+        )).firstMatch
+        XCTAssertTrue(disclosure.exists)
+        snapshot(app, "settings-barcode")
+        backToSettings(from: "Barcode scans", in: app)
+    }
+
+    func testSettingsHealthNutritionSource() {
+        continueAfterFailure = false
+        let app = layoutApp(["testHealthSources"])
+        let health = app.buttons["settings.health"]
+        func needsSource() -> Bool {
+            health.label.contains("Choose source") || health.value as? String == "Choose source"
+        }
+        XCTAssertTrue(app.buttons["health.chooseSource"].waitForExistence(timeout: 5))
+        tap(app.buttons["settings.open"])
+        XCTAssertTrue(health.waitForExistence(timeout: 5))
+        XCTAssertTrue(needsSource())
+        snapshot(app, "settings-source-required")
+        tap(health)
+        let source = app.buttons.matching(NSPredicate(format: "label == %@", "Other tracker")).firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "health.source").count, 2)
+        XCTAssertFalse(source.isSelected)
+        XCTAssertFalse(app.buttons["health.apply"].isEnabled)
+        snapshot(app, "settings-health-sources")
+        // This fixture already has an import. Changing only its local source needs no Health permission.
+        tap(source)
+        XCTAssertTrue(source.isSelected)
+        snapshot(app, "settings-health-selected")
+        tap(app.buttons["health.apply"])
+        XCTAssertTrue(health.waitForExistence(timeout: 5))
+        XCTAssertFalse(needsSource())
+        app.terminate()
+        app.launch()
+        let total = app.staticTexts["overview.today.energy"]
+        XCTAssertTrue(total.waitForExistence(timeout: 5))
+        XCTAssertEqual(total.label, "1,450 kcal")
+        XCTAssertFalse(app.buttons["health.chooseSource"].exists)
+    }
+
+    func testFoodModelSettingsOpensAndRetainsInstructions() throws {
+        let app = launch()
+        try requireSignedOutSettings(in: app)
+        tapSetting("settings.model", in: app)
         let instructions = app.textViews["modelSettings.instructions"]
         for _ in 0..<3 where !instructions.isHittable { app.swipeUp() }
         XCTAssertTrue(instructions.waitForExistence(timeout: 5))
         instructions.tap()
         instructions.typeText("My usual coffee uses oat milk.")
-        tap(app.navigationBars["Model settings"].buttons["Settings"])
-        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
-        tap(row)
+        backToSettings(from: "Model & instructions", in: app)
+        tapSetting("settings.model", in: app)
         for _ in 0..<3 where !instructions.isHittable { app.swipeUp() }
         XCTAssertTrue(instructions.waitForExistence(timeout: 5))
         XCTAssertTrue((instructions.value as? String)?.contains("My usual coffee uses oat milk.") == true)
@@ -1527,23 +1661,19 @@ final class AinsiUITests: XCTestCase {
 
     func testConnectionCheckRequiresSignIn() throws {
         let app = launch()
-        tap(app.buttons["settings.open"])
-        let account = app.buttons["settings.account"]
-        XCTAssertTrue(account.waitForExistence(timeout: 5))
-        let status = account.label + " " + (account.value as? String ?? "")
-        try XCTSkipUnless(status.contains("Signed out"), "Use a signed-out simulator to avoid loading the live model catalog.")
-        let row = app.buttons["settings.model"]
-        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
-        tap(row)
-        let guidance = app.staticTexts.matching(NSPredicate(
-            format: "label CONTAINS %@", "Sign in to ChatGPT in Settings"
-        )).firstMatch
-        for _ in 0..<3 where !guidance.exists { app.swipeUp() }
-        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        try requireSignedOutSettings(in: app)
+        tapSetting("settings.model", in: app)
+        XCTAssertTrue(app.buttons["modelSettings.signIn"].waitForExistence(timeout: 5))
+        snapshot(app, "settings-model-signed-out")
+        backToSettings(from: "Model & instructions", in: app)
+        tapSetting("settings.account", in: app)
         let check = app.buttons["modelSettings.testConnection"]
+        for _ in 0..<3 where !check.isHittable { app.swipeUp() }
+        XCTAssertTrue(check.waitForExistence(timeout: 5))
         XCTAssertEqual(check.label, "Test connection")
         XCTAssertFalse(check.isEnabled)
         snapshot(app, "Connection test while signed out")
+        backToSettings(from: "ChatGPT", in: app)
     }
 
     func testLiveModelConnectionFromSettings() throws {
@@ -1555,10 +1685,9 @@ final class AinsiUITests: XCTestCase {
                                "-foodAnalysisInstructions", ""]
         app.launch()
         tap(app.buttons["settings.open"])
-        let row = app.buttons["settings.model"]
-        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
-        tap(row)
+        tapSetting("settings.account", in: app)
         let button = app.buttons["modelSettings.testConnection"]
+        for _ in 0..<3 where !button.isHittable { app.swipeUp() }
         XCTAssertTrue(button.waitForExistence(timeout: 5))
         XCTAssertTrue(button.isEnabled)
         tap(button)
@@ -1584,6 +1713,7 @@ final class AinsiUITests: XCTestCase {
     func testSettingsSharesDiagnosticsFile() {
         let app = launch()
         tap(app.buttons["settings.open"])
+        tapSetting("settings.feedback", in: app)
         let share = app.buttons["settings.diagnostics"]
         for _ in 0..<3 where !share.isHittable { app.swipeUp() }
         XCTAssertEqual(share.label, "Share diagnostics")
@@ -1618,6 +1748,7 @@ final class AinsiUITests: XCTestCase {
         continueAfterFailure = false
         let app = layoutApp([])
         tap(app.buttons["settings.open"])
+        tapSetting("settings.feedback", in: app)
         let link = app.descendants(matching: .any)["settings.telegram"].firstMatch
         for _ in 0..<3 where !link.isHittable { app.swipeUp() }
         XCTAssertTrue(link.isHittable)
@@ -1629,6 +1760,7 @@ final class AinsiUITests: XCTestCase {
     func testSettingsShowsAppVersionAndBuild() {
         let app = launch()
         tap(app.buttons["settings.open"])
+        tapSetting("settings.about", in: app)
         let version = app.staticTexts["settings.version"]
         for _ in 0..<3 where !version.isHittable { app.swipeUp() }
         XCTAssertTrue(version.isHittable)
@@ -1640,6 +1772,7 @@ final class AinsiUITests: XCTestCase {
     func testSettingsShowsPrivacyPolicyAndGitHubLinks() {
         let app = layoutApp([])
         tap(app.buttons["settings.open"])
+        tapSetting("settings.about", in: app)
         for (identifier, title) in [("settings.github", "GitHub"), ("settings.privacyPolicy", "Privacy Policy")] {
             let link = app.descendants(matching: .any)[identifier].firstMatch
             for _ in 0..<3 where !link.isHittable { app.swipeUp() }
@@ -1653,6 +1786,7 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["settings.open"])
         tap(app.buttons["settings.health"])
         XCTAssertTrue(app.switches["health.readWeight"].waitForExistence(timeout: 8))
+        snapshot(app, "health-import-and-share")
         let backupNotice = app.staticTexts["health.backupNotice"]
         for _ in 0..<4 where !backupNotice.exists { app.swipeUp() }
         XCTAssertTrue(backupNotice.waitForExistence(timeout: 8))
@@ -1662,10 +1796,14 @@ final class AinsiUITests: XCTestCase {
         for _ in 0..<4 where !connect.isHittable { app.swipeUp() }
         XCTAssertTrue(connect.isHittable)
         snapshot(app, "health-before-connect")
+        tap(connect)
+        XCTAssertTrue(app.buttons["health.confirm"].waitForExistence(timeout: 5))
+        snapshot(app, "health-confirm-sharing")
+        tap(app.navigationBars["Confirm sharing"].buttons.firstMatch)
         for _ in 0..<4 where !app.switches["health.writeNutrition"].exists { app.swipeDown() }
         XCTAssertTrue(app.switches["health.writeNutrition"].exists)
         XCTAssertFalse(app.buttons["health.sync"].exists)
-        tap(app.buttons["health.close"])
+        backToSettings(from: "Apple Health", in: app)
         tap(app.buttons["settings.close"])
         XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
     }
@@ -1690,12 +1828,12 @@ final class AinsiUITests: XCTestCase {
 
     private func openThemeEditor(in app: XCUIApplication) {
         tap(app.buttons["settings.open"])
-        tap(app.buttons["settings.theme"])
-        XCTAssertTrue(app.navigationBars["Theme"].waitForExistence(timeout: 8))
+        tapSetting("settings.theme", in: app)
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 8))
     }
 
     private func leaveThemeEditor(in app: XCUIApplication) {
-        let back = app.navigationBars["Theme"].buttons.matching(
+        let back = app.navigationBars["Appearance"].buttons.matching(
             NSPredicate(format: "identifier != %@", "settings.theme.apply")
         ).firstMatch
         tap(back)
@@ -3533,10 +3671,10 @@ extension AinsiUITests {
         snapshot(app,"settings")
         tap(app.buttons["settings.health"])
         snapshot(app,"health")
-        tap(app.buttons["health.close"])
+        backToSettings(from: "Apple Health", in: app)
         tap(app.buttons["settings.account"])
         snapshot(app,"account")
-        tap(app.buttons["Done"])
+        backToSettings(from: "ChatGPT", in: app)
         tap(app.buttons["settings.close"])
         tab("Score", in: app)
         snapshot(app,"quality")

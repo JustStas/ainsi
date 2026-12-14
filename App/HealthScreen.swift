@@ -58,241 +58,372 @@ struct HealthScreen: View {
     @State private var applying = false
     @State private var confirmSharing = false
     @State private var discardChanges = false
+    @State private var showSharing = false
+    @State private var saveError: String?
+
+    var embedded = false
 
     private var changed: Bool { loaded && draft != store.healthSettings }
     private var connected: Bool { store.healthSettings.enabled }
     private var busy: Bool { applying || health.isSyncing }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    if connected {
-                        Toggle("Sync enabled", isOn: setting(\.enabled))
-                            .accessibilityIdentifier("health.enabled")
-                    } else {
-                        Label("Not connected", systemImage: "heart")
-                            .font(.headline)
-                            .accessibilityIdentifier("health.notConnected")
-                        Text("Apple Health is optional. Ainsi only reads or shares Health data after you connect and grant access.")
-                    }
-                    if !health.available {
-                        Text("Apple Health is unavailable on this device.").foregroundStyle(.secondary)
-                    }
-                    if connected && health.needsWriteAccess {
-                        Label("Check Health access", systemImage: "exclamationmark.triangle")
-                            .font(.headline).accessibilityIdentifier("health.checkAccess")
-                        Text("Some writes are blocked. Allow access in Health → Profile → Apps → Ainsi. Pending entries will retry when access returns.")
-                            .font(.footnote)
-                    }
-                }
-                if !connected || draft.enabled {
-                    Section {
-                        Toggle("Weight", isOn: setting(\.readWeight)).accessibilityIdentifier("health.readWeight")
-                        Toggle("Calories, macros and fibre", isOn: setting(\.readNutrition))
-                            .accessibilityIdentifier("health.readNutrition")
-                    } header: { Text("Read from Health") }
-                    footer: { Text("Import all available history for the data you select. Your Ainsi meals take priority over other apps’ daily totals.") }
-
-                    if draft.readNutrition && connected { sources }
-
-                    Section {
-                        Toggle("Weight from Ainsi", isOn: setting(\.writeWeight))
-                            .accessibilityIdentifier("health.writeWeight")
-                        Toggle("Nutrition from Ainsi", isOn: setting(\.writeNutrition))
-                            .accessibilityIdentifier("health.writeNutrition")
-                    } header: { Text("Write to Health") }
-                    footer: {
-                        Text("Includes existing entries. Edits and deletions affect only Ainsi records. Export each meal from one app to prevent duplicates.")
-                    }
-                    deviceSync
-                }
-                Section("iCloud") {
-                    Label(store.cloudStatus, systemImage: "icloud")
-                    Text("iCloud syncs meals, weight, goals, favourites, products, draft text and analysis results. Photos, Health imports and sign-in details are excluded.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Device backups", systemImage: "exclamationmark.triangle").font(.headline)
-                        Text("Saving these settings excludes your entire diary from device backups, even after you turn off sync.")
-                            .font(.body.weight(.medium))
-                            .accessibilityIdentifier("health.backupNotice")
-                        Text(draft.syncAinsi && (draft.enabled || !connected)
-                             ? "Health shares meals and weight. Your Ainsi diary syncs separately through iCloud."
-                             : "Health keeps only the records you share. It can’t restore your full diary, goals, notes or photos.")
-                            .font(.subheadline)
-                    }
-                    .padding(.vertical, 6)
-                    if connected {
-                        Button("Save changes", action: requestSave)
-                            .disabled(!changed || (draft.enabled && !hasSelection))
-                            .accessibilityIdentifier("health.apply")
-                        if !changed {
-                            Button("Manage access") { apply() }
-                        }
-                    } else {
-                        Button(action: requestSave) {
-                            Label("Connect Apple Health", systemImage: "heart.text.clipboard")
-                        }
-                        .accessibilityIdentifier("health.connect")
-                        .disabled(!health.available || !hasSelection)
-                    }
-                    if busy { HStack { ProgressView(); Text(applying ? "Applying settings…" : "Syncing…") } }
-                    if let error = health.error {
-                        Text(error).foregroundStyle(.red).accessibilityIdentifier("health.error")
-                    }
-                } footer: {
-                    Text("Turning off sync keeps existing Health records. iOS keeps read permissions private.")
-                }
-                if connected { syncStatus }
-            }
-            .disabled(busy)
-            .scrollContentBackground(.hidden)
-            .background(theme.bg)
-            .navigationTitle("Apple Health")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(changed ? "Cancel" : "Done") {
-                        if changed { discardChanges = true } else { dismiss() }
-                    }.accessibilityIdentifier("health.close").disabled(applying)
-                }
-                if connected && changed {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save", action: requestSave).disabled(busy || (draft.enabled && !hasSelection))
-                    }
-                }
-            }
-            .interactiveDismissDisabled(changed || applying)
-            .onAppear {
-                guard !loaded else { return }
-                draft = store.healthSettings
-                loaded = true
-            }
-            .confirmationDialog("Discard Health changes?", isPresented: $discardChanges, titleVisibility: .visible) {
-                Button("Discard changes", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            }
-            .alert("Share with Apple Health?", isPresented: $confirmSharing) {
-                Button("Apply settings") { apply() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(sharingSummary)
-            }
-        }
-        .tint(theme.accent)
-    }
-
     private var hasSelection: Bool {
         draft.readWeight || draft.readNutrition || draft.writeWeight || draft.writeNutrition
     }
 
-    private var sharingSummary: String {
-        var parts = [String]()
-        if draft.readWeight || draft.readNutrition {
-            let types = [draft.readWeight ? "weight" : nil, draft.readNutrition ? "nutrition" : nil].compactMap { $0 }
-            parts.append("Read " + types.joined(separator: " and ") + " for all available dates from Health.")
+    // Keep the section in its original place while picking an app.
+    private var sourceFirst: Bool {
+        store.healthSettings.readNutrition && store.healthSettings.resolvedNutritionSource(in: store.healthSources) == nil
+    }
+
+    private var missingSource: Bool {
+        connected && draft.enabled && draft.readNutrition && store.healthSources.count > 1 &&
+            draft.resolvedNutritionSource(in: store.healthSources) == nil
+    }
+
+    private var onlySourceChanged: Bool {
+        var saved = store.healthSettings
+        saved.nutritionSourceID = draft.nutritionSourceID
+        return changed && saved == draft
+    }
+
+    private var canSave: Bool {
+        guard !busy, changed else { return false }
+        if !draft.enabled { return true }
+        // Missing nutrition data must not block changing other sharing options.
+        return hasSelection && (health.available || onlySourceChanged)
+    }
+
+    var body: some View {
+        if embedded {
+            settings
+        } else {
+            NavigationStack { settings }
         }
-        if draft.writeWeight || draft.writeNutrition {
-            let types = [draft.writeWeight ? "weigh-ins" : nil, draft.writeNutrition ? "nutrition" : nil].compactMap { $0 }
-            parts.append("Share existing and new " + types.joined(separator: " and ") + " with Health.")
+    }
+
+    private var settings: some View {
+        Form {
+            if sourceFirst { sources }
+            connection
+            if !sourceFirst { sources }
+            if !connected || draft.enabled {
+                dataOptions
+                deviceSync
+            }
+            if connected {
+                if draft.enabled { syncStatus }
+            } else {
+                backupNotice
+                action("Connect Apple Health", id: "health.connect", perform: requestSave)
+                    .disabled(!health.available || !hasSelection)
+            }
         }
-        if draft.syncAinsi {
-            parts.append("Other apps with access can read meal names, portions and diet quality.")
-            if draft.shareDayLabels { parts.append("This includes day labels attached to meals.") }
+        .disabled(busy)
+        .listSectionSpacing(.custom(16))
+        .contentMargins(.top, 10, for: .scrollContent)
+        .settingsPage("Apple Health", theme: theme)
+        .navigationBarBackButtonHidden(embedded && (changed || applying))
+        .toolbar {
+            if !embedded || changed || applying {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(changed ? "Cancel" : "Done") {
+                        if changed { discardChanges = true } else { dismiss() }
+                    }
+                    .accessibilityIdentifier("health.close")
+                    .disabled(applying)
+                }
+            }
+            if connected {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: requestSave)
+                        .disabled(!canSave)
+                        .accessibilityIdentifier("health.apply")
+                }
+            }
         }
-        parts.append("Health does not receive photos, notes, goals or labels on empty days. The entire diary will be excluded from device backups, even after you disconnect.")
-        return parts.joined(separator: " ")
+        .interactiveDismissDisabled(changed || applying)
+        .onAppear {
+            guard !loaded else { return }
+            draft = store.healthSettings
+            loaded = true
+        }
+        .confirmationDialog("Discard Health changes?", isPresented: $discardChanges, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        }
+        .navigationDestination(isPresented: $confirmSharing) {
+            review
+        }
+    }
+
+    private func summary(_ title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            SettingsIcon(symbol: "heart.fill", color: .pink)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(theme.muted)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var connection: some View {
+        Section {
+            if connected {
+                Toggle(isOn: setting(\.enabled)) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Sync with Apple Health")
+                        if let date = store.healthLastSync {
+                            Text("Last sync \(date.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.footnote).foregroundStyle(theme.muted)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("health.enabled")
+            } else {
+                summary("Connect Apple Health", detail: "Choose what Ainsi can import and share. You’ll confirm access in Health.")
+                    .accessibilityIdentifier("health.notConnected")
+            }
+            if !health.available {
+                Text("Apple Health is unavailable on this device.").foregroundStyle(theme.muted)
+            } else if connected && draft.enabled && health.needsWriteAccess {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Check Health access", systemImage: "exclamationmark.triangle")
+                        .font(.headline).foregroundStyle(theme.warning)
+                        .accessibilityIdentifier("health.checkAccess")
+                    Text("Some writes are blocked. Allow access in Health → Profile → Apps → Ainsi. Pending entries will retry when access returns.")
+                        .font(.subheadline)
+                }
+            }
+            if busy {
+                HStack { ProgressView(); Text(health.isSyncing ? "Syncing…" : "Applying settings…") }
+            }
+            if let error = saveError ?? health.error {
+                Text(error).foregroundStyle(.red).accessibilityIdentifier("health.error")
+            }
+        } footer: {
+            if connected && !draft.enabled {
+                Text("Previously shared records will stay in Health. Your entire diary stays excluded from device backups even after you turn off sync.")
+                    .accessibilityIdentifier("health.backupNotice")
+            }
+        }
+        .listRowBackground(theme.panel)
     }
 
     @ViewBuilder private var sources: some View {
         let available = store.healthSources
-        if available.count > 1 {
+        if connected && draft.enabled && draft.readNutrition && !available.isEmpty {
             Section {
-                Picker("Nutrition source", selection: Binding(
-                    get: { draft.resolvedNutritionSource(in: available) },
-                    set: { draft.nutritionSourceID = $0 })) {
-                    Text("Choose an app").tag(String?.none).disabled(true)
-                    ForEach(available) { source in Text(source.name).tag(Optional(source.id)) }
-                }.accessibilityIdentifier("health.source")
+                if available.count > 1 {
+                    // An inline Picker checks its nil placeholder. Here no row
+                    // should appear selected until the user chooses an app.
+                    ForEach(available) { source in
+                        let selected = draft.nutritionSourceID == source.id
+                        Button {
+                            draft.nutritionSourceID = source.id
+                        } label: {
+                            HStack {
+                                Text(source.name).foregroundStyle(theme.ink)
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(theme.accent)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("health.source")
+                    }
+                } else if let source = available.first {
+                    Label(source.name, systemImage: "checkmark").accessibilityIdentifier("health.source")
+                }
+            } header: {
+                Text("Nutrition source")
             } footer: {
-                if draft.resolvedNutritionSource(in: available) == nil {
-                    Text("Choose one app to avoid counting the same meals twice.")
+                if available.count > 1 {
+                    Text(missingSource ? "Choose one app to avoid counting meals twice." : "Only the selected app’s nutrition totals will count.")
+                        .foregroundStyle(missingSource ? theme.warning : theme.muted)
                 }
             }
+            .listRowBackground(theme.panel)
         }
+    }
+
+    @ViewBuilder private var dataOptions: some View {
+        Section {
+            Toggle("Weight", isOn: setting(\.readWeight)).accessibilityIdentifier("health.readWeight")
+            Toggle("Calories, macros and fibre", isOn: setting(\.readNutrition))
+                .accessibilityIdentifier("health.readNutrition")
+        } header: {
+            Text("Import from Health")
+        } footer: {
+            Text("Import all available history. Meals logged in Ainsi take priority over daily totals from other apps.")
+        }
+        .listRowBackground(theme.panel)
+
+        Section {
+            Toggle("Weight", isOn: setting(\.writeWeight)).accessibilityIdentifier("health.writeWeight")
+            Toggle("Nutrition", isOn: setting(\.writeNutrition)).accessibilityIdentifier("health.writeNutrition")
+        } header: {
+            Text("Share with Health")
+        } footer: {
+            Text("Includes existing entries. Ainsi edits and deletes only its own records. Share each meal from one app to avoid duplicates.")
+        }
+        .listRowBackground(theme.panel)
     }
 
     private var deviceSync: some View {
         Section {
-            Toggle(isOn: setting(\.syncAinsi)) {
-                Label("Share meals and weight via Health", systemImage: "arrow.triangle.2.circlepath.icloud")
-            }.accessibilityIdentifier("health.syncAinsi")
-            if draft.syncAinsi {
-                Toggle("Share day labels on Ainsi meals", isOn: setting(\.shareDayLabels))
-                    .accessibilityIdentifier("health.shareDayLabels")
+            DisclosureGroup(isExpanded: $showSharing) {
+                Toggle("Share via Health", isOn: setting(\.syncAinsi))
+                    .accessibilityIdentifier("health.syncAinsi")
+                if draft.syncAinsi {
+                    Toggle("Share day labels on Ainsi meals", isOn: setting(\.shareDayLabels))
+                        .accessibilityIdentifier("health.shareDayLabels")
+                }
+            } label: {
+                LabeledContent("Sharing across iPhones", value: draft.syncAinsi ? "On" : "Off")
+                    .accessibilityIdentifier("health.sharingOptions")
             }
         } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Use the same Apple Account and enable Health in iCloud on both phones. Requires all four options above.")
-                if draft.syncAinsi {
-                    Text("Ainsi shares meal names, portions and diet quality. Other apps with access can read these details.")
-                    if draft.shareDayLabels {
-                        Text("Day labels travel with Ainsi meals and are visible to apps with access.")
-                    } else {
-                        Text("Day labels are not shared with Health.")
+            if showSharing {
+                Text("Enables all four options. Use the same Apple Account and turn on Health in iCloud on both phones. Grant Health access on each iPhone.")
+                if draft.syncAinsi { sharingDetails }
+            }
+        }
+        .listRowBackground(theme.panel)
+    }
+
+    private var sharingDetails: some View {
+        Text(draft.shareDayLabels
+             ? "Other apps with access can read meal names, portions, diet quality and day labels on Ainsi meals."
+             : "Other apps with access can read meal names, portions and diet quality. Day labels stay out of Health.")
+    }
+
+    private var syncStatus: some View {
+        Section {
+            DisclosureGroup("Sync details") {
+                LabeledContent("Days imported", value: String(store.healthImportedDays))
+                LabeledContent("Pending writes", value: String(store.healthPendingWrites.count))
+                if !health.writeStatus.isEmpty {
+                    Text("Permission to write to Health").font(.subheadline.weight(.medium))
+                    ForEach(HealthMetric.allCases, id: \.self) { metric in
+                        if let status = health.writeStatus[metric] {
+                            LabeledContent(metric.displayName, value: status)
+                                .font(.subheadline).foregroundStyle(theme.muted)
+                        }
                     }
-                    Text("Health permissions are specific to each iPhone.")
                 }
             }
+            if !changed && health.available {
+                Button("Manage access") { apply() }
+            }
+        } footer: {
+            Text("iOS keeps read permissions private. Your entire diary stays excluded from device backups even after you turn off sync.")
+                .accessibilityIdentifier("health.backupNotice")
+        }
+        .listRowBackground(theme.panel)
+    }
+
+    private var backupNotice: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Device backups", systemImage: "exclamationmark.triangle")
+                    .font(.headline).foregroundStyle(theme.warning)
+                Text("Saving these settings excludes your entire diary from device backups, even after you turn off sync. Health can’t restore your full diary.")
+                    .font(.subheadline)
+                    .accessibilityIdentifier("health.backupNotice")
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(theme.panel)
+    }
+
+    private var review: some View {
+        Form {
+            Section {
+                summary("Share with Apple Health?", detail: "You decide what to allow when iOS requests access.")
+            }
+            .listRowBackground(theme.panel)
+            Section {
+                LabeledContent("Import all history", value: dataTypes(weight: draft.readWeight, nutrition: draft.readNutrition))
+                LabeledContent("Share existing & new", value: dataTypes(weight: draft.writeWeight, nutrition: draft.writeNutrition))
+                if draft.syncAinsi { sharingDetails.font(.subheadline) }
+            } footer: {
+                Text("Health won’t receive photos, notes, goals or labels for empty days.")
+            }
+            .listRowBackground(theme.panel)
+            backupNotice
+            action("Continue to Health", id: "health.confirm", perform: apply)
+        }
+        .disabled(busy)
+        .listSectionSpacing(.custom(16))
+        .contentMargins(.top, 10, for: .scrollContent)
+        .settingsPage("Confirm sharing", theme: theme)
+        .interactiveDismissDisabled(changed || applying)
+    }
+
+    private func dataTypes(weight: Bool, nutrition: Bool) -> String {
+        switch (weight, nutrition) {
+        case (true, true): "Weight and nutrition"
+        case (true, false): "Weight"
+        case (false, true): "Nutrition"
+        case (false, false): "Off"
         }
     }
 
-    @ViewBuilder private var syncStatus: some View {
-        Section("Current connection") {
-            if let date = store.healthLastSync {
-                LabeledContent("Last sync with Health") {
-                    Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "en_GB"))))
-                }
-            }
-            LabeledContent("Days imported", value: String(store.healthImportedDays))
-            LabeledContent("Pending writes", value: String(store.healthPendingWrites.count))
+    private func action(_ title: String, id: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Text(title).frame(maxWidth: .infinity, minHeight: 34)
         }
-        if !health.writeStatus.isEmpty {
-            Section("Permission to write to Health") {
-                ForEach(HealthMetric.allCases, id: \.self) { metric in
-                    if let status = health.writeStatus[metric] {
-                        LabeledContent(metric.displayName, value: status)
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
+        .modifier(ProminentAction(palette: .positive))
+        .accessibilityIdentifier(id)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
     }
 
     private func requestSave() {
         if !connected || (draft.syncAinsi && !store.healthSettings.syncAinsi) ||
-            (draft.shareDayLabels && !store.healthSettings.shareDayLabels) { confirmSharing = true }
-        else { apply() }
+            (draft.shareDayLabels && !store.healthSettings.shareDayLabels) {
+            confirmSharing = true
+        } else {
+            apply()
+        }
     }
 
     private func apply() {
         guard !busy else { return }
-        if connected && !draft.enabled {
+        saveError = nil
+        confirmSharing = false
+        // Selecting the app only changes which local daily totals the diary uses.
+        if connected && (!draft.enabled || onlySourceChanged) {
             store.setHealthSettings(draft)
-            if store.healthSettings == draft { sharing = HealthSharingDraft() }
+            guard store.healthSettings == draft else {
+                saveError = store.error ?? "Could not save Apple Health settings."
+                return
+            }
+            sharing = HealthSharingDraft()
+            if embedded { dismiss() }
             return
         }
+        let managingAccess = connected && !changed
         applying = true
         Task { @MainActor in
             defer { applying = false }
             var proposed = draft
             proposed.enabled = true
             await health.requestPermissions(store, applying: proposed)
+            // A history backfill can restore the previously unambiguous source.
+            if proposed.nutritionSourceID == nil { proposed.nutritionSourceID = store.healthSettings.nutritionSourceID }
             if store.healthSettings == proposed {
-                draft = proposed
+                draft = store.healthSettings
                 sharing = HealthSharingDraft()
+                if embedded && !managingAccess && !missingSource && !health.needsWriteAccess && health.error == nil {
+                    dismiss()
+                }
             }
         }
     }

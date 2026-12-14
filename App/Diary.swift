@@ -390,7 +390,6 @@ enum JournalEntry: Identifiable, Equatable {
     }
     @Published var error: String?
     @Published private(set) var cloudRevision = 0
-    @Published var cloudStatus = "Checking iCloud…"
     var cloudState: State { state }
     func commitCloud(_ next: State) throws {
         guard !readFailed else { throw CocoaError(.fileReadUnknown) }
@@ -417,6 +416,7 @@ enum JournalEntry: Identifiable, Equatable {
             .appendingPathComponent(url.lastPathComponent)
     }
     var barcodeStore: BarcodeStore { BarcodeStore(diaryURL: storageURL(storageID)) }
+    var cloudSyncURL: URL { storageURL(storageID).appendingPathExtension("icloud") }
     var captureDraftStore: CaptureDraftStore { CaptureDraftStore(diaryURL: storageURL(storageID)) }
     var weeklyPlan: WeeklyPlan? { state.weeklyPlan }
     var favourites: [Food] { state.favourites ?? [] }

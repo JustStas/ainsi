@@ -6,10 +6,28 @@ import CloudKit
     var user = "A"
     var data: Data?
     var saves = 0
+    var fetches = 0
+    var fetchError: CKError?
+    var saveError: CKError?
+    var onFetch: (() async -> Void)?
+    var onSave: (() async throws -> Void)?
     var conflict: (() -> Void)?
     func account() async throws -> String { user }
-    func fetch() async throws -> CloudSnapshot { CloudSnapshot(data: data) }
+    func fetch() async throws -> CloudSnapshot {
+        fetches += 1
+        if let fetchError { throw fetchError }
+        if let onFetch {
+            self.onFetch = nil
+            await onFetch()
+        }
+        return CloudSnapshot(data: data)
+    }
     func save(_ value: Data, replacing snapshot: CloudSnapshot) async throws {
+        if let saveError { throw saveError }
+        if let onSave {
+            self.onSave = nil
+            try await onSave()
+        }
         if let conflict {
             self.conflict = nil
             conflict()
@@ -40,6 +58,128 @@ import CloudKit
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         return Diary(url: dir.appendingPathComponent("diary.json"))
+    }
+
+    func testLastSyncRequiresConfirmedNonemptyExchangeAndSurvivesRestartAndOfflineRetry() async throws {
+        let a = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        XCTAssertEqual(sync.status, .checking)
+        await sync.syncNow(a)
+        XCTAssertEqual(sync.status, .empty)
+        XCTAssertNil(sync.lastSuccessfulSync(for: a))
+
+        a.save([Food(name: "Milk", kcal: 56)], day: day)
+        db.saveError = CKError(.networkFailure)
+        await sync.syncNow(a)
+        XCTAssertEqual(sync.status, .retrying)
+        XCTAssertNil(sync.lastSuccessfulSync(for: a))
+        XCTAssertNil(db.data)
+
+        db.saveError = nil
+        await sync.syncNow(a)
+        XCTAssertEqual(sync.status, .synced)
+        let success = try XCTUnwrap(sync.lastSuccessfulSync(for: a))
+        XCTAssertTrue(try a.cloudSyncURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        let reopened = Diary(url: a.cloudSyncURL.deletingPathExtension())
+        let restarted = CloudSync(transport: db)
+        XCTAssertEqual(restarted.lastSuccessfulSync(for: reopened), success)
+        db.fetchError = CKError(.networkUnavailable)
+        await restarted.refresh(reopened)
+        XCTAssertEqual(restarted.status, .retrying)
+        XCTAssertEqual(restarted.lastSuccessfulSync(for: reopened), success)
+        db.fetchError = nil
+        let revision = reopened.stateRevision
+        await restarted.syncNow(reopened)
+        XCTAssertEqual(restarted.status, .synced)
+        XCTAssertEqual(reopened.stateRevision, revision)
+        XCTAssertEqual(db.saves, 1)
+    }
+
+    func testLastSyncIsLocalToDiaryAndOwnerAndAccountSwitchCannotUpload() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        a.save([Food(name: "Milk", kcal: 56)], day: day)
+        await sync.syncNow(a)
+        XCTAssertNotNil(sync.lastSuccessfulSync(for: a))
+        XCTAssertNil(sync.lastSuccessfulSync(for: b))
+
+        db.user = "B"
+        db.data = nil
+        await sync.syncNow(a)
+        XCTAssertEqual(sync.status, .accountChanged)
+        XCTAssertNil(sync.lastSuccessfulSync(for: a))
+        XCTAssertEqual(db.fetches, 1)
+        XCTAssertNil(db.data)
+
+        b.save([Food(name: "Tea", kcal: 1)], day: day)
+        db.saveError = CKError(.networkFailure)
+        let second = CloudSync(transport: db)
+        await second.refresh(b)
+        // Even a leftover receipt from another owner cannot certify a failed first upload.
+        try FileManager.default.copyItem(at: a.cloudSyncURL, to: b.cloudSyncURL)
+        XCTAssertNil(second.lastSuccessfulSync(for: b))
+        db.saveError = nil
+        db.fetchError = CKError(.notAuthenticated)
+        await second.refresh(b)
+        XCTAssertEqual(second.status, .signedOut)
+        XCTAssertEqual(db.saves, 1)
+    }
+
+    func testManualAndAutomaticSyncRespectCloudKitThrottle() async throws {
+        let a = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        a.save([Food(name: "Tea", kcal: 1)], day: day)
+        db.fetchError = CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: 60.0])
+        await sync.syncNow(a)
+        XCTAssertEqual(sync.status, .retrying)
+        XCTAssertGreaterThan(sync.retryAfter, Date())
+        db.fetchError = nil
+        await sync.syncNow(a)
+        await sync.refresh(a)
+        XCTAssertEqual(db.fetches, 1)
+        XCTAssertNil(db.data)
+        XCTAssertNil(sync.lastSuccessfulSync(for: a))
+    }
+
+    func testManualSyncCoalescesTapsAndPreservesEditsDuringUpload() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        a.save([Food(name: "Milk", kcal: 56)], day: day)
+        db.onFetch = {
+            XCTAssertTrue(sync.isSyncing)
+            await sync.syncNow(a)
+        }
+        await sync.syncNow(a)
+        XCTAssertFalse(sync.isSyncing)
+        XCTAssertEqual(db.fetches, 1)
+        XCTAssertEqual(db.saves, 1)
+        a.save([Food(name: "Tea", kcal: 1)], day: day)
+        db.onSave = { a.save([Food(name: "Rice", kcal: 123)], day: self.day) }
+        await sync.syncNow(a)
+        XCTAssertEqual(sync.status, .synced)
+        let other = CloudSync(transport: db)
+        await other.refresh(b)
+        XCTAssertEqual(Set(b.foods(day).map(\.name)), ["Milk", "Tea", "Rice"])
+        XCTAssertNotNil(other.lastSuccessfulSync(for: b))
+    }
+
+    func testAutomaticRefreshDuringUploadImmediatelyIncludesNewSidecar() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        a.save([Food(name: "Milk", kcal: 56)], day: day)
+        let draft = CaptureDraft(day: day, note: "Lunch")
+        db.onSave = {
+            try a.captureDraftStore.save(draft, photos: [])
+            // Automatic requests must be coalesced into one follow-up pass.
+            await sync.refresh(a)
+            await sync.refresh(a)
+        }
+        await sync.syncNow(a)
+        XCTAssertEqual(sync.status, .synced)
+        XCTAssertEqual(db.fetches, 2)
+        XCTAssertEqual(db.saves, 2)
+        try await sync.exchange(b)
+        XCTAssertEqual(try b.captureDraftStore.load(), draft)
     }
 
     func testSeparateWaterEntriesMergeOfflineEditsAndDeletion() async throws {

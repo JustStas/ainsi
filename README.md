@@ -6,7 +6,7 @@ You can log meals, water and weight manually while offline. The app shows your w
 
 **Today** puts the selected day’s calories, macros and fluids above your food log. The pinned summary folds as you scroll the log. Tap its chevron to fold or expand it manually. **Progress** compares your weight trend, energy balance and daily averages with your plan. **Score** shows diet quality and daily nutrient averages. Tap the score ring to inspect a day on the chart. Progress and Score each remember their own period while you switch tabs.
 
-In **Progress**, choose **7D**, **4W**, **3M**, **1Y** or **All**. Tap or drag along either chart to inspect a date. Tap the weight to review or edit a measurement and the goal row to edit your plan. **Forecast** shows the weekly plan when one is available. Select a **Weight changes** row to jump to that range. You can move this card above **Energy balance** in **Settings → Below weight in Progress**.
+In **Progress**, choose **7D**, **4W**, **3M**, **1Y** or **All**. Tap or drag along either chart to inspect a date. Tap the weight to review or edit a measurement and the goal row to edit your plan. **Forecast** shows the weekly plan when one is available. Select a **Weight changes** row to jump to that range. You can move this card above **Energy balance** in **Settings → Progress layout**.
 
 The bars in **Energy balance** show food intake through yesterday. The blue line shows estimated expenditure and the dashed line follows calorie targets as they changed. When expenditure is available, the three figures compare days with both intake and an estimate. Tap the info button for coverage. **Goal progress** compares average daily intake with today's targets. Tap a nutrient for averages across all periods. **Week summary** covers the last seven completed days.
 
@@ -36,7 +36,9 @@ Tap **Protein**, **Fat**, **Carbs** or **Fibre** in Today to see your target and
 
 Open **More nutrients** in a meal to review or edit its nutrition. Enter all values for the selected quantity. If you choose half a serving first, enter the calories and nutrients for that half. Today and Score use the same saved values, including for older meals. Entered and published amounts take priority over estimates. A ≥ sign marks a partial total. When only free sugars are available, they provide a lower bound for total sugars.
 
-In **Settings → Theme**, choose from seven pairs of backgrounds and select **System**, **Light**, or **Dark**. By default, Ainsi follows your iOS appearance and uses Linen in light mode and Charcoal in dark mode. The accent colors and app icon change together with the selected style (Classic, Garden, Coast, or Bloom). Tap the checkmark to apply your selection. Going back without confirming discards the preview.
+In **Settings → Preferred country**, choose the region used for new meals. Saved drafts retain their own country.
+
+In **Settings → Appearance**, choose from seven pairs of backgrounds and select **System**, **Light**, or **Dark**. By default, Ainsi follows your iOS appearance and uses Linen in light mode and Charcoal in dark mode. The accent colors and app icon change together with the selected style (Classic, Garden, Coast, or Bloom). Tap the checkmark to apply your selection. Going back without confirming discards the preview.
 
 ## Getting started
 
@@ -50,11 +52,11 @@ To run Ainsi on your own iPhone, select your development team under **Signing & 
 
 Read the [Ainsi Privacy Policy](PRIVACY.md).
 
-- The diary is stored on your device. iCloud sync uses a private CloudKit database. Photos are excluded from iCloud sync.
-- You can enable Apple Health integration in Settings. Reading and writing Health data require separate permissions. The first sync imports all available weight and nutrition history for your selected types. Existing connections backfill automatically on upgrade. Check **Settings → Apple Health → Days imported**. If several apps supply nutrition data, choose one source. Before a new meal replaces an imported daily total in Ainsi or ends a fast, you can review the change and cancel.
+- The diary is stored on your device. iCloud sync uses a private CloudKit database. **Settings → iCloud** shows the last successful sync recorded on this device and offers **Sync now**. After a connection problem you can try again when iCloud allows it. Meal photos, Apple Health imports and account credentials stay out of this sync.
+- You can enable Apple Health integration in Settings. Reading and writing Health data require separate permissions. The first sync imports all available weight and nutrition history for your selected types. Existing connections backfill automatically on upgrade. Check **Settings → Apple Health → Sync details → Days imported**. If several apps supply nutrition data, choose one source and tap **Save**. Review import and sharing options separately. Saving your Health connection excludes the entire diary from device backups even after you disconnect. Before a new meal replaces an imported daily total in Ainsi or ends a fast, you can review the change and cancel.
 - Meal analysis sends the description and any selected photos to OpenAI. It requires a ChatGPT sign-in and counts toward your account’s usage limits. Review the estimates before saving.
-- In **Settings → Food analysis → Model settings**, Automatic prefers GPT‑6.1 Terra when your account offers it. You can select an available photo-capable model, set its reasoning effort and choose when to use web search. Additional instructions are stored on this device and sent with meal analyses and corrections. Notes for the current meal take priority.
-- The barcode scanner looks up products in [Open Food Facts](https://world.openfoodfacts.org/). Contributors provide the data under the [Open Database License (ODbL)](https://world.openfoodfacts.org/terms-of-use). If you connect ChatGPT, Ainsi can send product descriptions and ingredients to OpenAI to estimate missing nutrition values.
+- In **Settings → Model & instructions**, Automatic prefers GPT‑6.1 Terra when your account offers it. You can select an available photo-capable model, set its reasoning effort and choose when to use web search. **Off** disables search for meal analysis and corrections, including restaurant orders. Meals still go to ChatGPT. Additional instructions are stored on this device and sent with meal analyses and corrections. Notes for the current meal take priority.
+- The barcode scanner looks up products in [Open Food Facts](https://world.openfoodfacts.org/). Contributors provide the data under the [Open Database License (ODbL)](https://world.openfoodfacts.org/terms-of-use). With ChatGPT connected, you can opt in under **Settings → Barcode scans** to send the product name, ingredients, serving and nutrition to OpenAI after each scan to estimate missing values.
 
 ## Interface design
 
@@ -62,8 +64,8 @@ Start with native SwiftUI or UIKit controls and use Apple’s Liquid Glass style
 
 ## Troubleshooting food analysis
 
-1. Open **Settings → Account** and connect ChatGPT. In **Settings → Food analysis → Model settings**, tap **Test connection**. This uses your ChatGPT allowance to ask the selected model for “OK”. Automatic uses the same model selection as photo analysis. Success confirms a completed text reply. Photo uploads, web search and nutrition estimates are outside this check.
-2. If analysis fails, tap **Share diagnostics** in the error message or **Settings → Feedback → Share diagnostics**. Choose a private recipient in the iOS share sheet. The JSON file includes technical details for up to 20 recent attempts, including connection checks. It excludes photos, diary entries, prompts, replies and account details. Nothing is sent automatically.
+1. Open **Settings → ChatGPT**, sign in and tap **Test connection**. This uses your ChatGPT allowance to ask the selected model for “OK”. Automatic uses the same model selection as photo analysis. Success confirms a completed text reply. Photo uploads, web search and nutrition estimates are outside this check.
+2. If analysis fails, tap **Share diagnostics** in the error message or **Settings → Feedback & diagnostics → Share diagnostics**. Choose a private recipient in the iOS share sheet. The JSON file includes technical details for up to 20 recent attempts, including connection checks. It excludes photos, diary entries, prompts, replies and account details. Nothing is sent automatically.
 
 ## Tests
 
