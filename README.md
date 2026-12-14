@@ -2,7 +2,7 @@
 
 Ainsi is a food and weight diary for iPhone, built with SwiftUI. Version **0.1** runs on iOS 17 and later. The interface is in English.
 
-You can log meals, water and weight manually while offline. The app shows your weight history, daily targets, and diet quality. It also includes a Lock Screen widget.
+You can log meals, water and weight manually while offline. The app shows your weight history, daily targets, and diet quality. Home Screen and Lock Screen widgets show the current day.
 
 **Today** puts the selected day’s calories, macros and fluids above your food log. The pinned summary folds as you scroll the log. Tap its chevron to fold or expand it manually. **Progress** compares your weight trend, energy balance and daily averages with your plan. **Score** shows diet quality and daily nutrient averages. Tap the score ring to inspect a day on the chart. Progress and Score each remember their own period while you switch tabs.
 
@@ -39,6 +39,21 @@ Open **More nutrients** in a meal to review or edit its nutrition. Enter all val
 In **Settings → Preferred country**, choose the region used for new meals. Saved drafts retain their own country.
 
 In **Settings → Appearance**, choose from seven pairs of backgrounds and select **System**, **Light**, or **Dark**. By default, Ainsi follows your iOS appearance and uses Linen in light mode and Charcoal in dark mode. The accent colors and app icon change together with the selected style (Classic, Garden, Coast, or Bloom). Tap the checkmark to apply your selection. Going back without confirming discards the preview.
+
+## Home Screen widgets
+
+Open Ainsi once after installing or updating. Touch and hold the Home Screen, choose **Edit → Add Widget** and search for **Ainsi**. The widgets follow the appearance saved in **Settings → Appearance**. iOS tinting may change their colours.
+
+| Widget | What you can do |
+| --- | --- |
+| Today | See calories, protein, fat, carbs and fibre. Tap the camera to take a photo or the barcode to scan a product. |
+| Three dots | Follow your protein, fat and carb targets in three rings. Use the same camera and barcode actions. |
+| Left today | Check your remaining calories, protein and fibre. When a goal is unavailable, you see the logged amount. A ≥ sign marks a partial total. |
+| Fluids | See all drinks and the plain water total. Tap **+ 250 mL** to record one glass or tap the background to choose an amount. |
+| Weight | See your seven-day average. A maintenance range appears when configured. Tap to view Progress or log a weight if the week is empty. |
+| Quick log | Open the camera, barcode scanner, water editor or weight editor for today. |
+
+Widget actions use today even when the diary is displaying another day. A glass logged by the widget extension is counted immediately in Fluids and transferred to the diary when you next open Ainsi. You can edit or delete it like any other water entry. The Lock Screen still offers **Daily calories** and **Daily macros**.
 
 ## Getting started
 

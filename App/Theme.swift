@@ -10,6 +10,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     var alternateName: String? { self == .classic ? nil : "Icon" + rawValue }
     var previewName: String { "IconPreview" + rawValue }
 
+    @available(iOSApplicationExtension, unavailable)
     @MainActor static var current: Self {
         let name = UIApplication.shared.alternateIconName
         return allCases.first { $0.alternateName == name } ?? .classic

@@ -1,10 +1,25 @@
 import Foundation
 import WidgetKit
 
+struct WidgetWeight: Codable, Equatable {
+    var average: Double?
+    var count: Int
+    var averages: [Double?]
+    var lower, upper: Double?
+    var status: String?
+}
+
 struct AinsiDaySnapshot: Codable, Equatable {
     var day: String
     var kcal, target, protein, fat, carbs: Double?
     var partial: Set<String> = []
+    // Optional additions keep existing Lock Screen snapshots readable after an upgrade.
+    var fiber, proteinGoal, fatGoal, carbsGoal, fiberGoal: Double?
+    var water, fluids, fluidGoal: Double?
+    var weight: WidgetWeight?
+    var followingWeights: [String: WidgetWeight]?
+    var themeBackground, themeMode, themeIcon: String?
+    var waterIDs: Set<UUID>?
 
     static func key(_ date: Date) -> String {
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
@@ -14,7 +29,11 @@ struct AinsiDaySnapshot: Codable, Equatable {
     func forDate(_ date: Date) -> Self {
         let key = Self.key(date)
         if key == day { return self }
-        return Self(day: key, kcal: 0, target: target, protein: 0, fat: 0, carbs: 0)
+        return Self(day: key, kcal: 0, target: target, protein: 0, fat: 0, carbs: 0,
+                    fiber: 0, proteinGoal: proteinGoal, fatGoal: fatGoal, carbsGoal: carbsGoal, fiberGoal: fiberGoal,
+                    water: 0, fluids: 0, fluidGoal: fluidGoal,
+                    weight: followingWeights?[key],
+                    themeBackground: themeBackground, themeMode: themeMode, themeIcon: themeIcon)
     }
 
     var balance: Double? {
@@ -50,9 +69,12 @@ enum AinsiWidgetStore {
     static let energyKind = "RitmDailyNutrition"
     static let macroKind = "RitmDailyMacros"
 
+    static var container: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.local.ration.Ritm")
+    }
+
     private static var file: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.local.ration.Ritm")?
-            .appendingPathComponent("today.json")
+        container?.appendingPathComponent("today.json")
     }
 
     static func load() -> AinsiDaySnapshot? {
@@ -68,10 +90,10 @@ enum AinsiWidgetStore {
             var flags = URLResourceValues()
             flags.isExcludedFromBackup = true
             try? url.setResourceValues(flags)
-            for kind in [energyKind, macroKind] { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
+            WidgetCenter.shared.reloadAllTimelines()
         } catch {
             // A later foreground refresh retries the write. Never log nutrition data.
-            NSLog("Ainsi could not update the Lock Screen snapshot (%ld)", (error as NSError).code)
+            NSLog("Ainsi could not update the widget snapshot (%ld)", (error as NSError).code)
         }
     }
 }

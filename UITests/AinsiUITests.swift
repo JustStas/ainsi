@@ -39,6 +39,94 @@ final class AinsiUITests: XCTestCase {
         if label == "Add" { tap(app.buttons["add.food"]) }
     }
 
+    // Opening through the system preserves the running process and unsaved editor.
+    // XCUIApplication.open is used separately below to test a cold start.
+    func testWidgetLinksUseTodayAndKeepTheCurrentEditor() {
+        let app = launch()
+        selectDay(-1, in: app)
+        XCUIDevice.shared.system.open(URL(string: "ainsi://widget/water")!)
+        let amount = app.textFields["water.amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        let today = Date().formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(Locale(identifier: "en_GB")))
+        XCTAssertEqual(app.buttons["water.date"].label, "Logging for " + today)
+        replace("325", in: amount)
+        XCUIDevice.shared.system.open(URL(string: "ainsi://widget/weight")!)
+        XCTAssertEqual(amount.value as? String, "325")
+        tap(app.buttons["Cancel"])
+        let date = app.buttons["weight.date"]
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertEqual(date.value as? String, dayKey(Date()))
+        tap(app.buttons["Cancel"])
+        XCTAssertTrue(dayButton(0, in: app).wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertFalse(app.buttons["diary.water.entry"].exists)
+
+        XCUIDevice.shared.system.open(URL(string: "ainsi://widget/progress")!)
+        XCTAssertTrue(app.buttons["Progress"].wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCUIDevice.shared.system.open(URL(string: "ainsi://widget/today")!)
+        XCTAssertTrue(app.buttons["Today"].wait(for: \.isSelected, toEqual: true, timeout: 4))
+    }
+
+    func testWidgetScannerKeepsYesterdayDraftAndStartsFreshToday() {
+        let app = launch()
+        selectDay(-1, in: app)
+        tab("Add", in: app)
+        let note = app.textViews["scan.note"]
+        enter("Earlier breakfast", into: note)
+        XCTAssertEqual(note.value as? String, "Earlier breakfast")
+        let previous = app.buttons["scan.day"].label
+        XCUIDevice.shared.system.open(URL(string: "ainsi://widget/scan")!)
+        XCTAssertTrue(app.textFields["barcode.input"].waitForExistence(timeout: 5))
+        tap(app.buttons["barcode.cancel"])
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(app.buttons["scan.day"].label, previous)
+        XCTAssertNotEqual(note.value as? String, "Earlier breakfast")
+        openDraft(in: app, dayOffset: -1)
+        XCTAssertEqual(note.value as? String, "Earlier breakfast")
+        XCTAssertEqual(app.buttons["scan.day"].label, previous)
+    }
+
+    #if targetEnvironment(simulator)
+    func testWidgetPhotoOpensTodayAndCancelsWithoutSaving() {
+        let app = launch()
+        selectDay(-1, in: app)
+        XCUIDevice.shared.system.open(URL(string: "ainsi://widget/photo")!)
+        // Dismiss the native camera without capturing an image. The iOS 26
+        // simulator presents an icon-only close button instead of Cancel.
+        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if permission.waitForExistence(timeout: 1), permission.label.localizedCaseInsensitiveContains("camera") {
+            permission.buttons.firstMatch.tap()
+        }
+        let cancel = app.buttons["Cancel"].firstMatch
+        let close = app.buttons["Close"].firstMatch
+        if cancel.waitForExistence(timeout: 2) {
+            cancel.tap()
+        } else if close.exists && close.isHittable {
+            close.tap()
+        } else if !app.buttons["scan.photos"].isHittable {
+            snapshot(app, "Camera opened from widget")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.145, dy: 0.935)).tap()
+        }
+        let date = app.buttons["scan.day"]
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        let today = Date().formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "en_GB")))
+        XCTAssertEqual(date.label, "Logging for " + today)
+        XCTAssertTrue(app.buttons["scan.photos"].isEnabled)
+        XCTAssertTrue(app.buttons["scan.photos"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        tap(app.buttons["scan.close"])
+        XCTAssertTrue(dayButton(0, in: app).wait(for: \.isSelected, toEqual: true, timeout: 4))
+        XCTAssertFalse(app.buttons["diary.draft"].exists)
+    }
+    #endif
+
+    func testWidgetLinkWaitsForFirstLaunchSetup() {
+        let app = firstLaunchApp()
+        app.open(URL(string: "ainsi://widget/weight")!)
+        XCTAssertFalse(app.textFields["weight.value"].exists)
+        tap(app.buttons["onboarding.continue"])
+        tap(app.buttons["onboarding.finish"])
+        XCTAssertTrue(app.textFields["weight.value"].waitForExistence(timeout: 5))
+    }
+
     func testAddFanClosesAndReopensOnTheSameTab() {
         let app = launch()
         tab("Today", in: app)

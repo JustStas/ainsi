@@ -242,6 +242,16 @@ enum JournalEntry: Identifiable, Equatable {
 }
 
 @MainActor final class Diary: ObservableObject {
+    // Scene and in-process widget intents must never hold two writers to the same file.
+    static let live = Diary(widgetPublisher: { day in
+        var snapshot = day
+        let theme = ThemeSelection(defaults: .standard, icon: .current)
+        snapshot.themeBackground = theme.background.rawValue
+        snapshot.themeMode = theme.mode.rawValue
+        snapshot.themeIcon = theme.icon.rawValue
+        AinsiWidgetStore.publish(snapshot)
+    })
+
     struct State: Codable, Equatable {
         var cloud: CloudIndex?
         var storageID: UUID?
@@ -566,6 +576,23 @@ enum JournalEntry: Identifiable, Equatable {
         }
     }
 
+    func importWidgetWater(from inbox: WidgetWaterInbox? = .shared) {
+        guard !readFailed, let inbox else { return }
+        let taps = inbox.pending.filter { WeeklyPlan.isValidDay($0.day) }
+        guard !taps.isEmpty else { return }
+        let saved = update { next in
+            for tap in taps {
+                // Cloud versions survive edits and deletions, including a retry after a crash.
+                guard next.cloud?.versions["water." + tap.id.uuidString] == nil,
+                      next.water?[tap.day]?.contains(where: { $0.id == tap.id }) != true else { continue }
+                if next.water == nil { next.water = [:] }
+                next.water?[tap.day, default: []].append(
+                    WaterEntry(id: tap.id, ml: WidgetWaterTap.volume, loggedAt: tap.date))
+            }
+        }
+        if saved { inbox.remove(taps) }
+    }
+
     @discardableResult
     func deleteWater(id: UUID, day: String) -> Bool {
         var entries = waterEntries(day: day)
@@ -688,19 +715,50 @@ enum JournalEntry: Identifiable, Equatable {
         }
     }
 
-    func widgetSnapshot(for date: Date) -> AinsiDaySnapshot {
+    func widgetSnapshot(for date: Date, defaults: UserDefaults = .standard) -> AinsiDaySnapshot {
         let day = Day.key(date)
         let nutrition = nutrition(on: date)
         let kcal = nutrition.overviewAmount(\.kcal, isToday: true)
         let protein = nutrition.overviewAmount(\.protein, isToday: true)
         let fat = nutrition.overviewAmount(\.fat, isToday: true)
         let carbs = nutrition.overviewAmount(\.carbs, isToday: true)
-        let amounts = ["kcal": kcal, "protein": protein, "fat": fat, "carbs": carbs]
+        let fiber = nutrition.overviewAmount(\.fiber, isToday: true)
+        let amounts = ["kcal": kcal, "protein": protein, "fat": fat, "carbs": carbs, "fiber": fiber]
+        let goals = targets(on: day)
+        let drinks = hydration(day: day)
+        let fluidGoal = defaults.object(forKey: "fluidGoalMl") as? Int ?? FluidProgress.defaultGoal
+        let readings = weights
+        // Rolling means change when old readings expire, even if the app stays closed.
+        // Only derived summaries are shared. All current weigh-ins age out within a week.
+        var following = [String: WidgetWeight]()
+        for offset in 1...6 {
+            guard let next = Day.calendar.date(byAdding: .day, value: offset, to: date),
+                  let summary = widgetWeight(readings, through: Day.key(next)) else { break }
+            following[Day.key(next)] = summary
+        }
         return AinsiDaySnapshot(
-            day: day, kcal: kcal.value, target: targets(on: day)?.calories.map(Double.init),
+            day: day, kcal: kcal.value, target: goals?.calories.map(Double.init),
             protein: protein.value, fat: fat.value, carbs: carbs.value,
-            partial: Set(amounts.filter { $0.value.isPartial }.keys)
+            partial: Set(amounts.filter { $0.value.isPartial }.keys),
+            fiber: fiber.value, proteinGoal: goals?.macros?.protein, fatGoal: goals?.macros?.fat,
+            carbsGoal: goals?.macros?.carbs, fiberGoal: goals?.macros?.fiber,
+            water: drinks.water, fluids: drinks.fluids, fluidGoal: Double(fluidGoal),
+            weight: widgetWeight(readings, through: day),
+            followingWeights: following.isEmpty ? nil : following,
+            waterIDs: state.water?[day].map { Set($0.map(\.id)) }
         )
+    }
+
+    private func widgetWeight(_ readings: [String: Double], through day: String) -> WidgetWeight? {
+        guard !readings.isEmpty else { return nil }
+        let history = WeightHistory(weights: readings, through: day, range: .week)
+        guard let last = history.days.last, let average = last.average else { return nil }
+        let range = settings.weightRange
+        let status = range?.assessment(weights: readings, today: day).status
+        return WidgetWeight(average: average, count: last.measurementCount,
+                            averages: history.days.suffix(7).map(\.average),
+                            lower: range?.lower, upper: range?.upper,
+                            status: status == .insufficient ? nil : status?.title)
     }
 
     func publishWidget() {

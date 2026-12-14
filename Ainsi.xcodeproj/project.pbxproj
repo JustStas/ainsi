@@ -100,6 +100,12 @@
 		F61B3D62C4AA6A334FC8EE87 /* AnalysisWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17EA9537E710D227D9574FF3 /* AnalysisWidget.swift */; };
 		FBCC078BE175D37AE49CD7CD /* RecentFoodsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C22A23E6CE612C71792ECB39 /* RecentFoodsTests.swift */; };
 		FE91EBFC29DDC655ED963A7C /* AnalysisWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 149051F35B21034D991EEFEA /* AnalysisWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		DC853EA9A2E756B66C0608CA /* HomeWidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF05412F76C31300EB0B7D5C /* HomeWidgetTests.swift */; };
+		8D0534A5D64DDF6BF0749757 /* HomeWidgetContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A60CFC9C17CA90D408EC604 /* HomeWidgetContent.swift */; };
+		93E341A1C274E6F777BCD0FC /* HomeWidgetContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A60CFC9C17CA90D408EC604 /* HomeWidgetContent.swift */; };
+		8FD302B9B586F96D52566164 /* HomeWidgetActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E007DD838EDA94CAC4B597EC /* HomeWidgetActions.swift */; };
+		CE675D3952E5473384C0385F /* HomeWidgetActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E007DD838EDA94CAC4B597EC /* HomeWidgetActions.swift */; };
+		ADE42A96DE863BC7EFFADE81 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882991AD81A040CB9C1DC55B /* Theme.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -232,6 +238,9 @@
 		FB04A14F12A336144C24A547 /* FoodDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodDraft.swift; sourceTree = "<group>"; };
 		FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortionTests.swift; sourceTree = "<group>"; };
 		FFE0802F786F625BCC447AAD /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		FF05412F76C31300EB0B7D5C /* HomeWidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWidgetTests.swift; sourceTree = "<group>"; };
+		5A60CFC9C17CA90D408EC604 /* HomeWidgetContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWidgetContent.swift; sourceTree = "<group>"; };
+		E007DD838EDA94CAC4B597EC /* HomeWidgetActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWidgetActions.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -279,6 +288,7 @@
 				FD3A2FE1EF73CFDFC133D36A /* PortionTests.swift */,
 				10484E1E2086F71D680765C4 /* AuthTests.swift */,
 				F75333695717C0D0B8016927 /* CoachTests.swift */,
+				FF05412F76C31300EB0B7D5C /* HomeWidgetTests.swift */,
 				F6D04B6B9EED1A7E394707E5 /* DiaryTests.swift */,
 				F35A3D4E883B63155EFA3295 /* MenuTests.swift */,
 				7F73DA2539D339B7612DF40D /* ConnectionTests.swift */,
@@ -401,6 +411,8 @@
 				64166EDCF805C000FC660337 /* RecentFoods.swift */,
 				8892A05A79654675BB36E765 /* CaptureDraft.swift */,
 				50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */,
+				5A60CFC9C17CA90D408EC604 /* HomeWidgetContent.swift */,
+				E007DD838EDA94CAC4B597EC /* HomeWidgetActions.swift */,
 				DEADAAA510DE89B72375B1F2 /* AinsiWidgetContent.swift */,
 				DEADAAA510DE89B72375B1F1 /* AinsiDaySnapshot.swift */,
 				A670D6F7E77D1C364637BA16 /* AnalysisLive.swift */,
@@ -635,6 +647,8 @@
 				0ED1F82367E299BE865D9BB8 /* RecentFoods.swift in Sources */,
 				1AA989C200E678D731DC3FB2 /* CaptureDraft.swift in Sources */,
 				3B00B886DB5E46103ABEFA11 /* AnalysisAttributes.swift in Sources */,
+				8D0534A5D64DDF6BF0749757 /* HomeWidgetContent.swift in Sources */,
+				8FD302B9B586F96D52566164 /* HomeWidgetActions.swift in Sources */,
 				CC00B886DB5E46103ABEFA12 /* AinsiWidgetContent.swift in Sources */,
 				CC00B886DB5E46103ABEFA11 /* AinsiDaySnapshot.swift in Sources */,
 				5E673BCEF6EE230E0EAF8159 /* AnalysisLive.swift in Sources */,
@@ -646,6 +660,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				125DE9A6A1B068E0A66CC246 /* AnalysisAttributes.swift in Sources */,
+				93E341A1C274E6F777BCD0FC /* HomeWidgetContent.swift in Sources */,
+				CE675D3952E5473384C0385F /* HomeWidgetActions.swift in Sources */,
+				ADE42A96DE863BC7EFFADE81 /* Theme.swift in Sources */,
 				CC5DE9A6A1B068E0A66CC242 /* AinsiWidgetContent.swift in Sources */,
 				CC5DE9A6A1B068E0A66CC241 /* AinsiDaySnapshot.swift in Sources */,
 				F61B3D62C4AA6A334FC8EE87 /* AnalysisWidget.swift in Sources */,
@@ -662,6 +679,7 @@
 				D122A77E03B3010E1C53A6A8 /* PortionTests.swift in Sources */,
 				3B057184764723E0A4270050 /* AuthTests.swift in Sources */,
 				721BC3FDC54D776959EB9968 /* CoachTests.swift in Sources */,
+				DC853EA9A2E756B66C0608CA /* HomeWidgetTests.swift in Sources */,
 				74F889795DB4267CFD6A58F1 /* DiaryTests.swift in Sources */,
 				B02783989B3584FA4DBC032B /* MenuTests.swift in Sources */,
 				4853A210CD8D3FC032B2E308 /* ConnectionTests.swift in Sources */,
@@ -779,6 +797,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
 				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
@@ -802,6 +821,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WIDGET_EXTENSION";
 				CODE_SIGN_ENTITLEMENTS = AnalysisWidget/AnalysisWidget.entitlements;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;

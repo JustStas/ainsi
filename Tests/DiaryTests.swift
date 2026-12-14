@@ -829,6 +829,89 @@ final class PlanningWeightTests: XCTestCase {
 }
 
 final class WidgetDayTests: XCTestCase {
+    func testLegacyLockScreenSnapshotDecodesWithoutHomeFields() throws {
+        let json = #"{"day":"2026-12-04","kcal":800,"target":2000,"protein":40,"fat":10,"carbs":80,"partial":["protein"]}"#
+        let snapshot = try JSONDecoder().decode(AinsiDaySnapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(snapshot.balance, 1200)
+        XCTAssertEqual(snapshot.proteinText, "≥40")
+        XCTAssertNil(snapshot.fiber)
+        XCTAssertNil(snapshot.fluids)
+        XCTAssertNil(snapshot.weight)
+        XCTAssertNil(snapshot.themeIcon)
+    }
+
+    @MainActor func testHomeSnapshotUsesDiaryTotalsAndGoalsAndResetsAtMidnight() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let diary = Diary(url: url)
+        let day = "2026-12-09", date = Day.date(day)
+        let macros = MacroTargets(protein: 140, fat: 72, carbs: 248, fiber: 30)
+        XCTAssertTrue(diary.setSettings(CoachSettings(baseline: 2200, macroTargets: macros), today: day))
+        XCTAssertEqual(diary.widgetSnapshot(for: date, defaults: defaults).fluidGoal, Double(FluidProgress.defaultGoal))
+        defaults.set(0, forKey: "fluidGoalMl")
+        XCTAssertEqual(diary.widgetSnapshot(for: date, defaults: defaults).fluidGoal, 0)
+        defaults.set(2100, forKey: "fluidGoalMl")
+        XCTAssertTrue(diary.saveWater(ml: 250, day: day))
+        XCTAssertTrue(diary.save([Food(kcal: 400, fiber: 7, multiplier: 0.5),
+                                  Food(name: "Tea", kcal: 0, multiplier: 0.5, quality: ["fluidsMl": 600])], day: day))
+        var snapshot = diary.widgetSnapshot(for: date, defaults: defaults)
+        XCTAssertEqual(snapshot.fiber, 3.5)
+        XCTAssertEqual(snapshot.partial, ["fiber"])
+        XCTAssertEqual(snapshot.proteinGoal, 140)
+        XCTAssertEqual(snapshot.fatGoal, 72)
+        XCTAssertEqual(snapshot.carbsGoal, 248)
+        XCTAssertEqual(snapshot.fiberGoal, 30)
+        XCTAssertEqual(snapshot.water, 250)
+        XCTAssertEqual(snapshot.fluids, 550)
+        snapshot.themeBackground = "green"
+        snapshot.themeMode = "dark"
+        snapshot.themeIcon = "Garden"
+        let next = snapshot.forDate(Day.date("2026-12-10"))
+        XCTAssertEqual(next.fiber, 0)
+        XCTAssertEqual(next.fluids, 0)
+        XCTAssertEqual(next.water, 0)
+        XCTAssertTrue(next.partial.isEmpty)
+        XCTAssertEqual(next.fiberGoal, 30)
+        XCTAssertEqual(next.fluidGoal, 2100)
+        XCTAssertEqual(next.themeBackground, "green")
+        XCTAssertEqual(next.themeMode, "dark")
+        XCTAssertEqual(next.themeIcon, "Garden")
+    }
+
+    @MainActor func testWeightFollowsRollingSevenDaysAndExpiresRangeStatus() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-09"
+        XCTAssertTrue(diary.setSettings(CoachSettings(goal: .maintain, maintenanceWeight: 74), today: day))
+        diary.setWeight(73, day: "2026-12-03")
+        diary.setWeight(75, day: "2026-12-08")
+        diary.setWeight(74, day: day)
+        let snapshot = diary.widgetSnapshot(for: Day.date(day))
+        let weight = try XCTUnwrap(snapshot.weight)
+        XCTAssertEqual(weight.average, 74)
+        XCTAssertEqual(weight.count, 3)
+        XCTAssertEqual(weight.averages, [73, 73, 73, 73, 73, 74, 74])
+        XCTAssertEqual(weight.lower, 73.5)
+        XCTAssertEqual(weight.upper, 74.5)
+        XCTAssertEqual(weight.status, "Within range")
+        let tomorrow = Day.date("2026-12-10")
+        let rolled = try XCTUnwrap(snapshot.forDate(tomorrow).weight)
+        XCTAssertEqual(rolled, diary.widgetSnapshot(for: tomorrow).weight)
+        XCTAssertEqual(rolled.average, 74.5)
+        XCTAssertEqual(rolled.count, 2)
+        XCTAssertNil(rolled.status)
+        XCTAssertEqual(snapshot.forDate(Day.date("2026-12-15")).weight?.average, 74)
+        XCTAssertEqual(snapshot.forDate(Day.date("2026-12-15")).weight?.count, 1)
+        XCTAssertNil(snapshot.forDate(Day.date("2026-12-16")).weight)
+        XCTAssertEqual(try JSONDecoder().decode(AinsiDaySnapshot.self, from: JSONEncoder().encode(snapshot)), snapshot)
+    }
+
     func testRolloverClearsYesterdayButKeepsGoal() throws {
         let day = AinsiDaySnapshot(day: "2026-12-04", kcal: 1475, target: 2010, protein: 96, fat: 48, carbs: 165)
         XCTAssertEqual(day.balance, 535)

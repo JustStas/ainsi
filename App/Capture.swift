@@ -21,9 +21,11 @@ extension Binding where Value == [FoodDraft] {
 }
 
 struct CaptureMealRequest: Equatable {
+    enum Input { case camera, barcode }
     let id = UUID()
     let store: CaptureDraftStore
     let restoresDraft: Bool
+    var input: Input? = nil
 }
 
 @MainActor private func reportAnalysisProgress(_ stage: String, count: Int, nutritionProgress: Int, id: UUID) {
@@ -809,12 +811,7 @@ struct Capture: View {
             LazyVGrid(columns: columns, spacing: 10) {
                 let cameraAvailable = UIImagePickerController.isSourceTypeAvailable(.camera)
                 Group {
-                    Button {
-                        Task {
-                            if await AVCaptureDevice.requestAccess(for: .video) { showingCamera = true }
-                            else { cameraDenied = true }
-                        }
-                    } label: {
+                    Button(action: openCamera) {
                         Label("Camera", systemImage: "camera").frame(maxWidth: .infinity)
                     }.accessibilityIdentifier("scan.camera")
                         .disabled(!cameraAvailable || session.photos.count >= Analyzer.maximumImages)
@@ -824,11 +821,7 @@ struct Capture: View {
                 }.accessibilityIdentifier("scan.photos")
                     .disabled(session.photos.count >= Analyzer.maximumImages)
                 if barcode == nil {
-                    Button {
-                        hideKeyboard()
-                        checkpoint()
-                        showingBarcodeScanner = true
-                    } label: {
+                    Button(action: openScanner) {
                         Label("Barcode", systemImage: "barcode.viewfinder").frame(maxWidth: .infinity)
                     }.accessibilityIdentifier("scan.barcode")
                 }
@@ -1718,6 +1711,23 @@ private extension Capture {
         }
     }
 
+    func openCamera() {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
+        let source = mealStore
+        Task {
+            let allowed = await AVCaptureDevice.requestAccess(for: .video)
+            guard source == mealStore else { return }
+            if allowed { showingCamera = true }
+            else { cameraDenied = true }
+        }
+    }
+
+    func openScanner() {
+        hideKeyboard()
+        checkpoint()
+        showingBarcodeScanner = true
+    }
+
     func openRequestedMeal(_ request: CaptureMealRequest?) {
         guard embedded else { return }
         if let request { switchMeal(to: request) }
@@ -1773,9 +1783,16 @@ private extension Capture {
                 mealStore = store.captureDraftStore.newMeal()
                 error = "This draft is no longer available."
             }
+        } else if let input = request.input {
+            // Only present after a successful checkpoint or an explicit switch
+            // away from a running analysis, never over the previous meal.
+            session.select(day)
+            switch input {
+            case .camera: openCamera()
+            case .barcode: openScanner()
+            }
         }
     }
-
 
     var snapshot: CaptureDraft {
         session.snapshot(for: day, country: country, analysing: task != nil || analysisIssue?.interrupted == true)

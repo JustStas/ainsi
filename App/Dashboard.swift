@@ -329,6 +329,8 @@ struct QuantityEditingArea: UIViewRepresentable {
         return CloudSync(transport: AppleCloudTransport())
     }()
     @AppStorage("foodRegion") private var foodRegion = "GB"
+    @AppStorage("fluidGoalMl") private var fluidGoal = FluidProgress.defaultGoal
+    @State private var widgetDestination: WidgetDestination?
     @State private var themeSelection = ThemeSelection(defaults: Ainsi.themeDefaults, icon: .current)
     @AppStorage("initialSetup", store: Ainsi.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
 
@@ -600,7 +602,7 @@ struct QuantityEditingArea: UIViewRepresentable {
         }
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return Diary() }
         #endif
-        return Diary(widgetPublisher: { AinsiWidgetStore.publish($0) })
+        return Diary.live
     }()
 
     private var savedTheme: Binding<ThemeSelection> {
@@ -622,9 +624,13 @@ struct QuantityEditingArea: UIViewRepresentable {
                             .disabled(initialSetup == .undetermined)
                     }
                 } else {
-                    Home(themeSelection: savedTheme, healthReadyForPlan: healthReadyForPlan)
+                    Home(themeSelection: savedTheme, healthReadyForPlan: healthReadyForPlan,
+                         widgetDestination: $widgetDestination)
                 }
             }
+                .onOpenURL { url in
+                    if let destination = WidgetDestination(url: url) { widgetDestination = destination }
+                }
                 .environmentObject(store).environmentObject(health).environmentObject(cloud)
                 .modifier(ThemePresentation(selection: themeSelection))
                 .preferredColorScheme(showsInitialSetup && initialSetup == .theme ? nil : themeSelection.mode.override)
@@ -648,11 +654,14 @@ struct QuantityEditingArea: UIViewRepresentable {
                 }
                 .task(id: scenePhase == .active && !store.readFailed) {
                     guard scenePhase == .active, !store.readFailed else { return }
+                    if !Self.isTestRun { store.importWidgetWater() }
                     while !Task.isCancelled {
                         await cloud.refresh(store)
                         do { try await Task.sleep(for: .seconds(45)) } catch { return }
                     }
                 }
+                .onChange(of: themeSelection) { _, _ in store.publishWidget() }
+                .onChange(of: fluidGoal) { _, _ in store.publishWidget() }
                 .onChange(of: store.cloudRevision) { _, _ in cloud.schedule(store) }
                 .onChange(of: foodRegion) { _, _ in cloud.schedule(store, files: true) }
                 .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { _ in
@@ -702,6 +711,7 @@ struct Home: View {
     @EnvironmentObject private var health: HealthService
     @Binding var themeSelection: ThemeSelection
     let healthReadyForPlan: Bool
+    @Binding var widgetDestination: WidgetDestination?
     @State private var addPinned = false
     @State private var returnTab = HomeTab.today
     @State private var mealRequest: CaptureMealRequest?
@@ -833,6 +843,7 @@ struct Home: View {
         }
         .onChange(of: tab) { _, _ in showingAdd = false }
         .onChange(of: screen?.id) { _, _ in showingAdd = false }
+        .task(id: pendingWidgetDestination) { await openWidgetDestination() }
         .task(id: store.readFailed ? nil : Day.key(today)) {
             guard !store.readFailed else { return }
             store.preparePlan(today: Day.key(today))
@@ -893,6 +904,40 @@ struct Home: View {
         }
     }
 
+    // A link can arrive before setup finishes, while protected storage is locked
+    // or while a sheet is editing a previous entry. Keep that editor intact.
+    private var pendingWidgetDestination: WidgetDestination? {
+        guard scenePhase == .active, !store.readFailed, screen == nil else { return nil }
+        return widgetDestination
+    }
+
+    private func openWidgetDestination() async {
+        guard let destination = pendingWidgetDestination else { return }
+        dayLogReview = nil
+        // Nested sheets (manual entry, scans, date pickers) own their own state.
+        // Wait for dismissal before switching the underlying meal or presenting another sheet.
+        while UIApplication.shared.connectedScenes.contains(where: { scene in
+            guard let scene = scene as? UIWindowScene, scene.activationState == .foregroundActive else { return false }
+            return scene.keyWindow?.rootViewController?.presentedViewController != nil
+        }) {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        }
+        guard !Task.isCancelled, destination == pendingWidgetDestination else { return }
+        widgetDestination = nil
+        showingAdd = false
+        let current = Day.calendar.startOfDay(for: .now)
+        today = current
+        date = current
+        tab = destination == .progress ? .progress : .today
+        switch destination {
+        case .today, .progress: break
+        case .water: screen = .water(Day.key(current))
+        case .weight: screen = .weight(Day.key(current))
+        case .photo: startMeal(input: .camera)
+        case .scan: startMeal(input: .barcode)
+        }
+    }
+
     private var dayLogReviewDate: Date {
         let now = Date()
         #if DEBUG
@@ -906,6 +951,7 @@ struct Home: View {
     }
 
     private func checkDayLogReview() {
+        guard widgetDestination == nil else { return }
         #if DEBUG
         let defaults = UserDefaults.standard
         if defaults.string(forKey: "testDayLogReview") == nil,
@@ -1067,7 +1113,7 @@ struct Home: View {
             DiaryScreen(date: $date, today: today,
                         onEdit: editFood,
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) },
-                        onOpenDraft: openMeal, onAdd: startMeal,
+                        onOpenDraft: openMeal, onAdd: { startMeal() },
                         onLogWeight: { screen = .weight($0) }, onMinimize: minimizeCorrection)
                 .safeAreaInset(edge: .top, spacing: 0) { healthSourceBanner }
                 .navigationTitle("Today")
@@ -1097,10 +1143,10 @@ struct Home: View {
                 onLoggedDay: { date = Day.date($0) }, onSaved: { tab = .today })
     }
 
-    private func startMeal() {
+    private func startMeal(input: CaptureMealRequest.Input? = nil) {
         if tab != .add { returnTab = tab }
         showingAdd = false
-        mealRequest = CaptureMealRequest(store: store.captureDraftStore.newMeal(), restoresDraft: false)
+        mealRequest = CaptureMealRequest(store: store.captureDraftStore.newMeal(), restoresDraft: false, input: input)
         tab = .add
     }
 
