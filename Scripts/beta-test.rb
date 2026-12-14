@@ -1,7 +1,59 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "open3"
 require_relative "beta"
+
+class SimulatorCleanupTest < Minitest::Test
+  ID = "00000000-0000-0000-0000-000000000001"
+
+  def run_layout(id: ID, outcome: "pass")
+    Dir.mktmpdir do |dir|
+      # Stand in for Xcode and CoreSimulator. Never boot a real device in this suite.
+      File.write("#{dir}/xcodebuild", <<~'SH')
+        #!/bin/bash
+        echo Booted > "$STATE"
+        [[ "$*" == *build-for-testing* ]] && exit 0
+        case "$OUTCOME" in
+          fail) exit 1 ;;
+          cancel) kill -TERM "$PPID" ;;
+        esac
+      SH
+      File.write("#{dir}/xcrun", <<~'SH')
+        #!/bin/bash
+        case "$*" in
+          "simctl list devices $UDID") echo "iPhone ($UDID) ($(cat "$STATE"))" ;;
+          "simctl shutdown $UDID") echo Shutdown > "$STATE" ;;
+          *) exit 2 ;;
+        esac
+      SH
+      FileUtils.chmod(0o700, %w[xcodebuild xcrun].map { |tool| "#{dir}/#{tool}" })
+      state = "#{dir}/state"
+      File.write(state, "Shutdown")
+      env = { "PATH" => "#{dir}:/usr/bin:/bin", "STATE" => state, "UDID" => ID,
+              "AINSI_SIZES" => "L", "OUTCOME" => outcome }
+      output, result = Open3.capture2e(env, "/bin/bash", File.join(__dir__, "check-layout.sh"), id, dir)
+      assert_equal "Shutdown", File.read(state).strip, output
+      result
+    end
+  end
+
+  def test_stops_the_selected_simulator_after_layout_checks
+    assert run_layout.success?
+  end
+
+  def test_stops_the_simulator_and_keeps_the_failure
+    refute run_layout(outcome: "fail").success?
+  end
+
+  def test_stops_the_simulator_after_cancellation
+    refute run_layout(outcome: "cancel").success?
+  end
+
+  def test_rejects_a_device_group_before_launching_xcode
+    refute run_layout(id: "all").success?
+  end
+end
 
 class TestFlightTest < Minitest::Test
   App = Struct.new(:id, :bundle_id, :get_beta_groups)

@@ -86,7 +86,11 @@ Start with native SwiftUI or UIKit controls and use Apple’s Liquid Glass style
 
 ## Tests
 
-Select a simulator in Xcode and press **⌘U**. Unit tests are in [Tests](Tests), and UI tests are in [UITests](UITests). To check layouts at different text sizes, run `bash Scripts/check-layout.sh <UDID>` on a dedicated simulator.
+Reuse at most two simulator devices. The standard test setup uses an iPhone 17 on iOS 26.2 for the [reference images](Tests/ReferenceImages/iOS26.2) and an iPhone Duo on iOS 27.2 for its two displays. Run one device at a time. Use the viewport tests for other screen sizes and pass `-parallel-testing-enabled NO` to `xcodebuild` to avoid creating test clones.
+
+Find an idle simulator with `xcrun simctl list devices available`. Select it in Xcode and press **⌘U** to run [unit tests](Tests) and [UI tests](UITests). After the last check, including a failed or cancelled run, use `xcrun simctl shutdown "$ID"` and verify `Shutdown` with `xcrun simctl list devices "$ID"`, where `ID` is the selected UDID.
+
+For layout checks at different text sizes, run `bash Scripts/check-layout.sh "$ID"`. This script and the TestFlight build commands shut down their selected simulator automatically after testing. Use a dedicated device for these commands.
 
 ## TestFlight releases
 

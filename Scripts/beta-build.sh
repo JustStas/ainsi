@@ -29,9 +29,9 @@ for runtime, items in devices.items():
         qa = name.startswith(("Ainsi", "Ritm")) and "QA" in name
         if sys.argv[1] and udid != sys.argv[1]:
             continue
-        if not sys.argv[1] and not (qa or name.startswith("iPhone")):
+        if not sys.argv[1] and (device["state"] != "Shutdown" or not (qa or name.startswith("iPhone"))):
             continue
-        choices.append((qa, device["state"] == "Booted", int(ios[1]), int(ios[2]), udid))
+        choices.append((qa, int(ios[1]), int(ios[2]), udid))
 if not choices:
     sys.exit("Set SIMULATOR_ID to an available iPhone simulator with iOS 17 or later.")
 print(max(choices)[-1])
@@ -41,6 +41,7 @@ PY
 mkdir "$out/src"
 git archive --format=tar "$commit" | tar -xf - -C "$out/src"
 cd "$out/src"
+source Scripts/test-simulator.sh "$sim"
 base=(-project Ainsi.xcodeproj -scheme Ainsi -jobs 4 "CURRENT_PROJECT_VERSION=$build")
 echo "Archiving Ainsi $version ($build) and running AinsiTests in parallel…"
 xcodebuild "${base[@]}" -configuration Release -destination 'generic/platform=iOS' \
@@ -51,10 +52,13 @@ xcodebuild "${base[@]}" -parallel-testing-enabled NO -destination "platform=iOS 
     -derivedDataPath "$out/Sim" -resultBundlePath "$out/tests.xcresult" \
     -only-testing:AinsiTests test >"$out/tests.log" 2>&1 &
 tests_pid=$!
-trap 'kill "$archive_pid" "$tests_pid" 2>/dev/null || true; exit 1' INT TERM HUP
+trap 'kill "$archive_pid" "$tests_pid" 2>/dev/null || true; wait "$tests_pid" 2>/dev/null || true; exit 1' INT TERM HUP
 failed=0
-wait "$archive_pid" || { echo "Archive failed. See $out/archive.log" >&2; failed=1; }
 wait "$tests_pid" || { echo "Tests failed. See $out/tests.log" >&2; failed=1; }
+trap 'kill "$archive_pid" 2>/dev/null || true; exit 1' INT TERM HUP
+# Release the simulator even if the device archive is still compiling.
+stop_test_simulator || failed=1
+wait "$archive_pid" || { echo "Archive failed. See $out/archive.log" >&2; failed=1; }
 trap - INT TERM HUP
 [[ $failed == 0 ]] || exit 1
 grep -E 'Executed [1-9][0-9]* tests?,' "$out/tests.log" | tail -1 || fail "No XCTest results in $out/tests.log"

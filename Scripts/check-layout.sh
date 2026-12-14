@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 sim=${1:?Pass a dedicated simulator UDID}
+source Scripts/test-simulator.sh "$sim"
 out=${2:-$(mktemp -d "${TMPDIR:-/tmp}/ainsi-layout.XXXXXX")}
 mkdir -p "$out"
 echo "Layout results in $out"
