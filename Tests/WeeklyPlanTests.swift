@@ -919,3 +919,33 @@ final class StartingMaintenanceTests: XCTestCase {
         XCTAssertEqual(learned.target, 2180)
     }
 }
+
+final class GoalTimingTests: XCTestCase {
+    func testDateBoundsIncludeExactWeeklyEndpoints() throws {
+        let plan = try XCTUnwrap(GoalTiming(start: 77.2, goal: 75.2, direction: .lose, burn: 3200))
+        XCTAssertEqual(plan.dayRange, 35...140)
+        XCTAssertEqual(plan.maximumRate, WeightEquation.paceRange.upperBound)
+    }
+
+    func testEndpointBurnLimitsPaceAndProvidesFeasibleAlternative() throws {
+        let plan = try XCTUnwrap(GoalTiming(start: 78, goal: 76, direction: .lose, burn: 2200))
+        XCTAssertEqual(plan.maximumRate, 2156 * 0.15 / 1100, accuracy: 1e-9)
+        let first = try XCTUnwrap(plan.dayRange?.lowerBound)
+        XCTAssertEqual(first, 48)
+        let pace = try XCTUnwrap(WeightEquation.pace(start: 78, goal: 76, weeks: Double(first) / 7, direction: .lose))
+        let kcal = try XCTUnwrap(IntakePace.calories(maintenance: 2200, rate: pace, direction: .lose))
+        let forecast = ForecastScenarios(weight: 78, maintenance: 2200, calories: kcal,
+                                         goal: 76, direction: .lose, pace: pace)
+        XCTAssertEqual(forecast?.weekly?.horizon, first)
+    }
+
+    func testInvalidDirectionAndUnattainableTargetsHaveNoDates() throws {
+        XCTAssertNil(GoalTiming(start: 78, goal: 78, direction: .maintain, burn: 2200))
+        XCTAssertNil(GoalTiming(start: 78, goal: 80, direction: .lose, burn: 2200))
+        XCTAssertNil(GoalTiming(start: nil, goal: 80, direction: .gain, burn: 2200))
+        let gain = try XCTUnwrap(GoalTiming(start: 78, goal: 80, direction: .gain, burn: 4900))
+        let loss = try XCTUnwrap(GoalTiming(start: 78, goal: 76, direction: .lose, burn: 1600))
+        XCTAssertNil(gain.dayRange)
+        XCTAssertNil(loss.dayRange)
+    }
+}

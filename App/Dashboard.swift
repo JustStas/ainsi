@@ -153,7 +153,8 @@ private final class KeyboardTap: NSObject, UIGestureRecognizerDelegate {
     @objc private func endEditing() { editor?.resignFirstResponder() }
 }
 
-// Quantity includes a tappable label, unit and clear button outside the UITextField.
+// Quantity labels and keyboard controls such as Clear and Next are part of
+// the active editor even though they are outside its UITextField.
 struct QuantityEditingArea: UIViewRepresentable {
     static weak var active: UIView?
     func makeUIView(context: Context) -> UIView {
@@ -317,6 +318,7 @@ struct QuantityEditingArea: UIViewRepresentable {
     @State private var keyboardTap = KeyboardTap()
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var health = HealthService()
+    @State private var healthReadyForPlan = false
     @StateObject private var cloud = CloudSync(transport: AppleCloudTransport())
     @AppStorage("foodRegion") private var foodRegion = "GB"
     @State private var themeSelection = ThemeSelection(defaults: Ainsi.themeDefaults, icon: .current)
@@ -538,6 +540,23 @@ struct QuantityEditingArea: UIViewRepresentable {
                     diary.save([Food(name: "Yesterday’s meal", kcal: calories)], day: day)
                 }
             }
+            if let review = UserDefaults.standard.string(forKey: "testPlanReview"),
+               !FileManager.default.fileExists(atPath: url.path) {
+                let now = Date.now
+                let start = Day.key(Day.calendar.date(byAdding: .day, value: -28, to: now)!)
+                let loss = review == "loss"
+                let settings = CoachSettings(goal: loss ? .lose : .maintain, baseline: 2400,
+                    goalWeight: loss ? 75 : nil, maintenanceWeight: loss ? nil : 80, automatic: review == "auto")
+                let targets = DailyTargets(calories: loss ? 2180 : 2400,
+                    macros: MacroTargets(protein: 140, fat: 80, carbs: loss ? 225 : 280, fiber: 30))
+                diary.preparePlan(today: start)
+                diary.finishWeeklyReview(.apply, targets: targets, today: start, configuration: settings, recordReview: false)
+                for i in -28...0 {
+                    let key = Day.key(Day.calendar.date(byAdding: .day, value: i, to: now)!)
+                    diary.setWeight(review == "outside" ? 80.8 : 80, day: key)
+                    if i < 0 { diary.save([Food(name: "Food", kcal: review == "outside" ? 2400 : 2530)], day: key) }
+                }
+            }
             if UserDefaults.standard.bool(forKey: "testForecast"), !FileManager.default.fileExists(atPath: url.path) {
                 let today = Day.key(.now)
                 diary.setWeight(80, day: today)
@@ -588,7 +607,7 @@ struct QuantityEditingArea: UIViewRepresentable {
                             .disabled(initialSetup == .undetermined)
                     }
                 } else {
-                    Home(themeSelection: savedTheme)
+                    Home(themeSelection: savedTheme, healthReadyForPlan: healthReadyForPlan)
                 }
             }
                 .environmentObject(store).environmentObject(health)
@@ -610,6 +629,7 @@ struct QuantityEditingArea: UIViewRepresentable {
                     }
                     guard !Self.isTestRun else { return }
                     await health.startAutomatically(store)
+                    if !Task.isCancelled { healthReadyForPlan = true }
                 }
                 .task(id: scenePhase == .active && !store.readFailed) {
                     guard scenePhase == .active, !store.readFailed else { return }
@@ -627,8 +647,11 @@ struct QuantityEditingArea: UIViewRepresentable {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         themeSelection.icon = .current
-                        Task { await health.synchronize(store) }
-                    }
+                        Task {
+                            await health.synchronize(store)
+                            healthReadyForPlan = true
+                        }
+                    } else { healthReadyForPlan = false }
                     if phase == .background { Task { await cloud.refresh(store) } }
                 }
                 .onChange(of: store.localRevision) { _, _ in
@@ -658,6 +681,7 @@ struct Home: View {
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var health: HealthService
     @Binding var themeSelection: ThemeSelection
+    let healthReadyForPlan: Bool
     @State private var addPinned = false
     @State private var returnTab = HomeTab.today
     @State private var mealRequest: CaptureMealRequest?
@@ -802,6 +826,10 @@ struct Home: View {
             store.preparePlan(today: Day.key(today))
             store.publishWidget()
         }
+        .task(id: planCheck) {
+            guard scenePhase == .active, !store.readFailed, !Task.isCancelled else { return }
+            store.processPlan(today: Day.key(today), canUseEstimates: planCheck.ready)
+        }
         .task(id: store.readFailed) { store.discardInterruptedDraftRemovals() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             store.discardInterruptedDraftRemovals()
@@ -918,8 +946,21 @@ struct Home: View {
             }
     }
 
+    private struct PlanCheck: Equatable {
+        let day: String
+        let revision: UInt64
+        let active: Bool
+        let ready: Bool
+    }
+
+    private var planCheck: PlanCheck {
+        let synced = !store.healthSettings.enabled || (healthReadyForPlan && !health.isSyncing && health.error == nil)
+        return PlanCheck(day: Day.key(today), revision: store.stateRevision,
+                         active: scenePhase == .active && !store.readFailed, ready: synced)
+    }
+
     private var reviewBadge: Int {
-        store.weeklyPlan?.isReviewDue(on: Day.key(today)) == true ? 1 : 0
+        store.reviewNotice(today: Day.key(today))?.needsAttention == true ? 1 : 0
     }
 
     @ViewBuilder
@@ -1672,6 +1713,7 @@ struct DiaryScreen: View {
         var id: UUID { entry.id }
     }
 
+    @State private var reviewingPlan = false
     @State private var editingWater: WaterSelection?
     @State private var deletingWater: WaterSelection?
     @State private var pickingDate = false
@@ -1730,6 +1772,11 @@ struct DiaryScreen: View {
             JournalCalendarPicker(date: dayMotion.pickerSelection($date), today: today, identifier: "diary.picker") {
                 pickingDate = false
             }
+        }
+        .sheet(isPresented: $reviewingPlan) {
+            NavigationStack { WeeklyReview(today: Day.key(today), intent: .review) }
+                .tint(theme.accent)
+                .environment(\.locale, Locale(identifier: "en_GB"))
         }
         .sheet(item: $editingWater) { selection in
             WaterSheet(day: selection.day, entry: selection.entry)
@@ -1827,6 +1874,31 @@ struct DiaryScreen: View {
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
+                }
+                .listSectionSeparator(.hidden)
+            }
+            if isToday, let notice = store.reviewNotice(today: key),
+               notice.showOnToday {
+                Section {
+                    Button { if !suppressRowTap { reviewingPlan = true } } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: notice.needsAttention ? "calendar.badge.clock" : "checkmark.circle")
+                                .font(.title2).foregroundStyle(theme.accent)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(notice.title).font(.headline).foregroundStyle(theme.ink)
+                                Text(notice.detail).font(.subheadline).foregroundStyle(theme.muted)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(theme.muted)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .background(theme.panel, in: Theme.panelShape)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("today.review")
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 }
                 .listSectionSeparator(.hidden)
             }

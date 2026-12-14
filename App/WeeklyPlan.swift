@@ -74,6 +74,7 @@ struct WeeklyReviewRecord: Codable, Equatable {
     var incompleteDays: [String]
     var canAdapt: Bool
     var macroMessage: String
+    var context: ReviewContext?
 }
 
 struct WeeklyProposal: Equatable {
@@ -87,6 +88,8 @@ struct WeeklyProposal: Equatable {
     var canAdapt: Bool
     var macroMessage: String
     var referenceKg: Double? = nil
+    var assessment: WeightRange.Assessment? = nil
+    var review = ReviewContext()
 
     func proteinBasis(rate: Double?) -> ProteinBasis? {
         guard let rate else { return nil }
@@ -128,7 +131,8 @@ struct GoalSummary {
         }
         manualStart = settings.planningWeight?.value(on: today, reference: proposal.referenceKg)
         reached = settings.goal.isReached(weight: proposal.referenceKg, goal: settings.goalWeight)
-        let pace = calories == proposal.coach.target ? settings.rate : intake?.planRate(for: settings.goal) ?? 0
+        let matchingPace = settings.targetDate == nil ? settings.rate : proposal.review.pace ?? settings.rate
+        let pace = calories == proposal.coach.target ? matchingPace : intake?.planRate(for: settings.goal) ?? 0
         weeklyRate = settings.goal == .maintain ? 0 : (WeightEquation.paceRange.contains(pace) ? pace : nil)
         guard !reached, let goal = settings.goalWeight,
               let scenarios = ForecastScenarios(weight: manualStart ?? proposal.referenceKg, maintenance: maintenance,
@@ -156,6 +160,10 @@ struct WeeklyPlan: Codable, Equatable {
     var nextReviewDay: String
     // Missing in older diaries. Once initialised, an empty target is intentional.
     var didSetFibreDefault: Bool?
+    var acceptedBurn: Int?
+    var monitoring: MonitoringPeriod?
+    var temporaryReturn: TemporaryReturn?
+    var undoDay: String?
 
     func targets(on day: String) -> DailyTargets? {
         snapshots.filter { $0.effectiveDay <= day }
@@ -245,7 +253,7 @@ struct MacroSuggestion: Equatable {
     }
 }
 
-enum MacroLever: Hashable, CaseIterable {
+enum MacroLever: String, Codable, Hashable, CaseIterable {
     case protein, fat, carbs
 
     fileprivate var cost: Double { self == .fat ? 9 : 4 }

@@ -8,7 +8,13 @@ You can log meals, water and weight manually while offline. The app shows your w
 
 In **Progress**, choose **7D**, **4W**, **3M**, **1Y** or **All**. Tap or drag along either chart to inspect a date. Tap the weight to review or edit a measurement and the goal row to edit your plan. **Forecast** shows the weekly plan when one is available. Select a **Weight changes** row to jump to that range. You can move this card above **Energy balance** in **Settings → Below weight in Progress**.
 
-The bars in **Energy balance** show food intake through yesterday. The blue line shows estimated expenditure and the dashed line follows calorie targets as they changed. When expenditure is available, the three figures compare days with both intake and an estimate. Tap the info button for coverage. **Goal progress** compares average daily intake with today's targets. Tap a nutrient for averages across all periods. **Weekly review** always opens the last seven completed days.
+The bars in **Energy balance** show food intake through yesterday. The blue line shows estimated expenditure and the dashed line follows calorie targets as they changed. When expenditure is available, the three figures compare days with both intake and an estimate. Tap the info button for coverage. **Goal progress** compares average daily intake with today's targets. Tap a nutrient for averages across all periods. **Week summary** covers the last seven completed days.
+
+Open **Progress → Weight** and tap your goal. Choose a date or a weekly pace for weight loss or gain, set a maintenance range, or enter your own targets. **Preview plan** shows calories, macros and the review schedule before you save. **Advanced** opens the detailed editor.
+
+Open **Progress → Goal progress → Weekly review** to see the proposed changes, their effect on calories and macros, and the log entries behind the estimate. Changes under 50 kcal/day leave your calorie target alone. A saved deadline stays fixed until you edit it. Manual targets stay fixed too.
+
+**Maintain** starts with a range of ±0.5 kg around your chosen weight. The app uses a seven-day average with weigh-ins on at least three days. If that average stays beyond the same limit on three weigh-in days, **Today** offers a temporary adjustment or a 14-day pause. Automatic weekly updates are optional and only apply within range when an estimate is available. You can undo an automatic change on the day it happens.
 
 Tap **Log weight** beside your calories in **Today**. The button stays visible in the expanded summary until you record a weight for today or one arrives from Apple Health. Use **+ → Weight** at any time to log a weight for another day or review a saved measurement.
 

@@ -27,6 +27,10 @@ struct MacroTargets: Codable, Equatable {
     var carbs: Double?
     var fiber: Double?
 
+    var knownCalories: Double {
+        (protein ?? 0) * 4 + (fat ?? 0) * 9 + (carbs ?? 0) * 4
+    }
+
     var isEmpty: Bool { protein == nil && fat == nil && carbs == nil && fiber == nil }
 
     static func parse(_ text: String) -> Double? {
@@ -59,6 +63,15 @@ struct CoachSettings: Codable, Equatable {
     var macroTargets: MacroTargets?
     var reviewWeekday: Int?
     var planningWeight: PlanningWeight?
+    // Optional so an older plan keeps its original pace and opt-in state.
+    var maintenanceWeight: Double?
+    var tolerance: Double?
+    var automatic: Bool?
+    var targetDate: String?
+    var manualTargets: Bool?
+    var lockedMacros: Set<MacroLever>?
+    var startDay: String?
+    var startWeight: Double?
 }
 
 struct WeightPoint: Identifiable, Codable, Equatable {
@@ -258,15 +271,7 @@ enum Coach {
             }
         }
         if let first = series.first, let last = series.last,
-           series.count >= 6, last.offset - first.offset >= 14 {
-            // Median of longer-interval slopes resists single-day spikes.
-            var slopes = [Double]()
-            for a in series {
-                for b in series where b.offset - a.offset >= 7 {
-                    slopes.append((b.kg - a.kg) / Double(b.offset - a.offset))
-                }
-            }
-            let slope = median(slopes)
+           series.count >= 6, last.offset - first.offset >= 14, let slope = dailySlope(series) {
             let intercept = median(series.map { $0.kg - slope * Double($0.offset) })
             result.trend = [first, last].map {
                 WeightPoint(day: $0.day, offset: $0.offset, kg: intercept + slope * Double($0.offset))
@@ -281,6 +286,18 @@ enum Coach {
             }
         }
         return result
+    }
+
+    // Median of longer-interval slopes resists single-day spikes. The burn
+    // estimate and progress use different windows, but the same estimator.
+    static func dailySlope(_ series: [WeightPoint]) -> Double? {
+        var slopes = [Double]()
+        for a in series {
+            for b in series where b.offset - a.offset >= 7 {
+                slopes.append((b.kg - a.kg) / Double(b.offset - a.offset))
+            }
+        }
+        return slopes.isEmpty ? nil : median(slopes)
     }
 
     private static func median(_ values: [Double]) -> Double {

@@ -1020,7 +1020,10 @@ enum JournalEntry: Identifiable, Equatable {
         return weeklyPlan?.targets(on: day)
     }
 
+    private var reviewCache: (revision: UInt64, day: String, proposal: WeeklyProposal)?
+
     func weeklyProposal(today: String) -> WeeklyProposal {
+        if let cache = reviewCache, cache.revision == stateRevision, cache.day == today { return cache.proposal }
         guard WeeklyPlan.isValidDay(today) else {
             return WeeklyProposal(current: DailyTargets(), suggested: DailyTargets(),
                                   coach: CoachResult(explanation: "Choose a valid review date."),
@@ -1031,27 +1034,6 @@ enum JournalEntry: Identifiable, Equatable {
         let weights = weights
         let coach = Coach.result(weights: weights, calories: calories, settings: settings, today: today)
         let current = weeklyPlan?.targets(on: today) ?? initialTargets(today: today, settings: settings)
-        var suggested = current
-        let canAdapt = coach.isAdaptive && coach.target != nil
-        var macroMessage = "Your existing macro targets are unchanged."
-        let referenceKg = ProteinBasis.referenceKg(weights: weights, today: today)
-        if let previous = current.proteinBasis, let referenceKg {
-            let updated = ProteinBasis(rate: previous.rate, usedKg: referenceKg)
-            if updated.isValid, updated != previous {
-                suggested.proteinBasis = updated
-                suggested.macros?.protein = updated.grams
-                macroMessage = "Protein uses your latest 7-day average weight. Other macro targets stay the same."
-            }
-        }
-        if (canAdapt || coach.goalReached), let target = coach.target, current.calories != target {
-            suggested.calories = target
-            let adapted = WeeklyPlan.adaptingMacros(suggested.macros, to: target)
-            suggested.macros = adapted.macros
-            macroMessage = (current.proteinBasis != suggested.proteinBasis
-                            ? "Protein uses your latest 7-day average weight. " : "") + adapted.message
-        } else if !canAdapt, current.calories == nil, let starting = coach.target {
-            suggested.calories = starting
-        }
         let days = (-7..<0).map { offset in
             Day.key(Day.calendar.date(byAdding: .day, value: offset, to: Day.date(today))!)
         }
@@ -1061,48 +1043,111 @@ enum JournalEntry: Identifiable, Equatable {
         let weightDays = days.filter { day in
             weights[day].map { Coach.weightRange.contains($0) } ?? false
         }.count
-        return WeeklyProposal(current: current, suggested: suggested, coach: coach,
-                              nutritionDays: nutritionDays, weightDays: weightDays,
-                              unresolvedDays: days.filter { logStatus($0) == .unresolved },
-                              incompleteDays: days.filter { logStatus($0) == .incomplete || (logStatus($0) == .recorded && calories[$0] == nil) },
-                              canAdapt: canAdapt, macroMessage: macroMessage, referenceKg: referenceKg)
+        var proposal = WeeklyProposal(current: current, suggested: current, coach: coach,
+                                      nutritionDays: nutritionDays, weightDays: weightDays,
+                                      unresolvedDays: days.filter { logStatus($0) == .unresolved },
+                                      incompleteDays: days.filter { logStatus($0) == .incomplete || (logStatus($0) == .recorded && calories[$0] == nil) },
+                                      canAdapt: coach.isAdaptive && coach.target != nil,
+                                      macroMessage: "Your existing macro targets are unchanged.",
+                                      referenceKg: ProteinBasis.referenceKg(weights: weights, today: today),
+                                      assessment: settings.weightRange?.assessment(weights: weights, today: today))
+        proposal.evaluate(settings: settings, plan: weeklyPlan, today: today)
+        reviewCache = (stateRevision, today, proposal)
+        return proposal
     }
 
     @discardableResult
     func finishWeeklyReview(_ decision: WeeklyReviewDecision, targets: DailyTargets? = nil, today: String,
                             configuration: CoachSettings? = nil, recordReview: Bool = true) -> Bool {
+        commitPlan(decision, targets: targets, today: today, configuration: configuration,
+                   action: recordReview ? .review : .edit)
+    }
+
+    private enum PlanAction { case review, edit, automatic, monitor, beginReturn, endReturn }
+
+    private func commitPlan(_ decision: WeeklyReviewDecision, targets: DailyTargets? = nil, today: String,
+                            configuration: CoachSettings? = nil, action: PlanAction) -> Bool {
         guard validPlanDate(today) else { return false }
-        guard targets?.isValid ?? true else {
+        var chosen = decision == .apply ? configuration ?? settings : settings
+        let proposal = weeklyProposal(today: today)
+        if decision == .apply, action == .review, proposal.review.returning {
+            error = "Stop the temporary adjustment before changing your regular targets."
+            return false
+        }
+        if decision == .apply, action == .review, targets == nil, proposal.review.macroConflict {
+            error = proposal.macroMessage
+            return false
+        }
+        let applied = decision == .keep ? proposal.current : targets ?? proposal.suggested
+        guard applied.isValid else {
             error = "Enter calories from 1,500 to 5,000 and macro targets from 0 to 1,000 g, or leave a field empty."
             return false
         }
-        let chosen = decision == .apply ? configuration ?? settings : settings
+        let resetGoal = chosen.goal != settings.goal || chosen.goalWeight != settings.goalWeight ||
+            chosen.maintenanceWeight != settings.maintenanceWeight || chosen.tolerance != settings.tolerance ||
+            chosen.targetDate != settings.targetDate || chosen.manualTargets != settings.manualTargets
+        if chosen.targetDate == nil {
+            chosen.startDay = nil
+            chosen.startWeight = nil
+        } else if resetGoal || chosen.startDay == nil {
+            chosen.startDay = today
+            chosen.startWeight = chosen.planningWeight?.value(on: today, reference: proposal.referenceKg) ?? proposal.referenceKg
+        } else if action == .review, decision == .apply, let pace = proposal.review.pace,
+                  WeightEquation.paceRange.contains(pace) {
+            chosen.rate = pace
+        }
         guard validConfiguration(chosen) else {
             error = "Check your weight goal, pace, maintenance calories and review day."
             return false
         }
-        let proposal = weeklyProposal(today: today)
-        let applied = decision == .keep ? proposal.current : targets ?? proposal.suggested
-        // An unrelated goal edit may retain the exact basis confirmed earlier.
-        // Reviews and newly chosen rates must still use the latest weight.
-        if decision == .apply, let basis = applied.proteinBasis,
-           recordReview || basis != proposal.current.proteinBasis,
+        // Frozen grams can survive unrelated edits or the end of a temporary adjustment.
+        if decision == .apply, action != .endReturn, let basis = applied.proteinBasis,
+           (basis != proposal.current.proteinBasis ||
+                (action == .review && basis != proposal.suggested.proteinBasis && chosen.lockedMacros?.contains(.protein) != true)),
+           !(action == .edit && basis == weeklyPlan?.temporaryReturn?.original.proteinBasis),
            proposal.proteinBasis(rate: basis.rate) != basis {
             error = "Check the latest weight and protein target in Weekly review before applying."
             return false
         }
-        let record = WeeklyReviewRecord(day: today, decision: decision, previous: proposal.current,
-                                        proposed: proposal.suggested, applied: applied,
-                                        manualOverride: decision == .apply && targets != nil && targets != proposal.suggested,
-                                        coach: proposal.coach, nutritionDays: proposal.nutritionDays,
-                                        weightDays: proposal.weightDays, unresolvedDays: proposal.unresolvedDays,
-                                        incompleteDays: proposal.incompleteDays, canAdapt: proposal.canAdapt,
-                                        macroMessage: proposal.macroMessage)
         let weekday = resolvedWeekday(chosen, today: today)
         var plan = weeklyPlan ?? initialPlan(today: today, settings: chosen)
-        plan.setTargets(applied, on: today)
-        if recordReview { plan.reviews.append(record) }
-        if recordReview || weekday != settings.reviewWeekday {
+        var context = proposal.review
+        context.auto = action == .automatic
+        plan.undoDay = context.auto && proposal.current != applied ? today : nil
+        if resetGoal { plan.monitoring = nil }
+        if action == .monitor || action == .beginReturn {
+            guard let assessment = proposal.assessment, assessment.status == .outside,
+                  let episode = assessment.episodeStart, let side = assessment.side,
+                  let end = Day.calendar.date(byAdding: .day, value: 14, to: Day.date(today)) else { return false }
+            if action == .monitor {
+                plan.monitoring = MonitoringPeriod(episode: episode, side: side, until: Day.key(end))
+                context.snoozedUntil = Day.key(end)
+            } else {
+                plan.temporaryReturn = TemporaryReturn(started: today, original: proposal.current, side: side, until: Day.key(end))
+                context.returnEnd = Day.key(end)
+                context.returning = true
+                plan.monitoring = nil
+            }
+        } else if action == .endReturn || action == .edit || resetGoal || (decision == .apply && applied != proposal.current) {
+            plan.temporaryReturn = nil
+        }
+        if decision == .apply && action != .beginReturn && action != .endReturn &&
+            (resetGoal || applied.calories != proposal.current.calories || plan.acceptedBurn == nil) {
+            plan.acceptedBurn = proposal.coach.supportedExpenditure.map { Int($0.rounded()) } ?? chosen.baseline
+        }
+        // A late launch must not extend a temporary adjustment past its agreed end.
+        let effective = action == .endReturn ? min(today, weeklyPlan?.temporaryReturn?.until ?? today) : today
+        plan.setTargets(applied, on: effective)
+        if action != .edit {
+            plan.reviews.append(WeeklyReviewRecord(day: today, decision: decision, previous: proposal.current,
+                proposed: action == .beginReturn || action == .endReturn ? applied : proposal.suggested,
+                applied: applied, manualOverride: action == .review && decision == .apply && targets != nil && targets != proposal.suggested,
+                coach: proposal.coach, nutritionDays: proposal.nutritionDays, weightDays: proposal.weightDays,
+                unresolvedDays: proposal.unresolvedDays, incompleteDays: proposal.incompleteDays,
+                canAdapt: proposal.canAdapt, macroMessage: proposal.macroMessage, context: context))
+        }
+        let startsAutomatic = chosen.automatic == true && settings.automatic != true
+        if action != .edit || weekday != settings.reviewWeekday || resetGoal || startsAutomatic {
             plan.nextReviewDay = WeeklyPlan.nextReviewDay(after: today, weekday: weekday)
         }
         return update { next in
@@ -1111,6 +1156,102 @@ enum JournalEntry: Identifiable, Equatable {
             next.settings.reviewWeekday = weekday
             if decision == .apply { next.settings.macroTargets = applied.macros }
         }
+    }
+
+    /// Called on foreground, day and diary changes. Reopening the app cannot apply a second adjustment.
+    @discardableResult
+    func processPlan(today: String, canUseEstimates: Bool = true) -> Bool {
+        guard !readFailed, let plan = weeklyPlan, plan.didSetFibreDefault == true,
+              settings.manualTargets != true, settings.weightRange != nil, WeeklyPlan.isValidDay(today) else { return false }
+        if let temporary = plan.temporaryReturn {
+            if today >= temporary.until { return endReturn(today: today) }
+            guard canUseEstimates else { return false }
+            let assessment = weeklyProposal(today: today).assessment
+            let newEpisode = assessment?.episodeStart.map { $0 > temporary.started } ?? false
+            guard newEpisode || assessment?.side != temporary.side else { return false }
+            return endReturn(today: today)
+        }
+        guard canUseEstimates, settings.automatic == true, plan.isReviewDue(on: today) else { return false }
+        let proposal = weeklyProposal(today: today)
+        guard proposal.assessment?.status == .within, proposal.canAdapt, proposal.current.calories != nil,
+              !proposal.review.macroConflict, proposal.coach.supportedExpenditure != nil else { return false }
+        let changed = proposal.current != proposal.suggested
+        return commitPlan(changed ? .apply : .keep, today: today, action: .automatic)
+    }
+
+    func canUndoAutomatic(today: String) -> Bool {
+        guard let plan = weeklyPlan, plan.undoDay == today, let last = plan.reviews.last,
+              last.day == today, last.context?.auto == true, last.context?.undone == false,
+              last.applied != last.previous, last.applied == plan.targets(on: today) else { return false }
+        return true
+    }
+
+    @discardableResult
+    func undoAutomatic(today: String) -> Bool {
+        guard canUndoAutomatic(today: today), validPlanDate(today),
+              var plan = weeklyPlan, let last = plan.reviews.last, last.previous.isValid else { return false }
+        plan.setTargets(last.previous, on: today)
+        plan.reviews[plan.reviews.count - 1].context?.undone = true
+        plan.acceptedBurn = last.context?.previousBurn
+        plan.undoDay = nil
+        return update { next in
+            next.settings.macroTargets = last.previous.macros
+            next.weeklyPlan = plan
+        }
+    }
+
+    @discardableResult
+    func beginReturn(today: String) -> Bool {
+        guard let targets = weeklyProposal(today: today).review.returnTargets else { return false }
+        return commitPlan(.apply, targets: targets, today: today, action: .beginReturn)
+    }
+
+    @discardableResult
+    func keepMonitoring(today: String) -> Bool {
+        guard weeklyPlan?.temporaryReturn == nil else { return false }
+        return commitPlan(.keep, today: today, action: .monitor)
+    }
+
+    @discardableResult
+    func endReturn(today: String) -> Bool {
+        guard let original = weeklyPlan?.temporaryReturn?.original else { return false }
+        return commitPlan(.apply, targets: original, today: today, action: .endReturn)
+    }
+
+    func reviewNotice(today: String) -> ReviewNotice? {
+        guard let plan = weeklyPlan, settings.manualTargets != true, plan.temporaryReturn == nil else { return nil }
+        let due = plan.isReviewDue(on: today)
+        if settings.weightRange != nil {
+            let proposal = weeklyProposal(today: today)
+            if proposal.assessment?.status == .outside, proposal.review.snoozedUntil == nil {
+                let above = proposal.assessment?.side == .above
+                return ReviewNotice(title: above ? "Above your weight range" : "Below your weight range",
+                                    detail: "Your 7-day average is outside the range. Review options.")
+            }
+            if canUndoAutomatic(today: today), let last = plan.reviews.last,
+               let old = last.previous.calories, let new = last.applied.calories {
+                return ReviewNotice(title: "Daily targets updated", detail: "\(old) → \(new) kcal · Details and undo",
+                                    needsAttention: false)
+            }
+            return nil
+        }
+        guard due, settings.goal != .maintain || plan.targets(on: today)?.calories != nil else { return nil }
+        let proposal = weeklyProposal(today: today)
+        if proposal.coach.goalReached {
+            return ReviewNotice(title: "Goal reached", detail: "Review your next goal or maintain this weight.")
+        }
+        if proposal.review.dateProblem != nil {
+            return ReviewNotice(title: "Review your target date", detail: "Your plan needs a new date or pace.")
+        }
+        if let old = proposal.current.calories, let new = proposal.suggested.calories, old != new {
+            return ReviewNotice(title: "Weekly review", detail: "\(old) → \(new) kcal · See why and decide")
+        }
+        if proposal.review.macroConflict {
+            return ReviewNotice(title: "Review your macros", detail: "Check the proposed calories and locked amounts.")
+        }
+        // Leave routine reviews available in Progress without interrupting Today.
+        return ReviewNotice(title: "Weekly review", detail: "Your targets are unchanged. See the details.",
+                            needsAttention: !proposal.canAdapt, showOnToday: false)
     }
 
     func goalCalories(for value: CoachSettings, today: String) -> Int? {
@@ -1125,6 +1266,13 @@ enum JournalEntry: Identifiable, Equatable {
         DailyTargets(calories: value.baseline, macros: value.macroTargets).isValid &&
         value.rate.isFinite && (value.goal == .maintain || (0.1...0.4).contains(value.rate)) &&
         (value.goalWeight.map { Coach.weightRange.contains($0) } ?? true) &&
+        (value.maintenanceWeight.map { Coach.weightRange.contains($0) && value.goal == .maintain } ?? true) &&
+        (value.tolerance.map { (0.1...2.0).contains($0) } ?? true) &&
+        (value.targetDate.map { deadline in
+            guard let start = value.startDay, let kg = value.startWeight else { return false }
+            return value.goal != .maintain && value.goalWeight != nil && WeeklyPlan.isValidDay(start) &&
+                WeeklyPlan.isValidDay(deadline) && deadline > start && Coach.weightRange.contains(kg)
+        } ?? true) &&
         (value.planningWeight.map { plan in
             WeeklyPlan.isValidDay(plan.day) && Coach.weightRange.contains(plan.kg) &&
                 (plan.reference.map { Coach.weightRange.contains($0) } ?? true)
@@ -1156,6 +1304,11 @@ enum JournalEntry: Identifiable, Equatable {
             }
             // An explicit fixed split also replaces a rate that yields the same grams.
             targets.proteinBasis = suggestion.basis
+        }
+        plan.undoDay = nil
+        if value.goal != settings.goal || value.maintenanceWeight != settings.maintenanceWeight || targets != plan.targets(on: today) {
+            plan.temporaryReturn = nil
+            plan.monitoring = nil
         }
         plan.setTargets(targets, on: today)
         if value.reviewWeekday != settings.reviewWeekday {

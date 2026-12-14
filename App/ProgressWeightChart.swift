@@ -9,6 +9,7 @@ struct ProgressWeightChart: View {
     let history: WeightHistory
     let forecast: ForecastSeries?
     @Binding var selection: Int?
+    var targetRange: WeightRange?
 
     private var today: Int { history.elapsedDays }
     private var last: Int { today + (forecast?.horizon ?? 0) }
@@ -49,13 +50,19 @@ struct ProgressWeightChart: View {
         guard let reading = history.reading(at: index) else { return date }
         let weight = reading.weight.map { kg($0) + " kg" } ?? "No weigh-in"
         let average = reading.average.map { ", \(reading.averageTitle) \(kg($0)) kg" } ?? ""
-        return date + ", " + weight + average
+        let range = targetRange.map { ", target range \(kg($0.lower)) to \(kg($0.upper)) kg" } ?? ""
+        return date + ", " + weight + average + range
     }
 
     private func drawPlot(_ context: inout GraphicsContext, size: CGSize) {
         let days = history.days
         let goal = forecast.map { $0.kg(at: $0.horizon) }
-        let values = days.compactMap(\.weight) + days.compactMap(\.average) + [goal].compactMap { $0 }
+        var values = days.compactMap(\.weight) + days.compactMap(\.average) + [goal].compactMap { $0 }
+        if let targetRange {
+            // Leave space on both sides even when all readings are inside the band.
+            let margin = max(0.1, targetRange.tolerance * 0.25)
+            values.append(contentsOf: [targetRange.lower - margin, targetRange.upper + margin])
+        }
         guard let minimum = values.min(), let maximum = values.max(), !days.isEmpty, last > 0 else { return }
         let low = floor(minimum * 10) / 10
         let high = ceil(maximum * 10) / 10
@@ -82,6 +89,18 @@ struct ProgressWeightChart: View {
             let label = Text(PortionUnit.format(value)).font(.system(.caption, design: .rounded, weight: .medium))
                 .foregroundStyle(isGoal ? theme.accent : theme.muted)
             context.draw(label, at: CGPoint(x: size.width, y: y(value)), anchor: .trailing)
+        }
+        if let targetRange {
+            let band = CGRect(x: x(0), y: y(targetRange.upper), width: width,
+                              height: max(1, y(targetRange.lower) - y(targetRange.upper)))
+            context.fill(Path(band), with: .color(color.opacity(0.15)))
+            let edges = Path { path in
+                for edge in [band.minY, band.maxY] {
+                    path.move(to: CGPoint(x: band.minX, y: edge))
+                    path.addLine(to: CGPoint(x: band.maxX, y: edge))
+                }
+            }
+            context.stroke(edges, with: .color(color.opacity(0.5)), lineWidth: 0.8)
         }
         for tick in stride(from: 0, through: 4, by: bottom > 38 ? 2 : 1) {
             let value = lower + Double(tick) * step
@@ -120,6 +139,7 @@ struct ProgressWeightChart: View {
                     solid.addCurve(to: b, control1: c1, control2: c2)
                 }
             }
+            guard targetRange == nil else { continue }
             area.addLine(to: CGPoint(x: end.x, y: base))
             area.addLine(to: CGPoint(x: first.x, y: base))
             area.closeSubpath()

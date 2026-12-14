@@ -30,6 +30,10 @@ struct ProgressReport {
     let settings: CoachSettings
     let goal: GoalSummary
     let today: String
+    let maintenance: WeightRange.Assessment?
+    let coverage: [Period: WeightRange.Comparison]
+    let planStatus: WeightRange.PlanStatus
+    let expectedWeight: Double?
 
     init(input: ProgressNutrition.Input, proposal: WeeklyProposal, settings: CoachSettings) {
         today = input.today
@@ -40,12 +44,23 @@ struct ProgressReport {
         histories = Dictionary(uniqueKeysWithValues: Period.allCases.map { range in
             (range, WeightHistory(weights: input.weights, through: input.today, range: range))
         })
+        planStatus = WeightRange.planStatus(settings: settings, proposal: proposal, today: input.today)
+        expectedWeight = WeightRange.expectedWeight(settings: settings, today: input.today)
+        if let band = settings.weightRange, let history = histories[.all] {
+            maintenance = proposal.assessment ?? band.assessment(weights: input.weights, today: input.today)
+            coverage = Dictionary(uniqueKeysWithValues: Period.allCases.map { period in
+                (period, band.coverage(history: history, period: period))
+            })
+        } else {
+            maintenance = nil
+            coverage = [:]
+        }
     }
 
     // A manual starting point belongs to the scenario editor. Joining it to
     // real measurements would produce a fictional jump at today's date.
     var forecast: ForecastSeries? {
-        guard let reference = proposal.referenceKg, let weekly = goal.weekly,
+        guard settings.goal != .maintain, let reference = proposal.referenceKg, let weekly = goal.weekly,
               abs(weekly.kg(at: 0) - reference) < 0.005 else { return nil }
         return weekly
     }
@@ -78,7 +93,7 @@ struct ProgressScreen: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 12) {
-                        if store.weeklyPlan?.isReviewDue(on: today) == true {
+                        if store.reviewNotice(today: today)?.needsAttention == true {
                             ReviewReminder(today: today)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         }
@@ -132,7 +147,8 @@ struct ProgressScreen: View {
         }
         .onChange(of: energySelection) { if energySelection != nil { weightSelection = nil } }
         if !changesFirst { changes }
-        ProgressGoalsCard(report: report, range: range).id(Anchor.targets)
+        ProgressGoalsCard(report: report, range: range,
+                          reviewDue: store.weeklyPlan?.isReviewDue(on: today) == true).id(Anchor.targets)
         ProgressWeekCard(today: today)
     }
 
@@ -177,7 +193,7 @@ private struct WeightCard: View {
     @ScaledMetric(relativeTo: .largeTitle) private var weightSize: CGFloat = 42
     @State private var editing: WeightHistory.DayValue?
     @State private var showGoal = false
-    @State private var showForecastInfo = false
+    @State private var showGoalSummary = false
     @State private var showMeasurements = false
     let report: ProgressReport
     let history: WeightHistory
@@ -209,11 +225,17 @@ private struct WeightCard: View {
             header.padding(.top, -14)
             reading.padding(.vertical, -2)
             if history.days.contains(where: { $0.average != nil }) {
-                ProgressWeightChart(history: history, forecast: forecast, selection: $selection)
+                ProgressWeightChart(history: history, forecast: forecast, selection: $selection,
+                                    targetRange: report.settings.weightRange)
                 legend.padding(.top, -10)
             }
             Divider().padding(.top, 2)
-            goalRow.padding(.bottom, -14)
+            if let coverage = report.coverage[history.range] {
+                goalRow
+                timeInRange(coverage)
+            } else {
+                goalRow.padding(.bottom, -14)
+            }
         }
         .panel()
         .sheet(item: $editing) { value in
@@ -222,7 +244,7 @@ private struct WeightCard: View {
                 .environment(\.locale, progressLocale)
         }
         .sheet(isPresented: $showMeasurements) { measurements }
-        .sheet(isPresented: $showForecastInfo) {
+        .sheet(isPresented: $showGoalSummary) {
             ProgressGoalSummary(report: report)
         }
         .sheet(isPresented: $showGoal) {
@@ -254,7 +276,7 @@ private struct WeightCard: View {
             if hasForecastAction {
                 Button(projecting ? "History" : "Forecast", systemImage: projecting ? "chart.xyaxis.line" : "chart.line.uptrend.xyaxis") {
                     selection = nil
-                    if report.forecast == nil { showForecastInfo = true }
+                    if report.forecast == nil { showGoalSummary = true }
                     else { projecting.toggle() }
                 }
                 .font(.subheadline.weight(.semibold))
@@ -327,6 +349,21 @@ private struct WeightCard: View {
                 Text("\(forecast.kcal(at: futureDay).formatted(.number.locale(progressLocale))) kcal/day")
             } else if let selected {
                 Text(selected.weight == nil ? "No weigh-in" : "Weigh-in")
+            } else if let assessment = report.maintenance {
+                Text(assessment.status.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(assessment.status == .within ? theme.positive
+                                     : assessment.status == .outside ? theme.accent : theme.ink)
+                    .accessibilityIdentifier("progress.range.status")
+                if let day = history.latest?.day, day != report.today {
+                    Text("Weighed " + shortDate(day))
+                } else if assessment.status == .insufficient {
+                    Text("\(assessment.weighIns)/3 weigh-in days")
+                } else if assessment.status == .watching {
+                    Text("\(assessment.observations)/3 checks")
+                } else {
+                    Text("7-day average")
+                }
             } else {
                 if let change = history.trend?.change {
                     Text(weightChange(change)).font(.system(.headline, design: .rounded, weight: .bold))
@@ -381,8 +418,7 @@ private struct WeightCard: View {
     }
 
     private var goalRow: some View {
-        let title = goalWeight.map { "Goal " + PortionUnit.format($0) + " kg" }
-            ?? (report.goal.calories == nil ? "Set a goal" : report.settings.goal.name + " weight")
+        let title = goalTitle
         return Button { showGoal = true } label: {
             HStack(spacing: 8) {
                 Image(systemName: "target").foregroundStyle(theme.accent)
@@ -403,16 +439,67 @@ private struct WeightCard: View {
         .accessibilityIdentifier("goal.edit")
     }
 
+    private var goalTitle: String {
+        if report.settings.manualTargets == true { return "Manual targets" }
+        if report.settings.weightRange != nil { return "Target range" }
+        if let goalWeight { return "Goal " + PortionUnit.format(goalWeight) + " kg" }
+        return report.goal.calories == nil ? "Set a goal" : report.settings.goal.name + " weight"
+    }
+
     private var goalDetail: String {
+        if let band = report.settings.weightRange { return "\(kg(band.lower))–\(kg(band.upper)) kg" }
         if report.goal.reached { return "Goal reached" }
         if forecast != nil, let day = report.goal.goalDay {
-            return "By " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(progressLocale))
+            let prefix = report.settings.targetDate == nil ? "By " : "Est. "
+            return prefix + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(progressLocale))
         }
         if let goalWeight, let reference = report.proposal.referenceKg {
             return PortionUnit.format(abs(goalWeight - reference)) + " kg to go"
         }
         if let calories = report.goal.calories { return calories.formatted(.number.locale(progressLocale)) + " kcal/day" }
         return "Daily targets"
+    }
+
+    private func timeInRange(_ comparison: WeightRange.Comparison) -> some View {
+        let current = comparison.current
+        let content = VStack(alignment: .leading, spacing: 5) {
+            CardPair {
+                HStack(spacing: 4) {
+                    Text("Time in range").fontWeight(.medium)
+                    Image(systemName: "info.circle").font(.caption).foregroundStyle(theme.accent).accessibilityHidden(true)
+                }
+            } trailing: {
+                if let percent = current.percent {
+                    Text("\(current.within)/\(current.assessed) days · \(percent)%")
+                        .fontWeight(.semibold).monospacedDigit()
+                } else {
+                    Text("—").foregroundStyle(theme.muted)
+                }
+            }
+            .font(.subheadline)
+            if current.assessed > 0 {
+                ProgressView(value: Double(current.within), total: Double(current.assessed))
+                    .tint(theme.positive).accessibilityHidden(true)
+                CardPair(spacing: 2) {
+                    Text("\(current.assessed)/\(current.days) days assessed")
+                } trailing: {
+                    if let previous = comparison.previous, let percent = previous.percent {
+                        Text("Previous \(previous.within)/\(previous.assessed) · \(percent)%")
+                    }
+                }
+                .font(.caption).foregroundStyle(theme.muted)
+            } else {
+                Text("Weigh in on 3 different days in a week to see your time in range.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+            }
+        }
+        return Button { showGoalSummary = true } label: {
+            content.frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .multilineTextAlignment(.leading)
+        .accessibilityHint("How time in range is calculated")
+        .accessibilityIdentifier("progress.range.coverage")
     }
 
     private var measurements: some View {
@@ -483,7 +570,7 @@ private struct ProgressWeekCard: View {
         let coverage = "\(recorded.count) " + (recorded.count == 1 ? "day" : "days") + " logged · "
             + "\(count) " + (count == 1 ? "weigh-in" : "weigh-ins")
         let details = VStack(alignment: .leading, spacing: 4) {
-            Text("Weekly review").font(.title3.bold())
+            Text("Week summary").font(.title3.bold())
             Text(week.dateRange).font(.subheadline.weight(.medium))
             Text(coverage).font(.footnote).foregroundStyle(theme.muted)
         }
@@ -513,7 +600,7 @@ private struct ProgressWeekCard: View {
             .contentShape(Theme.panelShape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Weekly review")
+        .accessibilityLabel("Week summary")
         .accessibilityValue(week.dateRange + ", " + energy + ", " + coverage)
         .accessibilityIdentifier("progress.week")
     }
@@ -563,7 +650,7 @@ private struct ProgressWeekDetails: View {
         let history = WeightHistory(weights: store.weights, through: Day.key(ending))
         ScrollView {
             VStack(spacing: MainTabLayout.gap) {
-                if store.weeklyPlan?.isReviewDue(on: today) == true {
+                if store.reviewNotice(today: today)?.needsAttention == true {
                     ReviewReminder(today: today)
                 }
                 DatePicker("Week ending", selection: $ending, in: ...date, displayedComponents: .date)
@@ -592,7 +679,7 @@ private struct ProgressWeekDetails: View {
         }
         .scrollIndicators(.hidden, axes: .vertical)
         .mainTabPage()
-        .navigationTitle("Weekly review")
+        .navigationTitle("Week summary")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -108,8 +108,9 @@ struct ProgrammeCard: View {
                         .font(.subheadline.weight(.semibold))
                         .accessibilityIdentifier("goal.summary.weight")
                 } trailing: {
-                    if let day = summary.goalDay {
-                        Text("Plan · " + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(weeklyLocale)))
+                    if let day = settings.targetDate ?? summary.goalDay {
+                        let label = settings.targetDate != nil ? "Goal date · " : "Estimated · "
+                        Text(label + Day.date(day).formatted(.dateTime.day().month(.abbreviated).year().locale(weeklyLocale)))
                             .font(.subheadline).foregroundStyle(theme.muted)
                             .accessibilityIdentifier("goal.summary.date")
                     }
@@ -127,6 +128,16 @@ struct ProgrammeCard: View {
                     Text(reason)
                         .font(.footnote).foregroundStyle(theme.muted)
                         .accessibilityIdentifier("goal.summary.unavailable")
+                }
+            } else if settings.manualTargets == true {
+                Label("Manual targets", systemImage: "lock").font(.subheadline).foregroundStyle(theme.muted)
+            } else if let range = settings.weightRange {
+                CardPair(spacing: 4) {
+                    Text("Maintain " + PortionUnit.format(range.centre) + " ± " + PortionUnit.format(range.tolerance) + " kg")
+                        .font(.subheadline.weight(.semibold)).accessibilityIdentifier("goal.summary.weight")
+                } trailing: {
+                    Text(proposal.assessment?.status.title ?? "Not enough data")
+                        .font(.subheadline).foregroundStyle(theme.muted)
                 }
             } else if settings.goal != .maintain || summary.balance != 0 {
                 Text(settings.goal == .maintain ? "Maintain weight" : settings.goal == .lose ? "Lose weight" : "Gain weight")
@@ -187,7 +198,7 @@ struct ProteinTargetInput {
     }
 }
 
-private struct ReviewDismissalProtection: ViewModifier {
+struct ReviewDismissalProtection: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     let needsConfirmation: Bool
 
@@ -208,6 +219,22 @@ private struct ReviewDismissalProtection: ViewModifier {
 }
 
 struct WeeklyReview: View {
+    enum Intent { case goal, macros, review }
+
+    let today: String
+    let intent: Intent
+    var startMaintaining = false
+
+    var body: some View {
+        switch intent {
+        case .goal: GoalSetup(today: today, startMaintaining: startMaintaining)
+        case .macros: AdvancedTargets(today: today, intent: .macros)
+        case .review: WeeklyCheckIn(today: today)
+        }
+    }
+}
+
+struct AdvancedTargets: View {
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
@@ -259,9 +286,21 @@ struct WeeklyReview: View {
         return DailyTargets(calories: Int(calorieInput), macros: macros.isEmpty ? nil : macros, proteinBasis: proteinBasis)
     }
 
-    enum Intent { case goal, macros, review }
-    let intent: Intent
+    let intent: WeeklyReview.Intent
+    // Editing a preview must never write to the diary before Start plan.
+    var preview: DailyTargets? = nil
+    var previewLocks: Set<MacroLever> = []
+    var onPreview: ((DailyTargets, Set<MacroLever>) -> Void)? = nil
+    var onSaved: (() -> Void)? = nil
     private var editingGoal: Bool { intent != .review }
+    private var title: String {
+        if preview != nil { return "Customise targets" }
+        switch intent {
+        case .goal: return "Edit goal"
+        case .macros: return "Macro targets"
+        case .review: return "Customise targets"
+        }
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var committing = false
     @State private var positioned = false
@@ -327,7 +366,7 @@ struct WeeklyReview: View {
     private var nextField: Field? {
         guard let editingField else { return nil }
         return Field.allCases.drop(while: { $0 != editingField }).dropFirst().first {
-            !isLocked($0) && ($0 != .baseline || (showGoal && proposal?.coach.supportedExpenditure == nil)) &&
+            !isLocked($0) && ($0 != .baseline || (preview == nil && showGoal && proposal?.coach.supportedExpenditure == nil)) &&
                 ($0 != .weeks || bounds != nil)
         }
     }
@@ -344,14 +383,28 @@ struct WeeklyReview: View {
         let pace: Double
         let rateDraft, weeksDraft: String?
         let weekday: Int
+        let locked: Set<MacroLever>
     }
     private var draft: Draft {
         Draft(calories: calories, protein: protein.value, fat: fat, carbs: carbs, fiber: fiber,
               baseline: baseline, weight: weight, start: startText, perKg: perKg, basis: savedBasis,
-              direction: direction, pace: pace, rateDraft: rateDraft, weeksDraft: weeksDraft, weekday: weekday)
+              direction: direction, pace: pace, rateDraft: rateDraft, weeksDraft: weeksDraft, weekday: weekday, locked: locked)
     }
     @State private var initialDraft: Draft?
     @State private var confirmDiscard = false
+    @State private var confirmReplacement = false
+    @State private var originalTargets: DailyTargets?
+    private var replacement: String? {
+        if preview != nil || !editingGoal { return nil }
+        if originalTargets != nil { return "Saving ends the temporary adjustment and applies the targets shown here." }
+        if initialSettings?.targetDate != nil && configuration.targetDate == nil {
+            return "The new goal or pace replaces your saved goal date. Weekly reviews will use your new pace."
+        }
+        if initialSettings?.manualTargets == true && configuration.manualTargets != true {
+            return "Saving a weight goal ends manual mode. Weekly reviews can suggest changes to your targets."
+        }
+        return nil
+    }
     private var hasEdits: Bool { initialDraft.map { $0 != draft } ?? false }
     private var prefix: String { intent == .goal ? "goal" : "weekly" }
     private var targetWeight: Double? {
@@ -364,12 +417,36 @@ struct WeeklyReview: View {
         return PlanningWeight(day: today, kg: startKg, reference: proposal?.referenceKg)
     }
     private var configuration: CoachSettings {
-        CoachSettings(goal: direction, rate: pace, baseline: Int(baseline), goalWeight: targetWeight,
-                      macroTargets: store.settings.macroTargets, reviewWeekday: weekday,
-                      planningWeight: planningWeight ?? (store.settings.planningWeight?.day == today ? nil : store.settings.planningWeight))
+        var value = initialSettings ?? store.settings
+        if locked != (value.lockedMacros ?? []) { value.lockedMacros = locked }
+        guard preview == nil else { return value }
+        if let initialDraft, direction == initialDraft.direction, weight == initialDraft.weight,
+           pace == initialDraft.pace, startText == initialDraft.start, baseline == initialDraft.baseline,
+           weekday == initialDraft.weekday { return value }
+        let changedGoal = direction != value.goal || targetWeight != value.goalWeight || pace != value.rate
+        if changedGoal {
+            value.manualTargets = false
+            value.targetDate = nil
+            if direction == .maintain {
+                value.maintenanceWeight = value.maintenanceWeight ?? proposal?.referenceKg
+            } else {
+                value.maintenanceWeight = nil
+                value.automatic = false
+            }
+        }
+        value.goal = direction
+        value.rate = pace
+        value.baseline = Int(baseline)
+        value.goalWeight = targetWeight
+        if weekday != (value.reviewWeekday ?? WeeklyPlan.weekday(on: today)) { value.reviewWeekday = weekday }
+        if changedGoal || initialDraft.map({ startText != $0.start }) == true {
+            value.planningWeight = planningWeight
+        }
+        return value
     }
     private var validSettings: Bool {
-        (baseline.isEmpty || Coach.energyRange.contains(Int(baseline) ?? 0)) &&
+        if preview != nil { return daily != nil }
+        return (baseline.isEmpty || Coach.energyRange.contains(Int(baseline) ?? 0)) &&
         (direction == .maintain || equationError == nil)
     }
     private var maintenance: Double? {
@@ -386,6 +463,10 @@ struct WeeklyReview: View {
             ScrollView {
                 if let proposal {
                     VStack(spacing: 16) {
+                        if originalTargets != nil {
+                            Label("You’re editing your regular targets. Saving ends the temporary adjustment.", systemImage: "clock")
+                                .font(.subheadline).foregroundStyle(theme.muted)
+                        }
                         if intent == .review {
                             let changes = validCalories && validMacros && validSettings
                                 ? editedTargets.reviewChanges(from: proposal.current)
@@ -407,7 +488,7 @@ struct WeeklyReview: View {
                             Text("Additional").font(.title3.bold())
                             nutrient(.fiber, title: "Fibre", color: theme.fibre, text: $fiber)
                         }.panel()
-                        Text("Targets apply from today.")
+                        Text(preview == nil ? "Targets apply from today." : "Changes update your preview. Start the plan to save them.")
                             .font(.footnote).foregroundStyle(theme.muted)
                     }.padding(.horizontal, 16).padding(.vertical, 10)
                 }
@@ -425,14 +506,14 @@ struct WeeklyReview: View {
         }
         .background(theme.bg)
         .foregroundStyle(theme.ink)
-        .navigationTitle(intent == .goal ? "Edit goal" : intent == .macros ? "Macro targets" : "Weekly review")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
                     if hasEdits { confirmDiscard = true }
                     else { dismiss() }
-                }
+                }.accessibilityIdentifier("targets.close")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showEvidence = true } label: { Image(systemName: "info.circle") }
@@ -440,14 +521,16 @@ struct WeeklyReview: View {
             }
             if editingGoal {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { finish(.apply) }
+                    Button(preview == nil ? "Save" : "Update preview") {
+                        if replacement != nil { confirmReplacement = true } else { finish(.apply) }
+                    }
                         .disabled(!validSettings || !validCalories || !validMacros)
                         .accessibilityIdentifier("goal.save")
                 }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if editingField != nil { editingActions }
+            if editingField != nil { editingActions.background { QuantityEditingArea() } }
             else if !editingGoal { actions }
             else if let saveError { Text(saveError).font(.footnote).foregroundStyle(.red).padding().background(.regularMaterial) }
         }
@@ -456,6 +539,10 @@ struct WeeklyReview: View {
             Button("Keep editing", role: .cancel) {}
             Button("Discard changes", role: .destructive) { dismiss() }
         }
+        .alert("Change your saved goal?", isPresented: $confirmReplacement) {
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { finish(.apply) }
+        } message: { Text(replacement ?? "") }
         .onAppear { if proposal == nil { refresh() } }
         .onChange(of: configuration) { _, value in
             let previous = lastConfiguration
@@ -529,20 +616,18 @@ struct WeeklyReview: View {
         rateDraft = nil
         weeksDraft = nil
         showGoal = intent == .goal && (settings.goalWeight == nil || settings.baseline == nil)
-        recommendation = value.coach.target
-        let start = editingGoal ? value.current : value.suggested
+        recommendation = preview?.calories ?? value.coach.target
+        originalTargets = editingGoal && preview == nil ? store.weeklyPlan?.temporaryReturn?.original : nil
+        let start = preview ?? originalTargets ?? (editingGoal ? value.current : value.suggested)
         calories = start.calories.map(String.init) ?? ""
         customEnergy = start.calories != nil && start.calories != recommendation
-        locked.removeAll()
+        locked = preview == nil ? settings.lockedMacros ?? [] : previewLocks
         savedBasis = start.proteinBasis
         protein = ProteinTargetInput(grams: start.macros?.protein)
         fat = PortionUnit.format(start.macros?.fat)
         carbs = PortionUnit.format(start.macros?.carbs)
         fiber = PortionUnit.format(start.macros?.fiber)
         selected = nil
-        if let daily, protein.value.isEmpty && fat.isEmpty && carbs.isEmpty && !editingGoal {
-            apply(.balanced, at: daily)
-        }
         lastConfiguration = configuration
         initialDraft = draft
     }
@@ -596,7 +681,7 @@ struct WeeklyReview: View {
                     .accessibilityLabel("Daily calories").accessibilityIdentifier(prefix + ".calories")
                     Text("kcal/day").font(.subheadline).foregroundStyle(theme.muted)
                 }
-                if let daily, let maintenance {
+                if preview == nil, let daily, let maintenance {
                     if !stackBalance { Spacer(minLength: 0) }
                     let delta = daily - Int(maintenance.rounded())
                     Text(delta == 0 ? "Maintenance" : "\(abs(delta)) " + (delta > 0 ? "surplus" : "deficit"))
@@ -641,28 +726,33 @@ struct WeeklyReview: View {
                 }.font(.caption).foregroundStyle(theme.muted)
             }
             if !validCalories { Text("Enter 1,500–5,000 kcal or clear the field.").font(.footnote).foregroundStyle(.red) }
-            if proposal.coach.expenditure != nil && proposal.coach.supportedExpenditure == nil {
+            if preview == nil && proposal.coach.expenditure != nil && proposal.coach.supportedExpenditure == nil {
                 Text("Diary estimate outside 1,500–5,000 kcal/day. Check your entries or set manual maintenance for the forecast.")
                     .font(.footnote).foregroundStyle(theme.muted)
                     .accessibilityIdentifier("goal.maintenanceRange")
             }
-            WeightForecastView(today: today, weight: direction == .maintain ? proposal.referenceKg : startKg,
-                               maintenance: maintenance, calories: daily, goal: targetWeight,
-                               direction: direction, pace: forecastPace, manualStart: planningWeight != nil,
-                               showPlan: $showGoal) {
-                // A partial edit can remove or restore the graph above the focused field.
-                // Measure in card coordinates so scrolling itself never triggers another scroll.
-                equation.onGeometryChange(for: CGFloat.self) {
-                    $0.frame(in: .named("energyCard")).minY
-                } action: { _ in
-                    if let field = editingField, field.isEquation {
-                        proxy.scrollTo(field, anchor: .center)
+            if intent == .review && (initialSettings?.targetDate != nil || initialSettings?.manualTargets == true) {
+                Text(initialSettings?.manualTargets == true ? "Your plan stays in manual mode." : "Your saved goal date stays the same.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+            } else if preview == nil {
+                WeightForecastView(today: today, weight: direction == .maintain ? proposal.referenceKg : startKg,
+                                   maintenance: maintenance, calories: daily, goal: targetWeight,
+                                   direction: direction, pace: forecastPace, manualStart: planningWeight != nil,
+                                   showPlan: $showGoal) {
+                    // A partial edit can remove or restore the graph above the focused field.
+                    // Measure in card coordinates so scrolling itself never triggers another scroll.
+                    equation.onGeometryChange(for: CGFloat.self) {
+                        $0.frame(in: .named("energyCard")).minY
+                    } action: { _ in
+                        if let field = editingField, field.isEquation {
+                            proxy.scrollTo(field, anchor: .center)
+                        }
                     }
                 }
-            }
-            if showGoal {
-                Divider()
-                goalControls
+                if showGoal {
+                    Divider()
+                    goalControls
+                }
             }
         }
         .coordinateSpace(name: "energyCard")
@@ -893,14 +983,14 @@ struct WeeklyReview: View {
                     Text(unchanged ? "Finish review" : "Keep current").frame(maxWidth: .infinity)
                 }
                 .ainsiActionStyle(prominent: unchanged)
-                .accessibilityIdentifier("weekly.keep")
+                .accessibilityIdentifier("targets.keep")
                 if !unchanged {
                     Button { finish(.apply) } label: {
                         Text("Apply targets").frame(maxWidth: .infinity)
                     }
-                    .ainsiActionStyle(prominent: true)
+                    .modifier(ProminentAction(palette: .positive))
                     .disabled(!validCalories || !validMacros || proposal == nil || !validSettings || !hasChanges)
-                    .accessibilityIdentifier("weekly.apply")
+                    .accessibilityIdentifier("targets.apply")
                 }
             }
             .controlSize(.large)
@@ -1285,7 +1375,7 @@ struct WeeklyReview: View {
                     Text("Intake must be known for at least 80% of the days between the first and last morning weigh-ins. Missing and incomplete days are excluded. Days marked Fasting count as zero.")
                     Text("Daily expenditure starts with average intake minus daily weight change in kg × 7,700. We smooth these estimates so a single day has less impact. After a week of new data, the previous estimate carries half the weight.")
                     Text("Until there’s enough history, we use your starting maintenance calories. Goal progress uses your average weight over the past 7 days.")
-                    Text("Water, body composition and logging accuracy affect the estimate. The 7,700 factor is approximate. Targets change only when you apply a review or save a goal edit.")
+                    Text("Water, body composition and logging accuracy affect the estimate. The 7,700 factor is approximate. If you enable automatic adjustments while maintaining, weekly reviews can update your targets inside the range.")
                 }
                 .font(.footnote).foregroundStyle(theme.muted).padding(.vertical, 8)
             }
@@ -1339,6 +1429,16 @@ struct WeeklyReview: View {
             saveError = "The date has changed. Close this review and reopen it for today."
             return
         }
+        if let onPreview {
+            onPreview(editedTargets, locked)
+            dismiss()
+            return
+        }
+        guard initialSettings == store.settings,
+              !editingGoal || originalTargets == store.weeklyPlan?.temporaryReturn?.original else {
+            saveError = "Your settings changed. Close and reopen to see your latest targets."
+            return
+        }
         if let proposal, proposal != store.weeklyProposal(today: today) {
             let preserveEdits = hasEdits
             if preserveEdits { self.proposal = store.weeklyProposal(today: today) }
@@ -1348,13 +1448,16 @@ struct WeeklyReview: View {
             return
         }
         var chosen = configuration
-        if intent == .macros && configuration == initialSettings && editedTargets.calories == proposal?.current.calories {
-            chosen = store.settings
-        } else if let linkedRate = intakePace?.planRate(for: direction) { chosen.rate = linkedRate }
+        if editingGoal, chosen.targetDate == nil, chosen.manualTargets != true,
+           editedTargets.calories != (originalTargets ?? proposal?.current)?.calories,
+           let linkedRate = intakePace?.planRate(for: direction) {
+            chosen.rate = linkedRate
+        }
         guard !committing else { return }
         committing = true
         if store.finishWeeklyReview(decision, targets: decision == .apply ? editedTargets : nil, today: today,
                                     configuration: chosen, recordReview: !editingGoal) {
+            onSaved?()
             dismiss()
         } else {
             committing = false
@@ -1473,7 +1576,7 @@ private struct GuidedSlider: View {
     }
 }
 
-private struct MaintenanceCalculator: View {
+struct MaintenanceCalculator: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var sex: StartingMaintenance.Sex?

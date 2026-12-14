@@ -1,7 +1,7 @@
 import SwiftUI
 
-private func signedWeight(_ value: Double, rate: Bool = false, showSign: Bool = true) -> String {
-    let sign = !showSign || abs(value) < 0.005 ? "" : value > 0 ? "+" : "−"
+private func signedWeight(_ value: Double, rate: Bool = false) -> String {
+    let sign = abs(value) < 0.005 ? "" : value > 0 ? "+" : "−"
     let precision = rate ? 2...2 : 1...2
     return sign + abs(value).formatted(.number.precision(.fractionLength(precision)).locale(progressLocale)) + " kg"
 }
@@ -148,9 +148,24 @@ struct ProgressGoalSummary: View {
                                 LabeledContent("Remaining", value: kg(abs(reference - goal)) + " kg")
                             }
                         }
-                        if let rate = report.goal.weeklyRate, !report.goal.reached, report.goal.calories != nil {
-                            let signed = report.settings.goal == .lose ? -rate : rate
-                            LabeledContent("Planned pace", value: signedWeight(signed, rate: true) + "/week")
+                        if report.settings.manualTargets == true {
+                            Text("Your calorie and macro targets stay fixed until you edit them.")
+                                .foregroundStyle(theme.muted)
+                        } else if let band = report.settings.weightRange, let maintenance = report.maintenance {
+                            LabeledContent("Target range", value: "\(kg(band.lower))–\(kg(band.upper)) kg")
+                            if let mean = maintenance.average {
+                                LabeledContent("From \(kg(band.centre)) kg", value: signedWeight(mean - band.centre))
+                            }
+                            if let trend = maintenance.trend {
+                                LabeledContent("Change this week", value: signedWeight(trend))
+                            }
+                            Text(rangeExplanation(maintenance)).foregroundStyle(theme.muted)
+                            Text("Time in range compares each day’s 7-day average with your current range. We skip days with fewer than 3 weigh-in days in that window.")
+                                .foregroundStyle(theme.muted)
+                        } else if report.settings.goal != .maintain, !report.goal.reached {
+                            scheduleDetails
+                        } else if report.settings.goal == .maintain {
+                            Text("Choose a target weight and range in Edit to track maintenance.")
                         }
                         if report.goal.calories == nil {
                             Text("Set your daily targets in Edit to start comparing them with your diary.")
@@ -178,14 +193,66 @@ struct ProgressGoalSummary: View {
         .tint(theme.accent)
         .presentationDetents([.medium, .large])
     }
+
+    private func rangeExplanation(_ assessment: WeightRange.Assessment) -> String {
+        switch assessment.status {
+        case .insufficient:
+            return "Weigh in on 3 separate days within 7 days to see your status."
+        case .within:
+            return "Your 7-day average is in range. Individual weigh-ins can fall outside it."
+        case .watching:
+            return "Your 7-day average is beyond the range. We’ll check whether it stays on the same side over 3 separate weigh-in days."
+        case .outside:
+            return "Your 7-day average has stayed outside on at least 3 weigh-in days. Open Weekly review to see your options."
+        }
+    }
+
+    @ViewBuilder private var scheduleDetails: some View {
+        if report.settings.targetDate != nil {
+            if let expected = report.expectedWeight {
+                LabeledContent("Planned today", value: kg(expected) + " kg")
+                Text("On track means your 7-day average is within 0.3 kg of today’s planned weight, based on your start and target dates. We need at least 3 weigh-in days this week.")
+                    .foregroundStyle(theme.muted)
+            } else {
+                Text("Check your starting weight and deadline in Edit to compare your weight with the plan.")
+            }
+        } else if WeightEquation.paceRange.contains(report.settings.rate) {
+            let signed = report.settings.goal == .lose ? -report.settings.rate : report.settings.rate
+            let margin = Int((WeightRange.paceTolerance(report.settings.rate) * 1000).rounded())
+            LabeledContent("Planned pace", value: signedWeight(signed, rate: true) + "/week")
+            if let actual = WeightRange.measuredPace(report.proposal.coach) {
+                LabeledContent("Recent pace", value: signedWeight(actual, rate: true) + "/week")
+            }
+            Text("On track means your pace over the last 3–4 weeks is within \(margin) g/week of your plan. We need at least 6 weigh-in days spanning 3 weeks, including 3 in the past 7 days.")
+                .foregroundStyle(theme.muted)
+        }
+    }
 }
 
 struct ProgressGoalsCard: View {
     @Environment(\.ainsiTheme) private var theme
     @State private var selected: Metric?
     @State private var showGoal = false
+    @State private var reviewing = false
     let report: ProgressReport
     let range: WeightHistory.Range
+    let reviewDue: Bool
+
+    @ViewBuilder private var reviewDetail: some View {
+        let proposal = report.proposal
+        if proposal.review.returning, let end = proposal.review.returnEnd {
+            Text("Temporary target until " + Day.date(end).formatted(.dateTime.day().month(.abbreviated).locale(progressLocale)))
+        } else if let until = proposal.review.snoozedUntil {
+            Text("Monitoring until " + Day.date(until).formatted(.dateTime.day().month(.abbreviated).locale(progressLocale)))
+        } else if reviewDue, proposal.assessment?.status == .within, !proposal.review.manual {
+            if proposal.review.macroConflict {
+                Text("Review locked macros")
+            } else if let old = proposal.current.calories, let new = proposal.suggested.calories, old != new {
+                Text("Suggested change · " + old.formatted(.number.locale(progressLocale)) +
+                     " → " + new.formatted(.number.locale(progressLocale)) + " kcal")
+            }
+        }
+    }
 
     private struct Metric: Identifiable {
         let id: String
@@ -218,11 +285,6 @@ struct ProgressGoalsCard: View {
         ]
     }
 
-    private var weekly: Double? { report.histories[range]?.trend?.weekly }
-    private var plan: Double? {
-        report.goal.weeklyRate.map { report.settings.goal == .lose ? -$0 : $0 }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button { showGoal = true } label: {
@@ -232,14 +294,7 @@ struct ProgressGoalsCard: View {
                     } trailing: {
                         status
                     }
-                    if weekly != nil || plan != nil && report.goal.calories != nil {
-                        CardPair {
-                            Text(actualPace).fontWeight(.medium)
-                        } trailing: {
-                            Text(plannedPace).foregroundStyle(theme.muted)
-                        }
-                        .font(.footnote)
-                    }
+                    summary.font(.footnote).monospacedDigit()
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -247,43 +302,89 @@ struct ProgressGoalsCard: View {
             .accessibilityIdentifier("progress.goal.details")
             .padding(.bottom, 3)
             goalRows
+            Divider()
+            Button { reviewing = true } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Weekly review", systemImage: "calendar.badge.clock")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent)
+                        reviewDetail.font(.footnote).foregroundStyle(theme.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(theme.muted)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityHint("Review your targets and previous decisions")
+            .accessibilityIdentifier("progress.checkin")
         }
         .padding(.top, -5).padding(.bottom, -11).panel()
         .buttonStyle(.plain)
         .sheet(item: $selected) { metric in detail(metric) }
         .sheet(isPresented: $showGoal) { ProgressGoalSummary(report: report) }
+        .sheet(isPresented: $reviewing) {
+            NavigationStack { WeeklyReview(today: report.today, intent: .review) }
+                .tint(theme.accent).environment(\.locale, progressLocale)
+        }
     }
 
-    private var actualPace: String {
-        guard let weekly else { return "No trend yet" }
-        if abs(weekly) < 0.005 { return "Weight stable" }
-        return (weekly < 0 ? "Losing " : "Gaining ") + signedWeight(weekly, rate: true, showSign: false) + "/week"
-    }
-
-    private var plannedPace: String {
-        if report.goal.reached { return "Goal reached" }
-        guard let plan, report.goal.calories != nil else { return "View plan" }
-        if plan == 0 { return "Maintain weight" }
-        return "Plan " + signedWeight(plan, rate: true) + "/week"
+    @ViewBuilder private var summary: some View {
+        if let assessment = report.maintenance, let band = report.settings.weightRange {
+            if let average = assessment.average {
+                CardPair(spacing: 2) {
+                    Text(signedWeight(average - band.centre) + " vs \(kg(band.centre)) kg")
+                        .fontWeight(.medium)
+                } trailing: {
+                    if let trend = assessment.trend {
+                        Text(signedWeight(trend) + " this week").foregroundStyle(theme.muted)
+                    }
+                }
+            } else {
+                Text("Weigh in on 3 days in the past week.").foregroundStyle(theme.muted)
+            }
+        } else if report.settings.goal != .maintain, !report.goal.reached {
+            if let expected = report.expectedWeight {
+                CardPair {
+                    if let actual = report.proposal.referenceKg { Text("7-day avg " + kg(actual) + " kg") }
+                } trailing: {
+                    Text("Plan today " + kg(expected) + " kg").foregroundStyle(theme.muted)
+                }
+            } else if report.settings.targetDate == nil, WeightEquation.paceRange.contains(report.settings.rate) {
+                let planned = report.settings.goal == .lose ? -report.settings.rate : report.settings.rate
+                CardPair {
+                    if let pace = WeightRange.measuredPace(report.proposal.coach) {
+                        Text(signedWeight(pace, rate: true) + "/week").fontWeight(.medium)
+                    } else {
+                        Text("No recent trend")
+                    }
+                } trailing: {
+                    Text("Plan " + signedWeight(planned, rate: true) + "/week").foregroundStyle(theme.muted)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var status: some View {
-        if report.goal.reached {
-            badge("Reached")
-        } else if let weekly, let plan, report.goal.calories != nil, !report.goal.planLimited,
-                  (weekly * 10).rounded() == (plan * 10).rounded() {
-            badge("On track")
+        if report.settings.manualTargets == true {
+            Label("Manual targets", systemImage: "slider.horizontal.3").font(.footnote).foregroundStyle(theme.muted)
+        } else if let assessment = report.maintenance {
+            badge(assessment.status.title, good: assessment.status == .within,
+                  alert: assessment.status == .outside)
+        } else if report.settings.goal != .maintain {
+            let state = report.planStatus
+            badge(state.title, good: state == .onTrack || state == .reached, alert: state == .behind)
         } else {
-            Label(report.goal.calories == nil ? "Set targets" : "My goal", systemImage: "target")
+            Label(report.goal.calories == nil ? "Set targets" : "Set range", systemImage: "target")
                 .foregroundStyle(theme.accent).font(.subheadline.weight(.medium))
         }
     }
 
-    private func badge(_ title: String) -> some View {
-        Label(title, systemImage: "checkmark.circle")
-            .font(.footnote.weight(.semibold)).foregroundStyle(theme.positive)
+    private func badge(_ title: String, good: Bool, alert: Bool) -> some View {
+        let tint = good ? theme.positive : alert ? theme.accent : theme.muted
+        return Label(title, systemImage: good ? "checkmark.circle" : alert ? "scope" : "info.circle")
+            .font(.footnote.weight(.semibold)).foregroundStyle(tint)
             .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(theme.positive.opacity(0.12), in: Capsule())
+            .background(tint.opacity(0.12), in: Capsule())
     }
 
     private var goalRows: some View {
