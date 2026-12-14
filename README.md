@@ -46,12 +46,14 @@ Open Ainsi once after installing or updating. Touch and hold the Home Screen, ch
 
 | Widget | What you can do |
 | --- | --- |
-| Today | See calories, protein, fat, carbs and fibre. Tap the camera to take a photo or the barcode to scan a product. |
-| Three dots | Follow your protein, fat and carb targets in three rings. Use the same camera and barcode actions. |
+| Today | See calories, protein, fat, carbs and fibre. Choose up to three action buttons. |
+| Three dots | Follow your protein, fat and carb targets in three rings. Choose up to three action buttons. |
 | Left today | Check your remaining calories, protein and fibre. When a goal is unavailable, you see the logged amount. A ≥ sign marks a partial total. |
 | Fluids | See all drinks and the plain water total. Tap **+ 250 mL** to record one glass or tap the background to choose an amount. |
 | Weight | See your seven-day average. A maintenance range appears when configured. Tap to view Progress or log a weight if the week is empty. |
 | Quick log | Open the camera, barcode scanner, water editor or weight editor for today. |
+
+Touch and hold **Today** or **Three dots** and choose **Edit Widget**. Set **Buttons** to **None**, **One**, **Two** or **Three**, then choose an action for each position. Each copy has its own settings. The default buttons open the camera and barcode scanner. You can also log weight, view progress, or choose one of two water actions. **Add 250 mL of water** records a glass with one tap. **Choose water amount** opens the editor so you can enter a different volume.
 
 Widget actions use today even when the diary is displaying another day. A glass logged by the widget extension is counted immediately in Fluids and transferred to the diary when you next open Ainsi. You can edit or delete it like any other water entry. The Lock Screen still offers **Daily calories** and **Daily macros**.
 

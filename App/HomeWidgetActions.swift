@@ -25,6 +25,102 @@ enum WidgetDestination: String, CaseIterable {
     }
 }
 
+enum WidgetButtonCount: String, AppEnum {
+    case zero, one, two, three
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Number of buttons"
+    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .zero: "None", .one: "One", .two: "Two", .three: "Three"
+    ]
+}
+
+enum WidgetButtonAction: String, AppEnum {
+    case photo, scan, glass, water, weight, progress
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Button action"
+    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .photo: "Take a photo", .scan: "Scan barcode", .glass: "Add 250 mL of water",
+        .water: "Choose water amount", .weight: "Log weight", .progress: "View progress"
+    ]
+
+    var destination: WidgetDestination? {
+        switch self {
+        case .photo: .photo
+        case .scan: .scan
+        case .glass: nil // The authenticated button is the only action that writes to the diary.
+        case .water: .water
+        case .weight: .weight
+        case .progress: .progress
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .photo: "camera.fill"
+        case .scan: "barcode.viewfinder"
+        case .glass, .water: "drop.fill"
+        case .weight: "scalemass.fill"
+        case .progress: "chart.xyaxis.line"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .photo: "Photo"
+        case .scan: "Scan"
+        case .glass: "+250 mL"
+        case .water: "Water"
+        case .weight: "Weight"
+        case .progress: "Progress"
+        }
+    }
+}
+
+struct WidgetButtonsIntent: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Widget buttons"
+
+    @Parameter(title: "Buttons", default: .two) var count: WidgetButtonCount
+    @Parameter(title: "First button", default: .photo) var first: WidgetButtonAction
+    @Parameter(title: "Second button", default: .scan) var second: WidgetButtonAction
+    @Parameter(title: "Third button", default: .weight) var third: WidgetButtonAction
+
+    static var parameterSummary: some ParameterSummary {
+        Switch(\.$count) {
+            Case(.zero) { Summary { \.$count } }
+            Case(.one) {
+                Summary {
+                    \.$count
+                    \.$first
+                }
+            }
+            Case(.three) {
+                Summary {
+                    \.$count
+                    \.$first
+                    \.$second
+                    \.$third
+                }
+            }
+            DefaultCase {
+                Summary {
+                    \.$count
+                    \.$first
+                    \.$second
+                }
+            }
+        }
+    }
+
+    var buttons: [WidgetButtonAction] {
+        switch count {
+        case .zero: []
+        case .one: [first]
+        case .two: [first, second]
+        case .three: [first, second, third]
+        }
+    }
+}
+
 struct AddWidgetWaterIntent: AppIntent {
     static let title: LocalizedStringResource = "Log 250 mL of water"
     static let isDiscoverable = false

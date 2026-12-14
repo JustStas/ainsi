@@ -52,6 +52,7 @@ struct AinsiWidgetBundle: WidgetBundle {
 private struct DailyEntry: TimelineEntry {
     let date: Date
     let day: AinsiDaySnapshot?
+    var buttons: [WidgetButtonAction] = [.photo, .scan]
 }
 
 private struct DailyProvider: TimelineProvider {
@@ -74,34 +75,65 @@ private struct DailyProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (DailyEntry) -> Void) {
+        completion(snapshot(in: context))
+    }
+
+    func snapshot(in context: Context) -> DailyEntry {
         let now = Date()
-        completion(context.isPreview ? placeholder(in: context) :
-            entry(at: now, snapshot: AinsiWidgetStore.load()))
+        return context.isPreview ? placeholder(in: context) : entry(at: now, snapshot: AinsiWidgetStore.load())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<DailyEntry>) -> Void) {
+        completion(timeline(buttons: []))
+    }
+
+    func timeline(buttons: [WidgetButtonAction]) -> Timeline<DailyEntry> {
         let now = Date()
         let day = AinsiWidgetStore.load()
         let midnight = Calendar.current.dateInterval(of: .day, for: now)!.end
-        let entries = [now, midnight].map { entry(at: $0, snapshot: day) }
-        completion(Timeline(entries: entries, policy: .atEnd))
+        let entries = [now, midnight].map { date in
+            var value = entry(at: date, snapshot: day)
+            value.buttons = buttons
+            return value
+        }
+        return Timeline(entries: entries, policy: .atEnd)
+    }
+}
+
+// Keep choices on each widget's timeline, separate from the shared daily snapshot.
+private struct MediumProvider: AppIntentTimelineProvider {
+    let daily: DailyProvider
+
+    func placeholder(in context: Context) -> DailyEntry { daily.placeholder(in: context) }
+
+    func snapshot(for configuration: WidgetButtonsIntent, in context: Context) async -> DailyEntry {
+        var value = daily.snapshot(in: context)
+        value.buttons = configuration.buttons
+        return value
+    }
+
+    func timeline(for configuration: WidgetButtonsIntent, in context: Context) async -> Timeline<DailyEntry> {
+        daily.timeline(buttons: configuration.buttons)
     }
 }
 
 // WidgetKit instantiates each configuration by type when it builds the gallery.
-private struct TodayWidget: HomeScreenWidget { let kind = HomeWidgetKind.today }
-private struct DotsWidget: HomeScreenWidget { let kind = HomeWidgetKind.dots }
-private struct LeftWidget: HomeScreenWidget { let kind = HomeWidgetKind.left }
-private struct FluidsWidget: HomeScreenWidget { let kind = HomeWidgetKind.fluids }
-private struct WeightWidget: HomeScreenWidget { let kind = HomeWidgetKind.weight }
-private struct QuickLogWidget: HomeScreenWidget { let kind = HomeWidgetKind.quickLog }
+private struct TodayWidget: MediumWidget { let kind = HomeWidgetKind.today }
+private struct DotsWidget: MediumWidget { let kind = HomeWidgetKind.dots }
+private struct LeftWidget: SmallWidget { let kind = HomeWidgetKind.left }
+private struct FluidsWidget: SmallWidget { let kind = HomeWidgetKind.fluids }
+private struct WeightWidget: SmallWidget { let kind = HomeWidgetKind.weight }
+private struct QuickLogWidget: SmallWidget { let kind = HomeWidgetKind.quickLog }
 
 private protocol HomeScreenWidget: Widget {
     var kind: HomeWidgetKind { get }
 }
 
+private protocol MediumWidget: HomeScreenWidget {}
+private protocol SmallWidget: HomeScreenWidget {}
+
 private extension HomeScreenWidget {
-    private var name: LocalizedStringKey {
+    var name: LocalizedStringKey {
         switch kind {
         case .today: "Today"
         case .dots: "Three dots"
@@ -112,24 +144,39 @@ private extension HomeScreenWidget {
         }
     }
 
-    private var detail: LocalizedStringKey {
+    var detail: LocalizedStringKey {
         switch kind {
-        case .today: "See calories, macros and fibre. Take a photo or scan a barcode."
-        case .dots: "Track protein, fat and carbs in three rings. Take a photo or scan a barcode."
+        case .today: "See calories, macros and fibre. Choose up to three buttons."
+        case .dots: "Track protein, fat and carbs in three rings. Choose up to three buttons."
         case .left: "Check your remaining calories, protein and fibre."
         case .fluids: "Track drinks and log a 250 mL glass of water."
         case .weight: "See your seven-day average and maintenance range."
         case .quickLog: "Take a photo, scan a barcode, or log water or weight."
         }
     }
+}
 
+private extension MediumWidget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind.rawValue, intent: WidgetButtonsIntent.self,
+                               provider: MediumProvider(daily: DailyProvider(kind: kind))) { entry in
+            HomeScreenEntry(kind: kind, entry: entry)
+        }
+        .configurationDisplayName(name)
+        .description(detail)
+        .supportedFamilies([.systemMedium])
+        .contentMarginsDisabled()
+    }
+}
+
+private extension SmallWidget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind.rawValue, provider: DailyProvider(kind: kind)) { entry in
             HomeScreenEntry(kind: kind, entry: entry)
         }
         .configurationDisplayName(name)
         .description(detail)
-        .supportedFamilies(kind.isMedium ? [.systemMedium] : [.systemSmall])
+        .supportedFamilies([.systemSmall])
         .contentMarginsDisabled()
     }
 }
@@ -157,7 +204,7 @@ private struct HomeScreenEntry: View {
         let theme = background.palette(for: scheme, accent: accent)
         Group {
             if let day {
-                HomeWidgetContent(kind: kind, day: day)
+                HomeWidgetContent(kind: kind, day: day, buttons: entry.buttons)
             } else if kind == .quickLog {
                 HomeWidgetContent(kind: kind, day: .init(day: AinsiDaySnapshot.key(entry.date)))
             } else {

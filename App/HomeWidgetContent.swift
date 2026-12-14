@@ -7,6 +7,7 @@ import WidgetKit
 struct HomeWidgetContent: View {
     let kind: HomeWidgetKind
     let day: AinsiDaySnapshot
+    var buttons: [WidgetButtonAction] = [.photo, .scan]
     @Environment(\.ainsiTheme) private var theme
 
     var body: some View {
@@ -136,8 +137,7 @@ struct HomeWidgetContent: View {
             HStack(spacing: 3) {
                 amount(kcal, energyUnit)
                 Spacer(minLength: 0)
-                action(.photo, "Photo", "camera.fill")
-                action(.scan, "Scan", "barcode.viewfinder")
+                buttonRow
             }
             if day.balance != nil, let target = day.target {
                 bar(day.percent, theme.positive)
@@ -174,7 +174,7 @@ struct HomeWidgetContent: View {
     }
 
     private func dots(diameter: CGFloat) -> some View {
-        HStack(spacing: 18) {
+        HStack(spacing: buttons.count == 3 ? 14 : 18) {
             ZStack {
                 dot(protein).offset(y: -diameter * 0.47)
                 dot(carbs).offset(x: -diameter * 0.53, y: diameter * 0.47)
@@ -183,13 +183,13 @@ struct HomeWidgetContent: View {
             .frame(width: diameter, height: diameter)
             .frame(width: diameter * 2.06, height: diameter * 1.94)
             VStack(alignment: .leading, spacing: 7) {
-                amount(kcal, energyUnit, size: 31)
+                amount(kcal, energyUnit, size: buttons.isEmpty ? 36 : 31)
                 if day.balance != nil, let progress = day.percent { bar(progress, theme.positive, height: 5) }
-                HStack(spacing: 4) {
-                    action(.photo, "Photo", "camera.fill", title: true)
-                    action(.scan, "Scan", "barcode.viewfinder")
-                }.padding(.top, 9)
+                if !buttons.isEmpty {
+                    buttonRow.padding(.top, 9)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -342,17 +342,41 @@ struct HomeWidgetContent: View {
         .accessibilityLabel(label)
     }
 
-    private func action(_ destination: WidgetDestination, _ label: String, _ icon: String, title: Bool = false) -> some View {
-        Link(destination: destination.url) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: title ? 15 : 18, weight: .semibold))
-                if title { Text(label).font(.subheadline.weight(.semibold)) }
+    private var buttonRow: some View {
+        HStack(spacing: 3) {
+            ForEach(buttons.indices, id: \.self) { index in
+                action(buttons[index], title: kind == .dots && buttons.count <= 2 && index == 0)
             }
-            .frame(minWidth: 44, maxWidth: title ? .infinity : 44, minHeight: 44)
-            .foregroundStyle(title ? theme.positive : theme.ink)
-            .background(title ? theme.positive.opacity(0.14) : theme.ink.opacity(0.08), in: Capsule())
-            .contentShape(Rectangle())
         }
-        .accessibilityLabel(label)
+    }
+
+    @ViewBuilder private func action(_ action: WidgetButtonAction, title: Bool) -> some View {
+        if let destination = action.destination {
+            Link(destination: destination.url) {
+                actionLabel(action, title: title)
+            }
+            .accessibilityLabel(action == .water ? "Choose water amount" : action.label)
+        } else {
+            Button(intent: AddWidgetWaterIntent()) {
+                actionLabel(action, title: title)
+            }
+            .accessibilityLabel("Add 250 mL of water")
+        }
+    }
+
+    private func actionLabel(_ action: WidgetButtonAction, title: Bool) -> some View {
+        let water = action == .water || action == .glass
+        let tint = water ? blue : title ? theme.positive : theme.ink
+        return HStack(spacing: 4) {
+            if action == .glass && !title {
+                Image(systemName: "plus").font(.caption.bold())
+            }
+            Image(systemName: action.symbol).font(.system(size: title ? 15 : 18, weight: .semibold))
+            if title { Text(action.label).font(.subheadline.weight(.semibold)) }
+        }
+        .frame(minWidth: 44, maxWidth: title ? .infinity : 44, minHeight: 44)
+        .foregroundStyle(tint)
+        .background(tint.opacity(water || title ? 0.14 : 0.08), in: Capsule())
+        .contentShape(Rectangle())
     }
 }
