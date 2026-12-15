@@ -1786,10 +1786,10 @@ final class AinsiUITests: XCTestCase {
         snapshot(app, "Model connection result")
     }
 
-    private func assertDiagnosticsSheet(in app: XCUIApplication) {
-        // The system share sheet can omit the .json extension in the file preview.
+    private func assertShareSheet(named title: String, in app: XCUIApplication) {
+        // The system share sheet can omit the extension in the file preview.
         let file = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label CONTAINS[c] %@", "Ainsi Diagnostics"
+            format: "label CONTAINS[c] %@", title
         )).firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
         let activities = app.descendants(matching: .any).matching(NSPredicate(
@@ -1808,7 +1808,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(share.frame.height, 44)
         snapshot(app, "Share diagnostics in Settings")
         tap(share)
-        assertDiagnosticsSheet(in: app)
+        assertShareSheet(named: "Ainsi Diagnostics", in: app)
         snapshot(app, "Diagnostics file")
     }
 
@@ -1829,7 +1829,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(alert.buttons["Try again"].exists)
         XCTAssertTrue(alert.buttons["Keep editing"].exists)
         tap(alert.buttons["Share diagnostics"])
-        assertDiagnosticsSheet(in: app)
+        assertShareSheet(named: "Ainsi Diagnostics", in: app)
     }
 
     func testSettingsShowsTelegramFeedbackLink() {
@@ -4786,5 +4786,76 @@ extension AinsiUITests {
         XCTAssertTrue(app.buttons["diary.food"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 7)
         XCTAssertFalse(app.buttons["diary.draft"].exists)
+    }
+}
+
+extension AinsiUITests {
+    func testShareFoodFromDiaryShowsOneNamedAttachment() {
+        continueAfterFailure = false
+        let app = layoutApp(["testSummary"])
+        tap(app.buttons["diary.food"])
+        let share = app.buttons["food.share"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        XCTAssertEqual(share.label, "Share food")
+        snapshot(app, "Food details")
+        tap(share)
+        assertShareSheet(named: "Lunch", in: app)
+        snapshot(app, "Food file")
+    }
+
+    func testOpenSharedFoodReviewsBeforeSavingANewEntry() throws {
+        let app = firstLaunchApp()
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".ainsifood")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = """
+        {"version":1,"food":{"name":"Avocado toast","portion":"2 slices","kcal":480,"protein":20,
+        "fat":24,"carbs":46,"fiber":6,"sourceType":"manual","note":"Sourdough","multiplier":0.5,
+        "restaurant":"","gramsPerServing":200,"portionUnit":"grams","ingredients":[]}}
+        """
+        try Data(file.utf8).write(to: url)
+        app.open(url)
+        XCTAssertFalse(app.textFields["food.name"].exists)
+        tap(app.buttons["onboarding.continue"])
+        tap(app.buttons["onboarding.finish"])
+        let name = app.textFields["food.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(name.value as? String, "Avocado toast")
+        XCTAssertEqual(app.textFields["food.quantity"].value as? String, "100")
+        XCTAssertEqual(app.textFields["food.protein"].value as? String, "10")
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(save.label.contains("Add to diary") && save.label.contains("240 kcal"))
+        XCTAssertEqual(app.buttons["food.day"].value as? String, "Shared food")
+        XCTAssertLessThan(app.textFields["food.protein"].frame.maxY, save.frame.minY)
+        snapshot(app, "Review shared food")
+        tap(app.buttons["food.close"])
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+        let rows = app.buttons.matching(identifier: "diary.food")
+        XCTAssertEqual(rows.count, 0)
+
+        XCUIDevice.shared.system.open(url)
+        tap(save)
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(rows.firstMatch.label.contains("240 kcal"))
+        tap(rows.firstMatch)
+        XCUIDevice.shared.system.open(url)
+        XCTAssertTrue(save.label.hasPrefix("Save"))
+        tap(app.buttons["food.close"])
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'food.save' AND label BEGINSWITH 'Add to diary'"))
+            .firstMatch.waitForExistence(timeout: 6))
+        tap(app.buttons["food.portionOptions"])
+        let full = app.buttons["food.full"]
+        reveal(full, in: app)
+        tap(full)
+        XCTAssertTrue(save.label.contains("480 kcal"))
+        tap(save)
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.matching(NSPredicate(format: "label CONTAINS '240 kcal'")).firstMatch.exists)
+        XCTAssertTrue(rows.matching(NSPredicate(format: "label CONTAINS '480 kcal'")).firstMatch.exists)
+
+        try Data("bad file".utf8).write(to: url)
+        XCUIDevice.shared.system.open(url)
+        tap(app.alerts["Couldn’t open food"].buttons["OK"])
+        XCTAssertEqual(rows.count, 2)
     }
 }

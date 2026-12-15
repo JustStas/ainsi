@@ -158,6 +158,7 @@ struct Capture: View {
     let manual: Bool
     let editing: Food?
     let reusing: Food?
+    let shared: Bool
     let embedded: Bool
     let barcode: String?
     let mealRequest: CaptureMealRequest?
@@ -226,6 +227,7 @@ struct Capture: View {
     }
     @State private var analysisIssue: AnalysisIssue?
     @State private var diagnostics: DiagnosticReport?
+    @State private var sharedFood: ShareAttachment?
     private static let analysisLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Ainsi", category: "MealAnalysis")
     @State private var task: Task<Void, Never>?
 
@@ -258,7 +260,8 @@ struct Capture: View {
     @State private var pendingWrite: Task<Void, Never>?
     @State private var draftWriteFailed = false
 
-    init(day: String, manual: Bool, editing: Food? = nil, reusing: Food? = nil, repeating: [Food] = [], embedded: Bool = false, barcode: String? = nil,
+    init(day: String, manual: Bool, editing: Food? = nil, reusing: Food? = nil, shared: Bool = false,
+         repeating: [Food] = [], embedded: Bool = false, barcode: String? = nil,
          mealRequest: CaptureMealRequest? = nil,
          resumedWork: CaptureWork? = nil, onMinimize: ((CaptureWork) -> Void)? = nil,
          initialName: String = "", onAddToSelection: (([Food]) -> Void)? = nil,
@@ -268,6 +271,7 @@ struct Capture: View {
         self.manual = manual
         self.editing = editing
         self.reusing = reusing ?? repeating.first
+        self.shared = shared
         self.onAddToSelection = onAddToSelection
         self.onManualSave = onManualSave
         self.onClose = onClose
@@ -317,6 +321,7 @@ struct Capture: View {
         if task != nil { return barcode == nil ? "Review meal" : "Review product" }
         if barcode != nil { return reviewing ? "Review product" : readingLabel ? "Nutrition label" : "Barcode" }
         if editing != nil { return "Edit food" }
+        if shared { return "Shared food" }
         if session.drafts.count > 1 { return "Review meal" }
         if reusing != nil { return "Review food" }
         if manual { return "Manual entry" }
@@ -342,7 +347,7 @@ struct Capture: View {
                 // Keyboard notifications also reach the form underneath a sheet.
                 guard !showingBarcodeScanner, scannedBarcode == nil, !showingManual,
                       foodList == nil, !shortcutPresented, correcting == nil, !pickingPlace, !pickingRegion,
-                      !showingLogin, !pickingDay, diagnostics == nil else { return }
+                      !showingLogin, !pickingDay, diagnostics == nil, sharedFood == nil else { return }
                 keyboardVisible = true
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
@@ -448,6 +453,7 @@ struct Capture: View {
             }
             .sheet(item: $previewPhoto) { AnalysisPhotoPreview(photo: $0) }
             .sheet(item: $diagnostics) { DiagnosticShareSheet(report: $0) }
+            .sheet(item: $sharedFood) { ShareFile(url: $0.url) }
             .fullScreenCover(isPresented: $showingCamera) { CameraView(image: $cameraImage).ignoresSafeArea() }
             .onChange(of: cameraImage) { _, image in
                 if let image, session.photos.count < Analyzer.maximumImages {
@@ -599,6 +605,9 @@ struct Capture: View {
             } else if newManual {
                 Menu { addAnother } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("Food options").accessibilityIdentifier("food.options")
+            } else if !embedded, !work.updating, task == nil, session.drafts.count == 1,
+                      let food = session.drafts.first?.food, food.sourceType != "apple_health" {
+                FoodShareButton(food: food, attachment: $sharedFood).labelStyle(.iconOnly)
             } else if embedded && !needsRecovery {
                 Menu {
                     if !snapshot.isEmpty {
@@ -1092,7 +1101,7 @@ struct Capture: View {
             ForEach(session.drafts) { draft in
                 reviewRow($work.session.drafts.editor(for: draft)).id(draft.id)
             }
-            if editing == nil && barcode == nil && !newManual { addAnother }
+            if editing == nil && barcode == nil && !newManual && !shared { addAnother }
         }
         if let editing, loggingDay == day {
             Button("Delete entry", role: .destructive) { confirmingDelete = true }
@@ -1191,7 +1200,9 @@ struct Capture: View {
                 if orderReview { Divider() }
                 let canCorrect = editing != nil || (embedded && (draft.correctionComments != nil || draft.original.sourceType != "manual")
                     && (!session.photos.isEmpty || !session.note.isEmpty))
-                FoodEditor(draft: binding, isManual: newManual, onCorrect: canCorrect ? {
+                FoodEditor(draft: binding, isManual: newManual, shared: shared,
+                           inlineShare: embedded || session.drafts.count > 1 ? $sharedFood : nil,
+                           onCorrect: canCorrect ? {
                     hideKeyboard()
                     correcting = draft
                 } : nil) { qualityAction(draft) }
@@ -2145,6 +2156,8 @@ private struct FoodEditor<QualityAction: View>: View {
     @Environment(\.ainsiTheme) private var theme
     @Binding var draft: FoodDraft
     var isManual = false
+    let shared: Bool
+    let inlineShare: Binding<ShareAttachment?>?
     let onCorrect: (() -> Void)?
     @ViewBuilder let qualityAction: () -> QualityAction
     @FocusState private var editingName: Bool
@@ -2181,6 +2194,11 @@ private struct FoodEditor<QualityAction: View>: View {
                 .font(.title3.bold()).frame(minHeight: 44)
                 .accessibilityLabel("Food name").accessibilityIdentifier("food.name")
             if let food = draft.food, food.sourceType != "apple_health" {
+                if let inlineShare {
+                    FoodShareButton(food: food, attachment: inlineShare)
+                        .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3)
+                        .foregroundStyle(theme.accent).frame(minWidth: 44, minHeight: 44)
+                }
                 FavouriteButton(food: food, compact: true, identifier: "editor.favorite")
                     .buttonStyle(.plain).font(.title3)
             } else if isManual {
@@ -2202,16 +2220,34 @@ private struct FoodEditor<QualityAction: View>: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FoodSource(item: item)
+            if !shared { FoodSource(item: item) }
             foodName
-            if draft.original.kcal == nil { consumedNutrition }
-            servingDescription
+            if shared {
+                quantityField
+                consumedNutrition
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 12) {
+                        servingDescription
+                        portionOptions
+                    }
+                } label: {
+                    Text("Portion options").font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("food.portionOptions")
+                }
+                FoodSource(item: item)
+            } else {
+                if draft.original.kcal == nil { consumedNutrition }
+                servingDescription
+            }
             if !item.restaurant.isEmpty {
                 Label(item.restaurant, systemImage: "mappin").font(.caption).foregroundStyle(theme.muted)
             }
-            Divider()
-            portionControls
-            if draft.original.kcal != nil { consumedNutrition }
+            if !shared {
+                Divider()
+                portionControls
+                if draft.original.kcal != nil { consumedNutrition }
+            }
             if let ingredients = draft.original.ingredients, let multiplier = draft.consumedMultiplier {
                 if draft.recipeNutritionChanged {
                     Text("Nutrition changes remove the old ingredient breakdown.")
@@ -2431,6 +2467,13 @@ private struct FoodEditor<QualityAction: View>: View {
 
     private var portionControls: some View {
         VStack(alignment: .leading, spacing: 12) {
+            quantityField
+            portionOptions
+        }
+    }
+
+    private var quantityField: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 0) {
                 fieldLayout {
                     Text("Quantity").font(.headline)
@@ -2484,6 +2527,11 @@ private struct FoodEditor<QualityAction: View>: View {
                     .accessibilityLabel(draft.unit.equation(draft.quantity, spoken: true) ?? equation)
                     .accessibilityIdentifier("food.quantityEquation")
             }
+        }
+    }
+
+    private var portionOptions: some View {
+        VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 205 : 108), spacing: 8)], spacing: 8) {
                 ForEach(draft.availableUnits) { unit in
                     Button { _ = draft.selectUnit(unit) } label: {

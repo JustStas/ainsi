@@ -1,24 +1,40 @@
 import SwiftUI
 
-final class DiagnosticReport: Identifiable {
-    let file: URL?
+// Each presentation owns its file. A second presentation cannot replace a pending share.
+final class ShareAttachment: Identifiable {
+    let url: URL
 
-    @MainActor init(store: AnalysisDiagnostics? = nil) {
-        // Each presentation owns its file. A second presentation cannot replace a pending share.
+    init(filename: String, data: Data) throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let url = folder.appending(path: "Ainsi Diagnostics.json")
+        url = folder.appending(component: filename)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try (store ?? .shared).report().write(to: url, options: [.atomic, .completeFileProtection])
-            file = url
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
         } catch {
             try? FileManager.default.removeItem(at: folder)
-            file = nil
+            throw error
         }
     }
 
-    deinit {
-        if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+}
+
+struct ShareFile: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+final class DiagnosticReport: Identifiable {
+    private let attachment: ShareAttachment?
+    var file: URL? { attachment?.url }
+
+    @MainActor init(store: AnalysisDiagnostics? = nil) {
+        attachment = try? ShareAttachment(filename: "Ainsi Diagnostics.json", data: (store ?? .shared).report())
     }
 }
 
@@ -38,15 +54,5 @@ struct DiagnosticShareSheet: View {
                 Button("Close") { dismiss() }
             }
         }
-    }
-
-    private struct ShareFile: UIViewControllerRepresentable {
-        let url: URL
-
-        func makeUIViewController(context: Context) -> UIActivityViewController {
-            UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        }
-
-        func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
     }
 }

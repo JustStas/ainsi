@@ -20,6 +20,8 @@ Tap **Log weight** beside your calories in **Today**. The button stays visible i
 
 Tap **+ → Food** to describe a meal, use the camera, choose photos, scan a barcode or enter nutrition manually. Tap the date at the top to choose another day. The **Recent** and **Favorites** lists let you tap a food to change the portion or tap **+** to log its saved portion immediately. Use **Undo** to reverse a quick addition. The search button opens the full list with multiple selection.
 
+Open a food in **Today → Food log** and tap **Share food** (the square with an up arrow) to send one `.ainsifood` file. It includes the portion shown in the editor, nutrition, ingredients, notes, restaurant and source when available. Open a received file in Ainsi, check the quantity and date, then tap **Add to diary**. Expand **Portion options** to change units or serving size. Closing the review leaves your diary unchanged. Both people need a version of Ainsi that supports food files.
+
 Food icons use the colors of the macro goals in Today. The color shows which daily goal the portion contributes the largest percentage to. Plain water is blue. Other icons are coffee brown if all the portion’s macros round to zero grams or no positive contribution can be compared with a known goal. A long food name is shortened in lists. Open the entry to see and edit the original name.
 
 In **+ → Food → Barcode**, tap the flashlight in the top-right corner of the camera preview to light up a code. The light turns off when scanning stops, including when you type the code instead.

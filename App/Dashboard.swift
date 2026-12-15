@@ -330,7 +330,7 @@ struct QuantityEditingArea: UIViewRepresentable {
     }()
     @AppStorage("foodRegion") private var foodRegion = "GB"
     @AppStorage("fluidGoalMl") private var fluidGoal = FluidProgress.defaultGoal
-    @State private var widgetDestination: WidgetDestination?
+    @State private var incomingURL: URL?
     @State private var themeSelection = ThemeSelection(defaults: Ainsi.themeDefaults, icon: .current)
     @AppStorage("initialSetup", store: Ainsi.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
 
@@ -625,11 +625,11 @@ struct QuantityEditingArea: UIViewRepresentable {
                     }
                 } else {
                     Home(themeSelection: savedTheme, healthReadyForPlan: healthReadyForPlan,
-                         widgetDestination: $widgetDestination)
+                         incomingURL: $incomingURL)
                 }
             }
                 .onOpenURL { url in
-                    if let destination = WidgetDestination(url: url) { widgetDestination = destination }
+                    if SharedFood.accepts(url) || WidgetDestination(url: url) != nil { incomingURL = url }
                 }
                 .environmentObject(store).environmentObject(health).environmentObject(cloud)
                 .modifier(ThemePresentation(selection: themeSelection))
@@ -711,7 +711,8 @@ struct Home: View {
     @EnvironmentObject private var health: HealthService
     @Binding var themeSelection: ThemeSelection
     let healthReadyForPlan: Bool
-    @Binding var widgetDestination: WidgetDestination?
+    @Binding var incomingURL: URL?
+    @State private var importProblem: String?
     @State private var addPinned = false
     @State private var returnTab = HomeTab.today
     @State private var mealRequest: CaptureMealRequest?
@@ -775,7 +776,8 @@ struct Home: View {
     }
 
     private enum Sheet: Identifiable {
-        case water(String), weight(String), settings, health, copy(Food), edit(Food, day: String, work: CaptureWork? = nil), repeatFood(Food, day: String)
+        case water(String), weight(String), settings, health, copy(Food), edit(Food, day: String, work: CaptureWork? = nil)
+        case repeatFood(Food, day: String, shared: Bool = false)
 
         var id: String {
             switch self {
@@ -785,7 +787,7 @@ struct Home: View {
             case .settings: return "settings"
             case .health: return "health"
             case .edit(let food, _, _): return food.id.uuidString
-            case .repeatFood(let food, _): return "repeat-" + food.id.uuidString
+            case .repeatFood(let food, _, _): return "repeat-" + food.id.uuidString
             }
         }
     }
@@ -843,7 +845,10 @@ struct Home: View {
         }
         .onChange(of: tab) { _, _ in showingAdd = false }
         .onChange(of: screen?.id) { _, _ in showingAdd = false }
-        .task(id: pendingWidgetDestination) { await openWidgetDestination() }
+        .task(id: pendingURL) { await openIncomingURL() }
+        .alert("Couldn’t open food", isPresented: Binding(get: { importProblem != nil }, set: { if !$0 { importProblem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(importProblem ?? "") }
         .task(id: store.readFailed ? nil : Day.key(today)) {
             guard !store.readFailed else { return }
             store.preparePlan(today: Day.key(today))
@@ -881,8 +886,11 @@ struct Home: View {
                     minimizeCorrection(food, day, editor)
                     screen = nil
                 }, onLoggedDay: { date = Day.date($0); tab = .today })
-            case .repeatFood(let food, let day):
-                Capture(day: day, manual: false, reusing: food, onLoggedDay: { date = Day.date($0) })
+            case .repeatFood(let food, let day, let shared):
+                Capture(day: day, manual: false, reusing: food, shared: shared, onLoggedDay: {
+                    date = Day.date($0)
+                    if shared { tab = .today }
+                })
             case .settings:
                 NavigationStack {
                     SettingsScreen(selection: $themeSelection)
@@ -906,14 +914,20 @@ struct Home: View {
 
     // A link can arrive before setup finishes, while protected storage is locked
     // or while a sheet is editing a previous entry. Keep that editor intact.
-    private var pendingWidgetDestination: WidgetDestination? {
+    private var pendingURL: URL? {
         guard scenePhase == .active, !store.readFailed, screen == nil else { return nil }
-        return widgetDestination
+        return incomingURL
     }
 
-    private func openWidgetDestination() async {
-        guard let destination = pendingWidgetDestination else { return }
+    private func openIncomingURL() async {
+        guard let url = pendingURL else { return }
         dayLogReview = nil
+        let file: Result<Food, Error>?
+        if SharedFood.accepts(url) {
+            file = await Task.detached(priority: .userInitiated) { try SharedFood.read(from: url) }.result
+        } else {
+            file = nil
+        }
         // Nested sheets (manual entry, scans, date pickers) own their own state.
         // Wait for dismissal before switching the underlying meal or presenting another sheet.
         while UIApplication.shared.connectedScenes.contains(where: { scene in
@@ -922,9 +936,17 @@ struct Home: View {
         }) {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         }
-        guard !Task.isCancelled, destination == pendingWidgetDestination else { return }
-        widgetDestination = nil
+        guard !Task.isCancelled, url == pendingURL else { return }
+        incomingURL = nil
         showingAdd = false
+        if let file {
+            switch file {
+            case .success(let food): screen = .repeatFood(food, day: Day.key(.now), shared: true)
+            case .failure(let error): importProblem = error.localizedDescription
+            }
+            return
+        }
+        guard let destination = WidgetDestination(url: url) else { return }
         let current = Day.calendar.startOfDay(for: .now)
         today = current
         date = current
@@ -951,7 +973,7 @@ struct Home: View {
     }
 
     private func checkDayLogReview() {
-        guard widgetDestination == nil else { return }
+        guard incomingURL == nil else { return }
         #if DEBUG
         let defaults = UserDefaults.standard
         if defaults.string(forKey: "testDayLogReview") == nil,
@@ -1788,6 +1810,7 @@ struct DiaryScreen: View {
     }
 
     @State private var reviewingPlan = false
+    @State private var sharedFood: ShareAttachment?
     @State private var editingWater: WaterSelection?
     @State private var deletingWater: WaterSelection?
     @State private var pickingDate = false
@@ -1855,6 +1878,7 @@ struct DiaryScreen: View {
         .sheet(item: $editingWater) { selection in
             WaterSheet(day: selection.day, entry: selection.entry)
         }
+        .sheet(item: $sharedFood) { ShareFile(url: $0.url) }
         .alert("Delete water entry?", isPresented: Binding(
             get: { deletingWater != nil },
             set: { if !$0 { deletingWater = nil } }
@@ -1906,6 +1930,8 @@ struct DiaryScreen: View {
                 if food.sourceType != "apple_health" {
                     Button("Edit entry", systemImage: "pencil") { onEdit(food) }
                         .controlSize(.large).ainsiActionStyle(prominent: true)
+                    FoodShareButton(food: food, attachment: $sharedFood)
+                        .controlSize(.large).ainsiActionStyle()
                 } else {
                     Text(food.note).font(.subheadline).foregroundStyle(theme.muted)
                 }

@@ -6,6 +6,8 @@ Your diary stays on your iPhone and syncs automatically to your private [iCloud]
 
 You can log meals and weight manually without signing up or connecting other services.
 
+**Share food** opens the iOS share sheet with one readable `.ainsifood` file. It includes the food name, portion, nutrition and any ingredients, food notes, restaurant and source link. Check these details before sending. The file leaves out photos, the diary date, other entries and account information. Opening a file lets you review it before adding it to your diary.
+
 For meal analysis and corrections, Ainsi sends your description, selected photos, any additional instructions you saved for food analysis, and details such as the restaurant and country directly to [OpenAI](https://openai.com/policies/privacy-policy/). Analysis may use [web search](https://help.openai.com/en/articles/9237897-chatgpt-search).
 
 When you tap **Test connection**, Ainsi asks the selected model to reply “OK” using your ChatGPT account. The test sends a fixed text prompt and excludes your photos, diary and saved instructions.
@@ -28,4 +30,4 @@ Delete entries in Ainsi. Past reviews may still contain measurements. Removing t
 
 Contact me at [ainsi-support@shtab.uk](mailto:ainsi-support@shtab.uk).
 
-Stanislav Nosulenko · Updated 13 December 2026
+Stanislav Nosulenko · Updated 15 December 2026
