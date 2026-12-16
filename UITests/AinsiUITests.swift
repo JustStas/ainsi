@@ -376,6 +376,55 @@ final class AinsiUITests: XCTestCase {
     }
     #endif
 
+    func testBarcodeSkipAnalysisKeepsPortionAndRequiresSeparateSave() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testBarcode", "YES",
+                               "-testBarcodeAnalysis", "YES", "-ainsiTestStop", "YES",
+                               "-appearancePreferences", "{ mode = dark; background = neutral; }"]
+        app.launch()
+        lookUpBarcode("4006381333931", in: app)
+        let skip = app.buttons["food.skipQuality"]
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 8))
+        XCTAssertEqual(skip.label, "Skip analysis")
+        XCTAssertTrue(skip.isHittable)
+        XCTAssertTrue(app.staticTexts["food.qualityProgress"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["food.budget"].exists)
+        XCTAssertFalse(save.exists)
+        snapshot(app, "Barcode analysis")
+        let half = app.buttons["food.half"]
+        reveal(half, in: app)
+        tap(half)
+        XCTAssertFalse(save.exists)
+        tap(skip)
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.label.contains("Add to diary") && save.label.contains("180 kcal"), save.label)
+        XCTAssertFalse(skip.exists)
+        XCTAssertFalse(app.staticTexts["food.qualityProgress"].exists)
+        snapshot(app, "Barcode after skip")
+        tap(save)
+        let entries = app.buttons.matching(identifier: "diary.food")
+        XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertTrue(entries.firstMatch.label.contains("180"))
+    }
+
+    func testBarcodeAnalysisFinishesBeforeOfferingSave() {
+        continueAfterFailure = false
+        let app = layoutApp(["testBarcode", "testBarcodeAnalysis"])
+        lookUpBarcode("4006381333931", in: app)
+        let skip = app.buttons["food.skipQuality"]
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 8))
+        XCTAssertFalse(save.exists)
+        XCTAssertTrue(save.waitForExistence(timeout: 12))
+        XCTAssertFalse(skip.exists)
+        XCTAssertFalse(app.buttons["food.estimateQuality"].exists)
+        XCTAssertTrue(save.label.contains("Add to diary") && save.label.contains("360 kcal"), save.label)
+        snapshot(app, "Barcode analysis complete")
+    }
+
     func testBarcodeReviewSavesHalfAndRescansFullProductOffline() {
         continueAfterFailure = false
         let app = XCUIApplication()

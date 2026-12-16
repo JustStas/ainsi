@@ -976,6 +976,12 @@ struct Capture: View {
         if UIApplication.shared.applicationState == .active {
             UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if isTestDiary, draft.needsQualityEstimate, UserDefaults.standard.bool(forKey: "testBarcodeAnalysis") {
+            qualityRequest = draft
+            return
+        }
+        #endif
         if draft.needsQualityEstimate, auth.connected, !isTestDiary {
             if autoFill == true { requestNutrients(draft, autoFill: true) }
             else if autoFill == nil { chooseAutoFill = true }
@@ -996,14 +1002,27 @@ struct Capture: View {
         qualityRequest = draft
     }
 
+    private func estimatedNutrients(for food: Food) async throws -> Food {
+        #if DEBUG && targetEnvironment(simulator)
+        if isTestDiary, UserDefaults.standard.bool(forKey: "testBarcodeAnalysis") {
+            try await Task.sleep(for: .seconds(UserDefaults.standard.bool(forKey: "ainsiTestStop") ? 120 : 6))
+            var result = food
+            result.quality = ["potassiumMg": 420]
+            return result
+        }
+        #endif
+        guard !isTestDiary else { throw CancellationError() }
+        return try await Analyzer.enrichQuality(food)
+    }
+
     @MainActor private func estimateQuality(_ request: FoodDraft) async {
-        guard let food = request.food, !isTestDiary else { qualityRequest = nil; return }
+        guard let food = request.food else { qualityRequest = nil; return }
         defer {
             if !Task.isCancelled, qualityRequest == request { qualityRequest = nil }
         }
         do {
             try await AnalysisDiagnostics.track(.nutrients) { @MainActor in
-                let result = try await Analyzer.enrichQuality(food)
+                let result = try await estimatedNutrients(for: food)
                 guard !Task.isCancelled, qualityRequest == request,
                       let index = session.drafts.firstIndex(where: { $0.id == request.id }) else { throw CancellationError() }
                 AnalysisDiagnostics.step(.applying)
@@ -1264,6 +1283,14 @@ struct Capture: View {
         .background(newManual || orderReview ? Color.clear : theme.panel, in: Theme.panelShape)
     }
 
+    private func stopButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: "stop.circle")
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+        }
+        .ainsiActionStyle()
+    }
+
     private var footer: some View {
         VStack(spacing: 8) {
             if draftWriteFailed {
@@ -1271,25 +1298,23 @@ struct Capture: View {
                     .font(.footnote).foregroundStyle(theme.ink)
             }
             if work.updating {
-                Button {
+                stopButton("Stop update") {
                     work.cancel()
                     correcting = correctionTarget
-                } label: {
-                    Label("Stop update", systemImage: "stop.circle")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
-                }.ainsiActionStyle().accessibilityIdentifier("correction.stop")
+                }.accessibilityIdentifier("correction.stop")
+            } else if reviewing, let qualityRequest {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(theme.accent)
+                    Text(session.drafts.count == 1 ? "Analyzing nutrients…" : "Analyzing \(qualityRequest.name)…")
+                        .font(.subheadline).lineLimit(2)
+                        .accessibilityIdentifier("food.qualityProgress")
+                }
+                stopButton("Skip analysis") { self.qualityRequest = nil }
+                    .accessibilityHint("Keep editing with the existing nutrition values.")
+                    .accessibilityIdentifier("food.skipQuality")
             } else if reviewing {
                 let selected = session.drafts.selectedDrafts
                 let foods = selected.compactMap(\.food)
-                if let qualityRequest {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text("Analyzing \(qualityRequest.name)…").lineLimit(2)
-                        Spacer()
-                        Button("Skip") { self.qualityRequest = nil }.fontWeight(.semibold).frame(minHeight: 44)
-                            .accessibilityIdentifier("food.skipQuality")
-                    }.font(.subheadline)
-                }
                 let ready = !selected.isEmpty && foods.count == selected.count
                 let total = foods.reduce(0.0) { $0 + ($1.kcal ?? 0) * $1.multiplier }
                 if let invalid = selected.first(where: { $0.problem != nil }), let problem = invalid.problem {
@@ -1317,9 +1342,7 @@ struct Capture: View {
                     editing == nil ? "Add to diary" : "Save"
                 let historical = loggingDay != Day.key(.now) && editing == nil && onAddToSelection == nil
                 let datedAction = historical && ready ? "Add to " + shortCaptureDate(loggingDay) : action
-                let saveTitle = qualityRequest == nil ? datedAction :
-                    (onAddToSelection == nil ? "Save without analysis" : "Add to selection without analysis") + (historical || moving ? " · " + shortCaptureDate(loggingDay) : "")
-                PrimaryActionButton(title: ready ? "\(saveTitle) · \(Int(total.rounded())) kcal" : action) {
+                PrimaryActionButton(title: ready ? "\(datedAction) · \(Int(total.rounded())) kcal" : action) {
                     saveReview()
                 }
                 .disabled(!ready)
@@ -1327,11 +1350,8 @@ struct Capture: View {
             } else if barcode != nil && !readingLabel {
                 EmptyView()
             } else if task != nil {
-                Button(action: stopAnalysis) {
-                    Label("Stop analysis", systemImage: "stop.circle")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
-                }
-                .ainsiActionStyle().accessibilityIdentifier("scan.stop")
+                stopButton("Stop analysis", action: stopAnalysis)
+                    .accessibilityIdentifier("scan.stop")
             } else if hasInput || barcode != nil {
                 let needsLogin = !auth.connected
                 Button(action: startAnalysis) {
@@ -1371,6 +1391,7 @@ struct Capture: View {
     }
 
     private func saveReview(confirmed: FoodSaveWarning? = nil) {
+        guard qualityRequest == nil else { return }
         hideKeyboard()
         checkpoint()
         guard validateEntry() else { return }
@@ -1378,7 +1399,6 @@ struct Capture: View {
         let foods = selected.compactMap(\.food)
         guard !selected.isEmpty, selected.count == foods.count else { return }
         if let onAddToSelection {
-            qualityRequest = nil
             onAddToSelection(foods)
             return
         }
@@ -1393,7 +1413,6 @@ struct Capture: View {
             store.error = nil
             return
         }
-        qualityRequest = nil
         if let barcode, let food = foods.first {
             try? store.barcodeStore.save(food, code: barcode)
         }
