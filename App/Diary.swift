@@ -1327,7 +1327,7 @@ enum FoodLogSort: String, CaseIterable {
             if canUndoAutomatic(today: today), let last = plan.reviews.last,
                let old = last.previous.calories, let new = last.applied.calories {
                 return ReviewNotice(title: "Daily targets updated", detail: "\(old) → \(new) kcal · Details and undo",
-                                    needsAttention: false)
+                                    needsAttention: false, showsTargetChange: true)
             }
             return nil
         }
@@ -1340,7 +1340,8 @@ enum FoodLogSort: String, CaseIterable {
             return ReviewNotice(title: "Review your target date", detail: "Your plan needs a new date or pace.")
         }
         if let old = proposal.current.calories, let new = proposal.suggested.calories, old != new {
-            return ReviewNotice(title: "Weekly review", detail: "\(old) → \(new) kcal · See why and decide")
+            return ReviewNotice(title: "Weekly review", detail: "\(old) → \(new) kcal · See why and decide",
+                                showsTargetChange: true)
         }
         if proposal.review.macroConflict {
             return ReviewNotice(title: "Review your macros", detail: "Check the proposed calories and locked amounts.")

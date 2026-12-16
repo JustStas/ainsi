@@ -2035,6 +2035,7 @@ struct DiaryScreen: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(notice.title).font(.headline).foregroundStyle(theme.ink)
                                 Text(notice.detail).font(.subheadline).foregroundStyle(theme.muted)
+                                if notice.showsTargetChange { TargetGuidance() }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(theme.muted)
                         }

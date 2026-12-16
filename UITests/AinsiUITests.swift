@@ -2318,6 +2318,18 @@ final class AinsiUITests: XCTestCase {
         return app
     }
 
+    private func assertVisibleTargetGuidance(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        // On Duo the underlying Today reminder remains in the accessibility tree.
+        let notes = app.staticTexts.matching(identifier: "targets.guidance")
+        XCTAssertTrue(notes.firstMatch.waitForExistence(timeout: 5), file: file, line: line)
+        guard let note = notes.allElementsBoundByIndex.last(where: { $0.isHittable }) else {
+            return XCTFail("No visible guidance in the active sheet", file: file, line: line)
+        }
+        XCTAssertTrue(note.label.contains("medical advice"), file: file, line: line)
+        XCTAssertFalse(note.frame.isEmpty, file: file, line: line)
+        XCTAssertTrue(app.frame.contains(note.frame), file: file, line: line)
+    }
+
     func testGoalSetupMaintainsFixedRange() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -2337,6 +2349,7 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["goal.preview"])
         XCTAssertTrue(app.buttons["goal.start"].waitForExistence(timeout: 6))
         snapshot(app, "Goals - preview")
+        assertVisibleTargetGuidance(in: app)
         tap(app.buttons["goal.start"])
         XCTAssertTrue(app.buttons["goal.start"].waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.descendants(matching: .any)["progress.range.status"].waitForExistence(timeout: 8))
@@ -2364,6 +2377,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(app.datePickers["goal.deadline"].waitForExistence(timeout: 6))
         tap(app.buttons["Enter manually"])
         XCTAssertTrue(app.textFields["setup.calories"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["targets.guidance"].exists)
         snapshot(app, "Goals - manual")
         let calories = app.textFields["setup.calories"]
         tap(calories)
@@ -2385,9 +2399,12 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(app.buttons["weekly.apply"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["weekly.apply"].label.contains("2,310"))
         snapshot(app, "Review - proposed")
+        assertVisibleTargetGuidance(in: app)
         tap(app.buttons["weekly.details"])
         snapshot(app, "Review - evidence")
-        tap(app.navigationBars["Review details"].buttons.firstMatch)
+        // Duo puts Back in the side toolbar, outside the navigation bar.
+        let back = app.navigationBars["Review details"].buttons.firstMatch
+        tap(back.exists ? back : app.buttons["BackButton"].firstMatch)
         tap(app.buttons["weekly.apply"])
         XCTAssertTrue(app.buttons["today.review"].waitForNonExistence(timeout: 6))
     }
@@ -3834,6 +3851,7 @@ extension AinsiUITests {
         enter("180", into: app.textFields["maintenance.height"])
         enter("77", into: app.textFields["maintenance.weight"])
         snapshot(app, "maintenance-preview")
+        assertVisibleTargetGuidance(in: app)
         let use = app.buttons["maintenance.use"]
         reveal(use, in: app)
         tap(use)

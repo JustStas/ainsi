@@ -40,6 +40,7 @@ struct ReviewNotice: Equatable {
     let detail: String
     var needsAttention = true
     var showOnToday = true
+    var showsTargetChange = false
 }
 
 extension WeeklyProposal {

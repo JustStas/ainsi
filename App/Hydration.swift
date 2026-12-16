@@ -357,7 +357,10 @@ private struct FluidGoalEditor: View {
             Section {
                 TextField("Goal in mL", text: $input).keyboardType(.numberPad)
             } footer: {
-                Text("This goal includes water and other drinks. The default is 2,000 mL a day. Adjust it to your needs or clear the field to turn it off.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("The 2,000 mL default includes water and other drinks. Adjust it to your needs or clear the field to turn it off.")
+                    TargetGuidance()
+                }
             }
         }
         .navigationTitle("Daily fluid goal").navigationBarTitleDisplayMode(.inline)

@@ -282,7 +282,7 @@ struct WeeklyCheckIn: View {
         let automatic = check.automatic != nil
         return VStack(alignment: .leading, spacing: 12) {
             CardPair {
-                Text(automatic ? "Updated automatically" : check.outside ? "Outside your range" : "Daily target")
+                Text(automatic ? "Updated automatically" : check.outside ? "Outside your range" : "Suggested target")
                     .font(.headline)
             } trailing: {
                 if let old, let calories = new.calories, old != calories {
@@ -293,6 +293,7 @@ struct WeeklyCheckIn: View {
                 }
             }
             energy(old, new.calories)
+            TargetGuidance()
             Text(explanation(check))
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("weekly.change")
@@ -353,7 +354,7 @@ struct WeeklyCheckIn: View {
             return "Your calorie target stays the same. Your macro targets reflect your latest average weight."
         }
         if review.goal == .maintain {
-            return "Your estimated burn changed. This daily target is designed to maintain your weight."
+            return "Your estimated burn changed. This is an estimate of the calories that could keep your weight steady."
         }
         var parts = [String]()
         if let weight = check.average {
@@ -368,9 +369,9 @@ struct WeeklyCheckIn: View {
         }
         let verb = review.goal == .lose ? "losing" : "gaining"
         if let day = review.targetDate, let goal = review.goalWeight, let pace = review.pace {
-            parts.append("Reaching " + reviewKg(goal) + " by " + check.goalDate(day) + " calls for " + verb + " " + check.gramsPerWeek(pace) + ".")
+            parts.append("Reaching " + reviewKg(goal) + " by " + check.goalDate(day) + " would mean " + verb + " " + check.gramsPerWeek(pace) + ".")
         } else if let pace = review.pace {
-            parts.append("The new target keeps your planned pace of " + verb + " " + check.gramsPerWeek(pace) + ".")
+            parts.append("This estimate uses your planned pace of " + verb + " " + check.gramsPerWeek(pace) + ".")
         }
         if check.proposal.coach.capped {
             return "Your adjustment is limited to 15% of estimated burn. Your pace may be slower than planned."
@@ -479,11 +480,11 @@ struct WeeklyCheckIn: View {
         let state = WeightRange.planStatus(settings: check.settings, proposal: check.proposal, today: today)
         let inRange = check.proposal.assessment?.status == .within
         let steady = inRange || state == .onTrack
-        let title = inRange ? "Within your range" : steady ? "You’re on track" : "Keep your targets"
+        let title = inRange ? "Within your range" : steady ? "You’re on track" : "Targets unchanged"
         let message: String
         if check.proposal.canAdapt, let calories = check.current.calories, let raw = review.rawCalories,
            abs(raw - Double(calories)) < WeeklyProposal.calorieThreshold {
-            message = "The calculated target is within 50 kcal/day of your current target. No change needed."
+            message = "The calculated target is within 50 kcal/day of your current target."
         } else if !check.proposal.coach.explanation.isEmpty {
             message = check.proposal.coach.explanation
         } else {
@@ -500,6 +501,7 @@ struct WeeklyCheckIn: View {
             Text(state.title).font(.title3.bold())
             Text(state.message).font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("weekly.change")
+            if check.reached || check.review.returning { TargetGuidance() }
             Divider()
             goalButton(check)
             if check.review.returning {
@@ -792,6 +794,9 @@ struct WeeklyCheckIn: View {
                     Text("We keep your target when the difference is below 50 kcal/day before rounding.")
                         .font(.footnote).foregroundStyle(theme.muted)
                 }
+            }
+            if check.adjustment != nil || (check.review.rawCalories != nil && !check.review.manual && check.current.calories != nil) {
+                TargetGuidance()
             }
             if check.review.burn != nil {
                 Text("These estimates assume the same daily burn. Actual weight may fluctuate.")

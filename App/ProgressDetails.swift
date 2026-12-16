@@ -250,6 +250,7 @@ struct ProgressGoalsCard: View {
             } else if let old = proposal.current.calories, let new = proposal.suggested.calories, old != new {
                 Text("Suggested change · " + old.formatted(.number.locale(progressLocale)) +
                      " → " + new.formatted(.number.locale(progressLocale)) + " kcal")
+                TargetGuidance()
             }
         }
     }

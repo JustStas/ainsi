@@ -223,6 +223,7 @@ struct GoalSetup: View {
                     weightCard
                     if proposal?.coach.supportedExpenditure == nil { maintenanceCard }
                     if holding { rangeCard } else { timingCard }
+                    TargetGuidance()
                 }
             }.padding(.horizontal, 16).padding(.vertical, 10)
         }
@@ -393,7 +394,7 @@ struct GoalSetup: View {
                     graph
                     Divider()
                     if draft.fixedDate, let rate {
-                        metric("Required pace", "\(Int((rate * 1000).rounded())) g/week")
+                        metric("Pace for this date", "\(Int((rate * 1000).rounded())) g/week")
                     } else {
                         metric("Estimated date", goalDate(day(days)))
                     }
@@ -443,6 +444,7 @@ struct GoalSetup: View {
                             draft.values.fat = PortionUnit.format(fit.fat)
                             draft.values.carbs = PortionUnit.format(fit.carbs)
                         }.accessibilityIdentifier("goal.fit")
+                        TargetGuidance()
                     } else {
                         note("Check your protein and locked macros.")
                     }
@@ -581,6 +583,7 @@ struct GoalSetup: View {
                 tile("Carbs", macros?.carbs, theme.carbs)
                 tile("Fibre", macros?.fiber, theme.fibre)
             }
+            if !draft.manual { TargetGuidance() }
             if let burn, let energy = previewTargets.calories {
                 Divider()
                 metric("Estimated burn", kcalLabel(Int(burn.rounded())))

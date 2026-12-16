@@ -218,6 +218,18 @@ struct ReviewDismissalProtection: ViewModifier {
     }
 }
 
+struct TargetGuidance: View {
+    @Environment(\.ainsiTheme) private var theme
+
+    var body: some View {
+        Text("Use this as a guide. It isn’t medical advice.")
+            .font(.caption)
+            .foregroundStyle(theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("targets.guidance")
+    }
+}
+
 struct WeeklyReview: View {
     enum Intent { case goal, macros, review }
 
@@ -725,6 +737,7 @@ struct AdvancedTargets: View {
                     } else { limits }
                 }.font(.caption).foregroundStyle(theme.muted)
             }
+            if intent != .macros { TargetGuidance() }
             if !validCalories { Text("Enter 1,500–5,000 kcal or clear the field.").font(.footnote).foregroundStyle(.red) }
             if preview == nil && proposal.coach.expenditure != nil && proposal.coach.supportedExpenditure == nil {
                 Text("Diary estimate outside 1,500–5,000 kcal/day. Check your entries or set manual maintenance for the forecast.")
@@ -1065,7 +1078,7 @@ struct AdvancedTargets: View {
                 } else if protein.value.isEmpty && fat.isEmpty && carbs.isEmpty {
                     Text("Choose a preset or enter grams below.").font(.footnote).foregroundStyle(theme.muted)
                 } else if locked.isEmpty, selected == .balanced, proteinBasis == nil {
-                    Text(proposal.referenceKg == nil ? "Log your weight for a protein target in g/kg." : "Protein set to 20% to stay within the recommended range.")
+                    Text(proposal.referenceKg == nil ? "Log your weight for a protein target in g/kg." : "Protein starts at 20% to stay within the reference range.")
                         .font(.footnote).foregroundStyle(theme.muted)
                 }
             } else if let idea = MacroSuggestion(calories: nil, kg: proposal.referenceKg) {
@@ -1078,6 +1091,8 @@ struct AdvancedTargets: View {
             } else {
                 Text("Set calories to use presets.").font(.footnote).foregroundStyle(theme.muted)
             }
+            // The macro editor opens scrolled past the calories card.
+            if intent == .macros { TargetGuidance() }
             nutrient(.protein, title: "Protein", color: theme.protein, text: $protein.value)
             Divider()
             nutrient(.fat, title: "Fat", color: theme.fat, text: $fat)
@@ -1631,9 +1646,12 @@ struct MaintenanceCalculator: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Group {
                     if let kcal = inputs?.kcal {
-                        LabeledContent("Maintenance", value: "\(kcal) kcal/day")
-                            .accessibilityIdentifier("maintenance.preview")
-                            .font(.headline).monospacedDigit()
+                        VStack(alignment: .leading, spacing: 4) {
+                            LabeledContent("Maintenance", value: "\(kcal) kcal/day")
+                                .accessibilityIdentifier("maintenance.preview")
+                                .font(.headline).monospacedDigit()
+                            TargetGuidance()
+                        }
                     } else if !age.isEmpty && !height.isEmpty && !weight.isEmpty && sex != nil {
                         Text(validationMessage).font(.subheadline).foregroundStyle(.secondary)
                     }

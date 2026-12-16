@@ -374,6 +374,7 @@ struct QualityScreen: View {
         let energySubtitle = focus.selected == nil ? "Daily averages and shares of total energy" : subtitle
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: MainTabLayout.gap) {
+                TargetGuidance()
                 if focus.selected == nil {
                     let weekly: [QualityMetric] = [.fish, .oilyFish, .redMeat, .processedMeat, .alcohol, .plants]
                     let note = weekly.contains { focus.visible.row($0).partial }
@@ -449,6 +450,7 @@ struct QualityScreen: View {
                     Divider()
                     priority(measure, row: focus.visible.row(metric), impact: impact, focus: focus)
                         .padding(.top, 16)
+                    TargetGuidance().padding(.top, 6)
                 }
             }
             if !missing.isEmpty {
@@ -852,6 +854,7 @@ struct QualityMeals: View {
                                 Text(row.status.rawValue).font(.subheadline.bold()).foregroundStyle(row.colour(in: theme))
                             }
                             Text(quality.spec.target).font(.subheadline)
+                            TargetGuidance()
                             if report.window > 1 {
                                 Text(row.coverage(in: report.window)).font(.footnote).foregroundStyle(.secondary)
                             }
