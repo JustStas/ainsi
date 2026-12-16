@@ -896,17 +896,44 @@ final class FoodIconTests: XCTestCase {
         let icon = try XCTUnwrap(food["icon"] as? Object)
         let names = try XCTUnwrap(icon["enum"] as? [String])
         XCTAssertEqual(names, FoodIcon.keys + ["other"])
-        XCTAssertEqual(Set(names).count, 616)
+        XCTAssertEqual(names.count, 649)
+        XCTAssertEqual(Set(names).count, names.count)
         XCTAssertEqual(FoodIcon.keys, FoodIcon.keys.sorted())
         XCTAssertLessThan(names.joined().count, 15_000)
         let ingredients = try XCTUnwrap(food["ingredients"] as? Object)
         let ingredient = try XCTUnwrap(ingredients["items"] as? Object)
         XCTAssertNil((ingredient["properties"] as? Object)?["icon"])
         XCTAssertNil(try fields(qualityOnly: true)["icon"])
-        for key in FoodIcon.keys {
-            XCTAssertNotNil(UIImage(named: "food-" + key), key)
+        var artwork = Set<String>()
+        for choice in FoodIcon.keys {
+            XCTAssertEqual(FoodIcon.validated(choice), choice)
+            let key = try XCTUnwrap(FoodIcon.key(for: Food(name: "", icon: choice)), choice)
+            artwork.insert(key)
+            XCTAssertNotNil(UIImage(named: "food-" + key), choice)
         }
+        XCTAssertEqual(artwork.count, 642)
         XCTAssertNotNil(Bundle.main.url(forResource: "FoodIconPack-LICENSE", withExtension: "txt"))
+    }
+
+    func testModelChoiceTakesPriorityOverWordsInTheProductName() async throws {
+        let cases: [(String, String?)] = [("wrapped_candy", "wrapped_candy"), ("cake_slice", "cake_slice"), ("other", nil)]
+        for (choice, expected) in cases {
+            let line = Analyzer.Line(name: "Птичье молоко", sourceType: "estimate", kcal: 69, icon: choice)
+            let food = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+            let saved = try JSONDecoder().decode(Food.self, from: JSONEncoder().encode(food))
+            XCTAssertEqual(saved.icon, choice)
+            XCTAssertEqual(FoodIcon.key(for: RecentFoods.repeatFood(saved)), expected, choice)
+        }
+        XCTAssertEqual(FoodIcon.key(for: Food(name: "Молоко")), "milk")
+    }
+
+    func testGenericChoicesReuseArtworkWithoutChangingTheOriginalKeys() {
+        let shared = ["cookie": "chocolate_chips", "wrap": "burrito", "salad": "caesar_salad",
+                      "soup": "minestrone", "cheese": "swiss_cheese", "pie": "apple_pie"]
+        for (choice, key) in shared {
+            XCTAssertEqual(FoodIcon.key(for: Food(name: "House special", icon: choice)), key)
+            XCTAssertEqual(FoodIcon.key(for: Food(name: "House special", icon: key)), key)
+        }
     }
 
     func testRecognizedIconPersistsAndRenamingRemovesAStaleChoice() async throws {
@@ -933,10 +960,10 @@ final class FoodIconTests: XCTestCase {
         XCTAssertEqual(FoodIcon.key(for: Food(name: "Greek yoghurt 0%", sourceType: "barcode")), "greek_yogurt")
         XCTAssertEqual(FoodIcon.key(for: Food(name: "Греческий йогурт с клубникой")), "greek_yogurt")
         XCTAssertEqual(FoodIcon.key(for: Food(name: "Флэт уайт на овсяном молоке")), "flat_white")
-        XCTAssertEqual(FoodIcon.key(for: Food(name: "Café latte", icon: "other")), "latte")
+        XCTAssertEqual(FoodIcon.key(for: Food(name: "Café latte")), "latte")
         XCTAssertEqual(FoodIcon.key(for: Food(name: "Banana", icon: "apple")), "apple")
         XCTAssertNil(FoodIcon.key(for: Food(name: "Stakeholder", icon: "../GitHubLogo")))
-        XCTAssertNil(FoodIcon.validated("other"))
+        XCTAssertNil(FoodIcon.validated("../GitHubLogo"))
     }
 
     func testContributionUsesFullDailyTargetsWithoutClampingOrRounding() {

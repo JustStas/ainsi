@@ -336,7 +336,7 @@ private struct AboutSettings: View {
                     .accessibilityIdentifier("settings.version")
             }
             Section("Credits") {
-                Text("[Food Icon Pack Classic](https://foodiconpack.com) by Michael Bollin · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Icons resized and tinted for Ainsi.")
+                Text("[Food Icon Pack Classic](https://foodiconpack.com) by Michael Bollin · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Ainsi resizes and tints the original icons and has expanded the set with 27 new illustrations.")
                     .font(.footnote).foregroundStyle(theme.muted)
                     .listRowBackground(theme.panel)
             }

@@ -59,16 +59,30 @@ enum FoodIcon {
         }
     }
 
+    // Keep the model's precise choice in the diary even when two choices use one drawing.
+    private static let sharedArtwork = [
+        "cookie": "chocolate_chips", "wrap": "burrito", "salad": "caesar_salad",
+        "soup": "minestrone", "cheese": "swiss_cheese", "pie": "apple_pie"
+    ]
+    // A stable order keeps the analysis schema identical across cold launches.
+    static let keys = (originalKeys + additionalKeys + Array(sharedArtwork.keys)).sorted()
+    static let other = "other"
     private static let allowed = Set(keys)
 
     static func validated(_ key: String?) -> String? {
-        guard let key, allowed.contains(key) else { return nil }
+        guard let key, key == other || allowed.contains(key) else { return nil }
         return key
+    }
+
+    fileprivate static func artwork(for key: String) -> String? {
+        guard allowed.contains(key) else { return nil }
+        return sharedArtwork[key] ?? key
     }
 
     static func key(for food: Food) -> String? {
         if food.isPlainWater { return "water" }
-        if let chosen = validated(food.icon) { return chosen }
+        // An explicit "other" keeps the neutral cutlery symbol. Only missing choices need lookup.
+        if let chosen = food.icon { return artwork(for: chosen) }
         return localKey(for: food.name)
     }
 
@@ -80,7 +94,7 @@ enum FoodIcon {
         for count in stride(from: min(longestName, words.count), through: 1, by: -1) {
             for start in 0...(words.count - count) {
                 let phrase = words[start..<(start + count)].joined(separator: "_")
-                if let key = aliases[phrase] ?? validated(phrase) { return key }
+                if let key = aliases[phrase] ?? artwork(for: phrase) { return key }
             }
         }
         return nil
@@ -114,9 +128,14 @@ enum FoodIcon {
         "американо": "americano", "эспрессо": "espresso", "чай": "tea", "вода": "water"
     ].map { (normalized($0.key), $0.value) })
 
-    // Keys correspond to Assets.xcassets/Food/food-*.imageset. Keep this list sorted
-    // so the JSON schema is byte-stable even across cold application launches.
-    static let keys = """
+    // Each key below corresponds to Assets.xcassets/Food/food-*.imageset.
+    private static let additionalKeys = """
+    bagel bread breakfast_cereal brownie cake_slice chicken_breast chicken_nuggets chocolate_bar croissant
+    dip doughnut dumplings fried_egg ice_cream mashed_potatoes meatballs mixed_nuts muffin omelette popcorn
+    porridge potato_crisps sandwich snack_bar syrniki toast wrapped_candy
+    """.split(whereSeparator: \.isWhitespace).map(String.init)
+
+    private static let originalKeys = """
     7_up achiote_paste acorn_squash active_dry_yeast adobo_sauce adzuki_beans agar agave ajvar allspice
     almond_flour almond_milk almonds amaranth amchur americano anchovy annatto_seeds aperol_spritz apple
     apple_cider_vinegar apple_juice apple_pie applesauce apricot arborio_rice arnold_palmer artichoke arugula
@@ -185,7 +204,7 @@ struct FoodIconBadge: View {
     private let size: CGFloat
 
     init(key: String, role: FoodIcon.Role, size: CGFloat) {
-        self.key = key
+        self.key = FoodIcon.artwork(for: key)
         self.role = role
         self.size = size
     }

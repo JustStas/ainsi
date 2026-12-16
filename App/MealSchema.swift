@@ -59,8 +59,8 @@ enum MealSchema {
                     "schema": object(["items": ["type": "array", "items": product]])]
         }
         let food = object([
-            "icon": ["type": "string", "enum": FoodIcon.keys + ["other"],
-                     "description": "Choose the closest icon for the whole dish or drink, preferring the finished item over its ingredients. Use other if none fits. Never adapt the name or nutrition to the icon."],
+            "icon": ["type": "string", "enum": FoodIcon.keys + [FoodIcon.other],
+                     "description": "Choose the finished food or drink over ingredients or isolated words in its name. For Bird's Milk (Птичье молоко), use wrapped_candy for a sweet and cake_slice for cake. Reserve milk for actual milk. Use other if none fits. Never adapt the name or nutrition to the icon."],
             "name": string, "restaurant": string, "market": string, "portion": string,
             "quantity": ["type": "integer"], "piecesPerServing": ["type": ["integer", "null"]],
             "servingGrams": optionalNumber, "servingMillilitres": optionalNumber,

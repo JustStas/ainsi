@@ -22,6 +22,8 @@ Tap **+ → Food** to describe a meal, use the camera, choose photos, scan a bar
 
 Open a food in **Today → Food log** and tap **Share food** (the square with an up arrow) to send one `.ainsifood` file. It includes the portion shown in the editor, nutrition, ingredients, notes, restaurant and source when available. Open a received file in Ainsi, check the quantity and date, then tap **Add to diary**. Expand **Portion options** to change units or serving size. Closing the review leaves your diary unchanged. Both people need a version of Ainsi that supports food files.
 
+During analysis the model chooses an icon for the whole food or drink. If it chooses `other`, Ainsi shows a fork and knife. Entries without a saved choice, including older and manually entered foods, can still use an offline name match.
+
 Food icons use the colors of the macro goals in Today. The color shows which daily goal the portion contributes the largest percentage to. Plain water is blue. Other icons are coffee brown if all the portion’s macros round to zero grams or no positive contribution can be compared with a known goal. A long food name is shortened in lists. Open the entry to see and edit the original name.
 
 In **+ → Food → Barcode**, tap the flashlight in the top-right corner of the camera preview to light up a code. The light turns off when scanning stops, including when you type the code instead.
@@ -127,6 +129,6 @@ The first upload must complete before a release can resume. If Xcode reports a c
 
 The app’s source code is available under the [MIT License](LICENSE).
 
-[Food Icon Pack Classic](https://foodiconpack.com) by Michael Bollin is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Ainsi uses [the original artwork](https://github.com/michaelbollin/food-icons/tree/6ac3ac63cc44fb8ed5b9fa5936a381f214092583/classic) as monochrome templates with its own size, tint and background. See [artwork attribution and license](App/FoodIconPack-LICENSE.txt).
+[Food Icon Pack Classic](https://foodiconpack.com) by Michael Bollin is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Ainsi uses [the original artwork](https://github.com/michaelbollin/food-icons/tree/6ac3ac63cc44fb8ed5b9fa5936a381f214092583/classic) as monochrome templates with its own size, tint and background. Ainsi expanded the set with 27 illustrations created using OpenAI ImageGen and converted to SVG. See [artwork attribution and license](App/FoodIconPack-LICENSE.txt).
 
 Invertocat is the GitHub logo and is used to link to the repository under the [GitHub logo guidelines](https://brand.github.com/foundations/logo).

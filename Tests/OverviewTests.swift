@@ -749,12 +749,50 @@ extension ReviewSnapshotTests {
 
 #if targetEnvironment(simulator)
 extension ReviewSnapshotTests {
+    @MainActor func testFoodIconTemplatesAtDiarySize() throws {
+        let rows = [
+            ["wrapped_candy", "chocolate_bar", "snack_bar", "cake_slice", "ice_cream", "potato_crisps", "muffin", "doughnut", "brownie"],
+            ["bread", "toast", "croissant", "porridge", "breakfast_cereal", "fried_egg", "bagel", "omelette", "syrniki"],
+            ["sandwich", "dumplings", "chicken_nuggets", "chicken_breast", "meatballs", "dip", "mashed_potatoes", "popcorn", "mixed_nuts"],
+            ["cookie", "wrap", "salad", "soup", "cheese", "pie", "milk", "pancakes", "black_coffee"]
+        ]
+        for key in rows.joined() {
+            let drawing = try XCTUnwrap(FoodIcon.key(for: Food(name: "", icon: key)))
+            let image = try XCTUnwrap(UIImage(named: "food-" + drawing))
+            let pixels = try rgba(try XCTUnwrap(image.cgImage))
+            let coverage = stride(from: 3, to: pixels.count, by: 4).reduce(0.0) { $0 + Double(pixels[$1]) / 255 }
+            // Detect empty glyphs and opaque backgrounds that turn into a solid square when tinted.
+            XCTAssertTrue((0.03...0.4).contains(coverage * 4 / Double(pixels.count)), key)
+        }
+        for scheme in [ColorScheme.dark, .light] {
+            let palette = ThemeBackground.neutral.palette(for: scheme, accent: .classic)
+            let roles: [FoodIcon.Role] = [.carbs, .fat, .protein]
+            let sheet = VStack(spacing: 12) {
+                ForEach(rows.indices, id: \.self) { row in
+                    HStack(spacing: 12) {
+                        ForEach(rows[row].indices, id: \.self) { i in
+                            FoodIconBadge(key: rows[row][i], role: roles[(i + row) % roles.count], size: 44)
+                        }
+                    }
+                }
+            }.padding(20).background(palette.panel)
+                .environment(\.ainsiTheme, palette).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: sheet)
+            renderer.scale = 3
+            let attachment = XCTAttachment(image: try XCTUnwrap(renderer.uiImage))
+            attachment.name = scheme == .dark ? "food-icons-dark" : "food-icons-light"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
     @MainActor func testDiaryQuantityColumnStaysAlignedWhenNameWraps() throws {
         let meals = [
-            Food(name: "Protein tortilla wraps with sweet chilli sauce", kcal: 715, servingCount: 1),
-            Food(name: "Трюфели", kcal: 60, servingCount: 1),
-            Food(name: "Золотое суфле черносмородиновое", kcal: 63, gramsPerServing: 15, portionUnit: .grams),
-            Food(name: "Мишка косолапый", kcal: 69, servingCount: 1)
+            Food(name: "Protein tortilla wraps with sweet chilli sauce", kcal: 715, servingCount: 1, icon: "wrap"),
+            Food(name: "Трюфели", kcal: 60, servingCount: 1, icon: "wrapped_candy"),
+            Food(name: "Золотое суфле черносмородиновое", kcal: 63, gramsPerServing: 15, portionUnit: .grams, icon: "wrapped_candy"),
+            Food(name: "Мишка косолапый", kcal: 69, servingCount: 1, icon: "wrapped_candy"),
+            Food(name: "Rot Front Птичье молоко", kcal: 69, gramsPerServing: 15, portionUnit: .grams, icon: "wrapped_candy")
         ]
         let palette = AinsiTheme.emerald.palette
         for (width, size) in [(CGFloat(266), DynamicTypeSize.large), (312, .large), (345, .xxxLarge), (280, .accessibility5)] {

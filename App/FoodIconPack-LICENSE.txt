@@ -5,7 +5,15 @@ Source: https://github.com/michaelbollin/food-icons/tree/6ac3ac63cc44fb8ed5b9fa5
 Ainsi uses the dish, beverage and ingredient SVGs as monochrome templates.
 The templates specify black instead of currentColor. The app applies its own
 tint, background and size. Duplicate names use the dish or beverage artwork.
-The artwork is distributed under CC BY 4.0 separately from the app code.
+The original artwork is distributed under CC BY 4.0 separately from the app code.
+
+Ainsi expanded the set with 27 illustrations created using OpenAI ImageGen
+and converted to monochrome SVG templates for the app. The additions are
+wrapped_candy, chocolate_bar, snack_bar, cake_slice, ice_cream, potato_crisps,
+muffin, doughnut, brownie, bread, toast, croissant, porridge, breakfast_cereal,
+fried_egg, bagel, omelette, syrniki, sandwich, dumplings, chicken_nuggets,
+chicken_breast, meatballs, dip, mashed_potatoes, popcorn and mixed_nuts.
+
 Original license follows.
 
 Creative Commons Attribution 4.0 International (CC BY 4.0)
