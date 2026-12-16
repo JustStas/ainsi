@@ -1,5 +1,109 @@
 import SwiftUI
 
+extension URL {
+    static let ainsiPrivacyPolicy = URL(string: "https://github.com/JustStas/ainsi/blob/main/PRIVACY.md")!
+}
+
+struct AnalysisConsentSheet: View {
+    @Environment(\.ainsiTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var background = false
+    var analyzing = true
+    let onAllow: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Send meal details to OpenAI?")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text("I agree to send my meal details to OpenAI for nutrition estimates, including any health information these details reveal.")
+                Text("This can include text, selected photos, food labels, restaurant and region, saved instructions, product details and corrections with earlier comments. Analysis may use web search.")
+                Toggle("Finish analyses in the background using my ChatGPT plan", isOn: $background)
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("consent.background")
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("This also covers future analyses. Withdraw permission anytime in Settings → ChatGPT.")
+                        .font(.footnote).foregroundStyle(theme.muted)
+                    Link("Privacy Policy", destination: .ainsiPrivacyPolicy)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(theme.accent)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("consent.privacyPolicy")
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 520, alignment: .leading)
+            .padding(.horizontal, 22)
+            .padding(.top, 28)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack(spacing: 12) {
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .ainsiActionStyle()
+                    .accessibilityIdentifier("consent.cancel")
+                Button {
+                    AnalysisConsent.shared.allow(background: background)
+                    dismiss()
+                    onAllow()
+                } label: {
+                    Text(analyzing ? "Allow and analyze" : "Allow")
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+                }
+                .ainsiActionStyle(prominent: true)
+                .accessibilityIdentifier("consent.allow")
+            }
+            .controlSize(.large)
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(theme.bg)
+        }
+        .background(theme.bg)
+        .foregroundStyle(theme.ink)
+        .tint(theme.accent)
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct AnalysisConsentSettings: View {
+    let connected: Bool
+    @Environment(\.ainsiTheme) private var theme
+    @ObservedObject private var consent = AnalysisConsent.shared
+    @State private var requesting = false
+
+    var body: some View {
+        Section {
+            Toggle("Send meal details to OpenAI", isOn: Binding(
+                get: { consent.allowed },
+                set: { enabled in
+                    if enabled { requesting = true }
+                    else { consent.revoke() }
+                }
+            ))
+            .disabled(!connected && !consent.allowed)
+            .accessibilityIdentifier("settings.consent")
+            Toggle("Finish analyses in the background", isOn: Binding(
+                get: { consent.background },
+                set: { consent.setBackground($0) }
+            ))
+            .disabled(!consent.allowed)
+            .accessibilityIdentifier("settings.background")
+        } header: {
+            Text("Analysis permissions")
+        } footer: {
+            Text("Background analysis uses your ChatGPT plan even after you leave Ainsi. You can always log food manually.")
+        }
+        .listRowBackground(theme.panel)
+        .sheet(isPresented: $requesting) { AnalysisConsentSheet(analyzing: false) {} }
+    }
+}
+
 struct LoginScreen: View {
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -51,6 +155,12 @@ struct LoginScreen: View {
                     Text(auth.connected ? "ChatGPT connected" : "Connect ChatGPT").font(.title2.bold())
                     Text("Analysis and web searches use your ChatGPT plan or credits.")
                         .font(.subheadline).foregroundStyle(theme.muted)
+                    Text("Ainsi stores sign-in tokens in this iPhone’s Keychain. Account identifiers and email stay here after sign-out for easier sign-in.")
+                        .font(.footnote).foregroundStyle(theme.muted)
+                    Link("Privacy Policy", destination: .ainsiPrivacyPolicy)
+                        .frame(minHeight: 44)
+                        .foregroundStyle(theme.accent)
+                        .accessibilityIdentifier("chatgpt.privacyPolicy")
                 }
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -87,7 +197,10 @@ struct LoginScreen: View {
                 Text(error).foregroundStyle(.red).font(.subheadline)
                     .listRowBackground(theme.panel)
             }
-            if embedded { ChatGPTConnectionTest() }
+            if embedded {
+                AnalysisConsentSettings(connected: auth.connected)
+                ChatGPTConnectionTest()
+            }
             if !auth.accounts.isEmpty || auth.hasPendingRegistration {
                 Section("Accounts") {
                     ForEach(auth.accounts.filter { $0.id != auth.active?.id }) { item in

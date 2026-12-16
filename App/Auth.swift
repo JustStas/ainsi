@@ -79,6 +79,10 @@ final class Auth: ObservableObject {
 
     private func save(_ value: Vault) throws {
         try value.save()
+        if let previous = vault?.selected, previous != value.selected ||
+            (connected && value.accounts.first(where: { $0.client == previous })?.credentials == nil) {
+            AnalysisConsent.shared.revoke()
+        }
         vault = value
         connected = active?.credentials != nil
     }

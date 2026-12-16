@@ -615,9 +615,9 @@ enum Analyzer {
     @MainActor static func enrichQuality(_ food: Food) async throws -> Food {
         try await AnalysisDiagnostics.track(.nutrients) {
             let input = try qualityInput(food)
-            let (token, catalog) = try await loadCatalog()
-            let model = try input.modelSlug(from: catalog)
-            let (parsed, _) = try await run(input, model: model, token: token, progress: nil)
+            let (parsed, _) = try await AnalysisConsent.shared.perform(.food) {
+                try await run(input, progress: nil)
+            }
             try Task.checkCancellation()
             AnalysisDiagnostics.step(.reviewing)
             return try mergeQuality(parsed.items, into: food)
@@ -653,39 +653,42 @@ enum Analyzer {
                         correction: FoodCorrection? = nil, preview: Preview? = nil, progress: Progress? = nil) async throws -> Analysis {
         let preferences = FoodAnalysisPreferences.current()
         let kind: AnalysisDiagnostics.Kind = correction != nil ? .correction : (images.isEmpty ? .description : .photo)
-        return try await AnalysisDiagnostics.track(kind, preferred: preferences.model) {
-            var prepared = [Data]()
-            for image in images {
+        return try await AnalysisConsent.shared.perform(.food) {
+            return try await AnalysisDiagnostics.track(kind, preferred: preferences.model) {
+                var prepared = [Data]()
+                for image in images {
+                    try await AnalysisPause.checkpoint()
+                    prepared.append(await ReceiptPrivacy.prepare(image))
+                }
                 try await AnalysisPause.checkpoint()
-                prepared.append(await ReceiptPrivacy.prepare(image))
+                let input = try requestInput(images: prepared, note: note, restaurant: restaurant, country: country,
+                                             city: city, website: website, correction: correction,
+                                             additionalInstructions: preferences.instructions)
+                await progress?(correction == nil ? "Identifying the food…" : "Updating the food…", 0)
+                // One generation per Analyze. Preliminary names and the final validated
+                // nutrition come from this same response, even for multi-item orders.
+                let (parsed, stream) = try await run(input, preview: preview, progress: progress, allowRecovery: correction == nil, preferences: preferences)
+                await AnalysisDiagnostics.step(.reviewing)
+                let items = try await reviewItems(parsed.items, restaurant: restaurant, country: country, stream: stream,
+                                                  website: website, hasImages: input.requiresImageSupport,
+                                                  isCorrection: correction != nil, progress: progress)
+                try Task.checkCancellation()
+                if items.isEmpty { await AnalysisDiagnostics.noFood() }
+                return Analysis(items: items, summary: parsed.summary ?? "", searched: stream.searched,
+                                quantityChanged: correction != nil && parsed.items.first?.quantityChanged == true)
             }
-            try await AnalysisPause.checkpoint()
-            let input = try requestInput(images: prepared, note: note, restaurant: restaurant, country: country,
-                                         city: city, website: website, correction: correction,
-                                         additionalInstructions: preferences.instructions)
-            await progress?(correction == nil ? "Identifying the food…" : "Updating the food…", 0)
-            let (token, catalog) = try await loadCatalog()
-            let model = try input.modelSlug(from: catalog, preferred: preferences.model)
-            // One generation per Analyze. Preliminary names and the final validated
-            // nutrition come from this same response, even for multi-item orders.
-            let (parsed, stream) = try await run(input, model: model, token: token, preview: preview, progress: progress, allowRecovery: correction == nil, preferences: preferences)
-            await AnalysisDiagnostics.step(.reviewing)
-            let items = try await reviewItems(parsed.items, restaurant: restaurant, country: country, stream: stream,
-                                              website: website, hasImages: input.requiresImageSupport,
-                                              isCorrection: correction != nil, progress: progress)
-            try Task.checkCancellation()
-            if items.isEmpty { await AnalysisDiagnostics.noFood() }
-            return Analysis(items: items, summary: parsed.summary ?? "", searched: stream.searched,
-                            quantityChanged: correction != nil && parsed.items.first?.quantityChanged == true)
         }
     }
 
-    private static func run(_ input: RequestInput, model: String, token: String, preview: Preview? = nil,
-                            progress: Progress?, allowRecovery: Bool = false,
-                            preferences: FoodAnalysisPreferences = .init()) async throws -> (Result, ResponseStream) {
+    private static func run(_ input: RequestInput, preview: Preview? = nil, progress: Progress?,
+                            allowRecovery: Bool = false, preferences: FoodAnalysisPreferences = .init()) async throws -> (Result, ResponseStream) {
+        let (token, catalog) = try await loadCatalog()
+        let model = try input.modelSlug(from: catalog, preferred: preferences.model)
         let payload = input.payload(model: model, preferences: preferences)
-        let bytes = try await send(payload, model: model, token: token)
-        return try await readMealStream(bytes.lines, allowRecovery: allowRecovery, preview: preview, progress: progress)
+        let bytes = try await send(payload, model: model, token: token, purpose: .food)
+        return try await withTaskCancellationHandler {
+            try await readMealStream(bytes.lines, allowRecovery: allowRecovery, preview: preview, progress: progress)
+        } onCancel: { bytes.task.cancel() }
     }
 
     private static func loadCatalog(timeout: TimeInterval = 180) async throws -> (token: String, catalog: Data) {
@@ -704,7 +707,7 @@ enum Analyzer {
     }
 
     private static func send(_ payload: [String: Any], model: String, token: String,
-                             timeout: TimeInterval = 180) async throws -> URLSession.AsyncBytes {
+                             purpose: AnalysisConsent.Purpose, timeout: TimeInterval = 180) async throws -> URLSession.AsyncBytes {
         await AnalysisDiagnostics.step(.sending, model: model)
         var req = request("responses", token: token)
         req.timeoutInterval = timeout
@@ -712,6 +715,7 @@ enum Analyzer {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         try await AnalysisPause.checkpoint()
+        try await AnalysisConsent.shared.check(purpose)
         let (bytes, response) = try await http.bytes(for: req)
         try await check(response, stage: .sending)
         await AnalysisDiagnostics.step(.streaming)
@@ -727,12 +731,17 @@ enum Analyzer {
 
     static func testConnection(preferred: String) async throws -> String {
         try await AnalysisDiagnostics.track(.connectionTest, preferred: preferred) {
-            let (token, catalog) = try await loadCatalog(timeout: 30)
-            let input = RequestInput(content: [], requiresImageSupport: true, requiresMenuSearch: false)
-            let model = try input.modelSlug(from: catalog, preferred: preferred)
-            let bytes = try await send(connectionPayload(model: model), model: model, token: token, timeout: 30)
-            try await verifyConnection(bytes.lines)
-            return model
+            try await AnalysisConsent.shared.perform(.connectionTest) {
+                let (token, catalog) = try await loadCatalog(timeout: 30)
+                let input = RequestInput(content: [], requiresImageSupport: true, requiresMenuSearch: false)
+                let model = try input.modelSlug(from: catalog, preferred: preferred)
+                let bytes = try await send(connectionPayload(model: model), model: model, token: token,
+                                           purpose: .connectionTest, timeout: 30)
+                try await withTaskCancellationHandler {
+                    try await verifyConnection(bytes.lines)
+                } onCancel: { bytes.task.cancel() }
+                return model
+            }
         }
     }
 

@@ -170,6 +170,17 @@ struct Capture: View {
     @State private var readingLabel = false
     @State private var barcodeAttempt = 0
     @State private var cachedBarcode = false
+    private enum ConsentRequest: Identifiable {
+        case meal(ObjectIdentifier)
+        case nutrients(UUID, autoFill: Bool)
+        var id: String {
+            switch self {
+            case .meal: "meal"
+            case .nutrients(let id, _): id.uuidString
+            }
+        }
+    }
+    @State private var pendingConsent: ConsentRequest?
     @State private var qualityRequest: FoodDraft?
     @State private var failedQualityID: UUID?
     let onAddToSelection: (([Food]) -> Void)?
@@ -368,6 +379,18 @@ struct Capture: View {
                     checkpoint()
                 }
             }
+            .sheet(item: $pendingConsent) { request in
+                AnalysisConsentSheet {
+                    switch request {
+                    case .meal(let editor):
+                        if ObjectIdentifier(work) == editor { startAnalysis() }
+                    case .nutrients(let id, let automatic):
+                        if let draft = session.drafts.first(where: { $0.id == id }) {
+                            requestNutrients(draft, autoFill: automatic)
+                        }
+                    }
+                }
+            }
             .sheet(isPresented: $showingPrivacy) {
                 NavigationStack {
                     ScrollView {
@@ -483,8 +506,7 @@ struct Capture: View {
             }
             .alert("Fill missing nutrients automatically?", isPresented: $chooseAutoFill) {
                 Button("Enable auto-fill") {
-                    autoFill = true
-                    qualityRequest = session.drafts.first
+                    if let draft = session.drafts.first { requestNutrients(draft, autoFill: true) }
                 }
                 Button("Keep manual", role: .cancel) { autoFill = false }
             } message: {
@@ -955,9 +977,23 @@ struct Capture: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
         }
         if draft.needsQualityEstimate, auth.connected, !isTestDiary {
-            if autoFill == true { qualityRequest = draft }
+            if autoFill == true { requestNutrients(draft, autoFill: true) }
             else if autoFill == nil { chooseAutoFill = true }
         }
+    }
+
+    private func requestNutrients(_ draft: FoodDraft, autoFill automatic: Bool = false) {
+        guard auth.connected else { showingLogin = true; return }
+        guard AnalysisConsent.shared.allowed else {
+            // A previous version may already have enabled automatic uploads.
+            // Cancelling the new permission must leave future scans manual.
+            if automatic { autoFill = false }
+            pendingConsent = .nutrients(draft.id, autoFill: automatic)
+            return
+        }
+        if automatic { autoFill = true }
+        failedQualityID = nil
+        qualityRequest = draft
     }
 
     @MainActor private func estimateQuality(_ request: FoodDraft) async {
@@ -1002,9 +1038,7 @@ struct Capture: View {
                 }
                 Button {
                     hideKeyboard()
-                    guard auth.connected else { showingLogin = true; return }
-                    failedQualityID = nil
-                    qualityRequest = draft
+                    requestNutrients(draft)
                 } label: {
                     Label(failedQualityID == draft.id ? "Retry" : "Fill missing nutrients", systemImage: "sparkles")
                         .font(.subheadline.bold()).frame(minHeight: 44)
@@ -1461,6 +1495,11 @@ struct Capture: View {
             showingLogin = true
             return
         }
+        guard AnalysisConsent.shared.allowed || (testing && !UserDefaults.standard.bool(forKey: "testMealConsent")) else {
+            checkpoint()
+            pendingConsent = .meal(ObjectIdentifier(work))
+            return
+        }
         previewNames = []
         analysisIssue = nil
         let id = UUID()
@@ -1627,7 +1666,11 @@ struct Capture: View {
             let preview: Analyzer.Preview = { names in report(analysisProgress, names: names, id: id) }
             #if DEBUG && targetEnvironment(simulator)
             if isTestDiary && UserDefaults.standard.bool(forKey: "ainsiTestStop") {
-                try await Task.sleep(for: .seconds(120))
+                if UserDefaults.standard.bool(forKey: "testMealConsent") {
+                    try await AnalysisConsent.shared.perform(.food) { try await Task.sleep(for: .seconds(120)) }
+                } else {
+                    try await Task.sleep(for: .seconds(120))
+                }
                 return
             }
             if isTestDiary && UserDefaults.standard.bool(forKey: "ainsiStreamFixture") {
@@ -2045,12 +2088,28 @@ private struct CorrectionSheet: View {
     @ObservedObject private var auth = Auth.shared
     @State private var showingLogin = false
     @FocusState private var focused: Bool
+    @State private var needsPermission = false
+    @State private var approved = false
 
     private var canAnalyse: Bool {
         #if DEBUG
         if CorrectionFixture.enabled { return true }
         #endif
         return auth.connected
+    }
+
+    private func submit() {
+        focused = false
+        guard canAnalyse else { showingLogin = true; return }
+        guard let request = draft.correction(comment, summary: summary) else { return }
+        #if DEBUG
+        if CorrectionFixture.enabled && !UserDefaults.standard.bool(forKey: "testMealConsent") {
+            update(request)
+            return
+        }
+        #endif
+        guard AnalysisConsent.shared.allowed else { needsPermission = true; return }
+        update(request)
     }
 
     var body: some View {
@@ -2063,12 +2122,7 @@ private struct CorrectionSheet: View {
                             .lineLimit(3...7).focused($focused)
                             .accessibilityIdentifier("correction.comment")
                     }.panel()
-                    Button {
-                        focused = false
-                        guard canAnalyse else { showingLogin = true; return }
-                        guard let request = draft.correction(comment, summary: summary) else { return }
-                        update(request)
-                    } label: {
+                    Button(action: submit) {
                         Text(canAnalyse ? "Update food" : "Sign in with ChatGPT")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 28)
                     }
@@ -2087,6 +2141,14 @@ private struct CorrectionSheet: View {
                 }
             }
             .sheet(isPresented: $showingLogin) { LoginScreen() }
+            .sheet(isPresented: $needsPermission, onDismiss: {
+                if approved {
+                    approved = false
+                    submit()
+                }
+            }) {
+                AnalysisConsentSheet { approved = true }
+            }
             .onAppear { focused = true }
         }.tint(theme.accent)
     }

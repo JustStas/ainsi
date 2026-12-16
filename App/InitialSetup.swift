@@ -47,6 +47,10 @@ struct InitialSetupScreen: View {
                                    action: store.healthSettings.enabled ? "Manage Apple Health" : "Configure Apple Health",
                                    identifier: "onboarding.health", destination: .health)
                 }
+                Link("Privacy Policy", destination: .ainsiPrivacyPolicy)
+                    .foregroundStyle(theme.accent)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityIdentifier("onboarding.privacyPolicy")
             }
             .frame(maxWidth: 520, alignment: .leading)
             .padding(.horizontal, 20)

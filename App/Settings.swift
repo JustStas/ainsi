@@ -322,7 +322,7 @@ private struct AboutSettings: View {
     var body: some View {
         Form {
             Section {
-                externalLink("Privacy Policy", destination: URL(string: "https://github.com/JustStas/ainsi/blob/main/PRIVACY.md")!) {
+                externalLink("Privacy Policy", destination: .ainsiPrivacyPolicy) {
                     Image(systemName: "hand.raised").foregroundStyle(theme.accent)
                 }
                 .accessibilityIdentifier("settings.privacyPolicy")

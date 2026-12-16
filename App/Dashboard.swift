@@ -208,6 +208,7 @@ struct QuantityEditingArea: UIViewRepresentable {
 
     func begin(id: UUID, message: String, total: Int = 5,
                onExpiration: @escaping () -> Void, onFallback: @escaping () -> Void) {
+        guard AnalysisConsent.shared.background else { return }
         let run = Run(id: id, message: message, total: total, onExpiration: onExpiration)
         run.assertion = UIApplication.shared.beginBackgroundTask(withName: title) {
             // Release the grant without cancelling the user's request.

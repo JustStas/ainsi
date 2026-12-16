@@ -511,6 +511,122 @@ final class AinsiUITests: XCTestCase {
         snapshot(app, "Meal analysis action")
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    func testMealConsentCancelThenAllowAndRevoke() {
+        continueAfterFailure = false
+        let app = layoutApp(["ainsiStreamFixture", "testMealConsent"])
+        let analyze = app.buttons["scan.analyze"]
+        let note = app.textViews["scan.note"]
+        let allow = app.buttons["consent.allow"]
+        let background = app.switches["consent.background"].firstMatch
+        let stop = app.buttons["scan.stop"]
+        let switchPoint = CGVector(dx: 0.94, dy: 0.5)
+
+        tab("Add", in: app)
+        enter("Lunch", into: note)
+        if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
+        tap(analyze)
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertFalse(stop.exists)
+        XCTAssertTrue(app.staticTexts["Send meal details to OpenAI?"].exists)
+        XCTAssertEqual(background.value as? String, "0")
+        snapshot(app, "Meal sharing permission")
+        background.coordinate(withNormalizedOffset: switchPoint).tap()
+        XCTAssertEqual(background.value as? String, "1")
+        tap(app.buttons["consent.cancel"])
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(note.value as? String, "Lunch")
+        XCTAssertFalse(stop.exists)
+
+        tap(analyze)
+        XCTAssertTrue(background.waitForExistence(timeout: 5))
+        XCTAssertEqual(background.value as? String, "0")
+        background.coordinate(withNormalizedOffset: switchPoint).tap()
+        XCTAssertEqual(background.value as? String, "1")
+        tap(allow)
+        tap(stop)
+        tap(analyze)
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertFalse(allow.exists)
+        XCTAssertTrue(app.buttons["food.save"].waitForExistence(timeout: 14))
+        tap(app.buttons["food.save"])
+        XCTAssertTrue(app.buttons.matching(identifier: "diary.food").firstMatch.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        tap(app.buttons["settings.open"])
+        tapSetting("settings.account", in: app)
+        let sharing = app.switches["settings.consent"].firstMatch
+        let finish = app.switches["settings.background"].firstMatch
+        reveal(finish, in: app)
+        XCTAssertEqual(finish.value as? String, "1")
+        finish.coordinate(withNormalizedOffset: switchPoint).tap()
+        XCTAssertEqual(finish.value as? String, "0")
+        finish.coordinate(withNormalizedOffset: switchPoint).tap()
+        XCTAssertEqual(finish.value as? String, "1")
+        reveal(sharing, in: app)
+        XCTAssertEqual(sharing.value as? String, "1")
+        sharing.coordinate(withNormalizedOffset: switchPoint).tap()
+        XCTAssertEqual(sharing.value as? String, "0")
+        XCTAssertEqual(finish.value as? String, "0")
+        XCTAssertFalse(finish.isEnabled)
+        backToSettings(from: "ChatGPT", in: app)
+        tap(app.buttons["settings.close"])
+
+        tab("Add", in: app)
+        enter("Dinner", into: note)
+        if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
+        tap(analyze)
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertFalse(stop.exists)
+        XCTAssertEqual(background.value as? String, "0")
+    }
+
+    func testMealConsentForegroundOnlyStopsOnBackground() {
+        continueAfterFailure = false
+        let app = layoutApp(["ainsiTestStop", "testMealConsent"])
+        tab("Add", in: app)
+        let note = app.textViews["scan.note"]
+        enter("Lunch", into: note)
+        if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
+        tap(app.buttons["scan.analyze"])
+        XCTAssertTrue(app.buttons["consent.allow"].waitForExistence(timeout: 5))
+        snapshot(app, "Foreground-only permission")
+        tap(app.buttons["consent.allow"])
+        XCTAssertTrue(app.buttons["scan.stop"].waitForExistence(timeout: 5))
+        // Home can leave the app in the foreground on Duo. Switch apps instead.
+        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        let interrupted = app.alerts["Analysis interrupted"]
+        XCTAssertTrue(interrupted.waitForExistence(timeout: 8))
+        tap(interrupted.buttons["Keep editing"])
+        XCTAssertEqual(note.value as? String, "Lunch")
+        XCTAssertFalse(app.buttons["food.save"].exists)
+    }
+
+    func testMealConsentBeforeCorrection() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCorrection", "testMealConsent"])
+        openDraft(in: app)
+        let correct = app.buttons["food.correct"]
+        reveal(correct, in: app)
+        tap(correct)
+        let comment = app.descendants(matching: .any)["correction.comment"]
+        let submit = app.buttons["correction.submit"]
+        let text = "High protein tortilla"
+        enter(text, into: comment)
+        tap(submit)
+        tap(app.buttons["consent.cancel"])
+        XCTAssertTrue(submit.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(comment.value as? String, text)
+        tap(submit)
+        tap(app.buttons["consent.allow"])
+        XCTAssertTrue(app.buttons["food.undoCorrection"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["food.save"].label.contains("690 kcal"))
+    }
+    #endif
+
     // An empty canvas can still have a blinking caret and the right accessibility value.
     // Compare the light and dark ends of the image, excluding isolated pixels.
     private func hasVisibleLines(_ image: CGImage) -> Bool {
@@ -1563,6 +1679,18 @@ final class AinsiUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 8))
         return app
+    }
+
+    func testPrivacyLinkOnFirstChatGPTConnection() {
+        let app = firstLaunchApp()
+        tap(app.buttons["onboarding.continue"])
+        tap(app.buttons["onboarding.chatgpt"])
+        let policy = app.descendants(matching: .any)["chatgpt.privacyPolicy"].firstMatch
+        XCTAssertTrue(policy.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !policy.isHittable { app.swipeUp() }
+        XCTAssertTrue(policy.isHittable)
+        XCTAssertTrue(policy.label.contains("Privacy Policy"))
+        snapshot(app, "ChatGPT privacy notice before sign-in")
     }
 
     func testFirstLaunchSetupIsOptionalAndStaysDismissed() {
