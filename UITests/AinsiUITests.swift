@@ -749,6 +749,26 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
+    func testOpenSavedFoodsFromColdLaunchAndSwitchEntries() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-testDiary", UUID().uuidString, "-testDashboard", "YES", "-foodLogSort", "newest"]
+        app.launch()
+        let rows = app.buttons.matching(identifier: "diary.food")
+        for (name, protein) in [("Oat latte", "4"), ("Walnuts", "5")] {
+            let row = rows.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            tap(row)
+            let field = app.textFields["food.protein"]
+            XCTAssertTrue(field.waitForExistence(timeout: 6))
+            XCTAssertEqual(field.value as? String, protein)
+            for id in ["kcal", "fat", "carbs", "fiber"] {
+                XCTAssertTrue(app.textFields["food." + id].exists)
+            }
+            tap(app.buttons["food.close"])
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        }
+    }
+
     func testDiarySortsByTimeAndNutrients() {
         continueAfterFailure = false
         let app = layoutApp(["testDashboard"])

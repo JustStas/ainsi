@@ -2152,6 +2152,14 @@ struct FoodSource: View {
     }
 }
 
+// Let SwiftUI build this section after the parent has returned. Building the
+// entire nutrient grid inline in each layout can exhaust the iPhone main stack.
+private struct FoodEditorSection<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
 private struct FoodEditor<QualityAction: View>: View {
     @Environment(\.ainsiTheme) private var theme
     @Binding var draft: FoodDraft
@@ -2588,6 +2596,10 @@ private struct FoodEditor<QualityAction: View>: View {
     }
 
     private var consumedNutrition: some View {
+        FoodEditorSection { nutritionPanel }
+    }
+
+    private var nutritionPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 portionNutrient("Calories, kilocalories", .kcal)
