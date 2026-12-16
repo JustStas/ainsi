@@ -511,13 +511,14 @@ struct QuantityEditingArea: UIViewRepresentable {
                 diary.toggleFavourite(foods[0])
                 diary.toggleFavourite(foods[2])
                 if let yesterday = previous {
-                    for _ in 0..<2 {
+                    // Keep a uniquely identifiable water entry at the bottom of the long log.
+                    for ml in [330, 250] {
+                        _ = diary.saveWater(ml: ml, day: yesterday)
                         diary.save(foods.reversed().map { food in
                             var copy = food
                             copy.id = UUID()
                             return copy
                         }, day: yesterday)
-                        _ = diary.saveWater(ml: 330, day: yesterday)
                     }
                 }
             }
@@ -1518,6 +1519,7 @@ struct DiaryFoodRow: View {
     let food: Food
     var targets: MacroTargets? = nil
     var loggedAt: Date?
+    var metric: NutritionMetric = .energy
     @ScaledMetric(relativeTo: .subheadline) private var columnWidth: CGFloat = 84
 
     private func subtitle(for quantity: String) -> String {
@@ -1532,8 +1534,13 @@ struct DiaryFoodRow: View {
     var body: some View {
         let imported = food.sourceType == "apple_health"
         let quantity = food.diaryQuantity
+        let showingMacro = metric.field != \.kcal
         let time = loggedAt?.formatted(.dateTime.hour().minute().locale(journalLocale))
-        let subtitle = [time, subtitle(for: quantity)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let portion = showingMacro && !quantity.isEmpty ? quantity : subtitle(for: quantity)
+        let subtitle = [time, portion].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = showingMacro
+            ? NutritionMetric.energy.amount(in: food).map { NutrientAmount.complete($0).formatted(unit: "kcal") } ?? ""
+            : quantity
         HStack(spacing: 10) {
             if !typeSize.isAccessibilitySize {
                 if imported && food.fromRitmDevice != true {
@@ -1560,34 +1567,71 @@ struct DiaryFoodRow: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 3) {
-                if let kcal = food.kcal {
-                    let amount = NutrientAmount.complete(kcal * food.multiplier).formatted()
+                if let value = metric.amount(in: food) {
+                    let amount = NutrientAmount.complete(value)
+                        .formatted(unit: metric.unit, fractionDigits: metric.fractionDigits, showUnit: false)
+                    let unit = showingMacro ? "\(metric.unit) \(metric.name.lowercased())" : metric.unit
                     ViewThatFits(in: .horizontal) {
-                        Text("\(amount) kcal").fixedSize()
+                        Text("\(amount) \(unit)").fixedSize()
                         VStack(alignment: .trailing, spacing: 0) {
                             Text(amount).lineLimit(1).minimumScaleFactor(0.45)
-                            Text("kcal").font(.caption)
+                            Text(unit).font(.caption)
                         }
                     }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(theme.ink)
-                    .accessibilityElement(children: .ignore).accessibilityLabel("\(amount) kcal")
+                    .accessibilityElement(children: .ignore).accessibilityLabel("\(amount) \(unit)")
                 } else {
                     Text("—").font(.subheadline)
-                        .accessibilityLabel(imported ? "No calories imported" : "Calories unknown")
+                        .accessibilityLabel(imported ? "No \(metric.name.lowercased()) imported" : "\(metric.name) unknown")
                 }
-                if !quantity.isEmpty {
-                    Text(verbatim: quantity).font(.footnote).foregroundStyle(theme.muted)
+                if !detail.isEmpty {
+                    Text(verbatim: detail).font(.footnote).foregroundStyle(theme.muted)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         .minimumScaleFactor(0.9).truncationMode(.tail)
                 }
             }
             .monospacedDigit()
             .multilineTextAlignment(.trailing)
-            .frame(width: min(116, columnWidth), alignment: .trailing)
+            .frame(width: min(116, showingMacro ? columnWidth + 12 : columnWidth), alignment: .trailing)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(minHeight: 44).contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct FoodLogSortMenu: View {
+    @Environment(\.ainsiTheme) private var theme
+    @Binding var sort: FoodLogSort
+
+    var body: some View {
+        Menu {
+            Picker("Sort food log", selection: $sort) {
+                ForEach(FoodLogSort.allCases, id: \.self) { option in
+                    Text(option.title).tag(option)
+                }
+            }.labelsHidden()
+        } label: {
+            Group {
+                if sort == .newest {
+                    Image(systemName: "arrow.up.arrow.down.circle")
+                        .font(.title3).foregroundStyle(theme.muted)
+                } else {
+                    HStack(spacing: 3) {
+                        Text(sort.metric?.name ?? "Oldest")
+                        Image(systemName: sort == .oldest ? "arrow.up" : "arrow.down")
+                    }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent)
+                    .padding(.leading, 14)
+                }
+            }
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Sort food log")
+        .accessibilityValue(sort.metric == nil ? sort.title : "\(sort.title), highest first")
+        .accessibilityIdentifier("diary.sort")
     }
 }
 
@@ -1793,6 +1837,7 @@ struct DiaryScreen: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("fluidGoalMl") private var fluidGoal = FluidProgress.defaultGoal
+    @AppStorage("foodLogSort") private var foodLogSort = FoodLogSort.newest
     @Binding var date: Date
     let today: Date
     let onEdit: (Food) -> Void
@@ -1836,11 +1881,13 @@ struct DiaryScreen: View {
                 DiaryDayPager(date: $date, today: today, motion: dayMotion, suppressRowTap: $suppressRowTap) { page in
                     let key = Day.key(page)
                     let nutrition = store.nutrition(on: page)
-                    let visibleFoods = store.foods(key) + [store.healthFood(key)].compactMap { $0 }
+                    let journal = store.journalEntries(day: key, sort: foodLogSort)
+                    let visibleFoods = journal.compactMap(\.foodItem)
+                    let selected = visibleFoods.first(where: { $0.id == inspected }) ?? visibleFoods.first
                     HStack(spacing: MainTabLayout.gap) {
-                        entries(nutrition, visibleFoods: visibleFoods, wide: wide,
+                        entries(nutrition, journal: journal, visibleFoods: visibleFoods, wide: wide, selectedID: selected?.id,
                                 pinSummary: geometry.size.height >= 510 && typeSize <= .xxLarge)
-                        if wide, let food = visibleFoods.first(where: { $0.id == inspected }) ?? visibleFoods.first {
+                        if wide, let food = selected {
                             detail(food, on: page)
                                 .frame(width: geometry.size.width * 0.46)
                                 .padding(.top, MainTabLayout.gap)
@@ -1951,10 +1998,10 @@ struct DiaryScreen: View {
         }
     }
 
-    private func entries(_ nutrition: DayNutrition, visibleFoods: [Food], wide: Bool, pinSummary: Bool) -> some View {
+    private func entries(_ nutrition: DayNutrition, journal: [JournalEntry], visibleFoods: [Food],
+                         wide: Bool, selectedID: UUID?, pinSummary: Bool) -> some View {
         let key = nutrition.id
         let unfinished = drafts.filter { $0.day == key && !$0.alreadyLogged(visibleFoods) }
-        let journal = store.journalEntries(day: key, foods: visibleFoods)
         let goals = store.targets(on: key)
         let targets = goals?.macros
         let drinks = store.hydration(day: key)
@@ -2050,7 +2097,7 @@ struct DiaryScreen: View {
                                                            bottomTrailingRadius: last ? 26 : 0)
                         switch entry {
                         case .food(let food):
-                            let selected = wide && (inspected ?? visibleFoods.first?.id) == food.id
+                            let selected = wide && selectedID == food.id
                             foodRow(food, wide: wide, day: nutrition.id, targets: targets)
                                 .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: food.canRepeat ? 10 : 16))
                                 .listRowBackground(
@@ -2128,13 +2175,20 @@ struct DiaryScreen: View {
 
     private func logHeader(_ nutrition: DayNutrition, count: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text("Food log").font(.title3.bold()).layoutPriority(1)
-                Spacer(minLength: 0)
-                Text(count == 1 ? "1 entry" : "\(count) entries")
-                    .font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
-                    .accessibilityIdentifier("diary.count")
-                TodayLogMenu(nutrition: nutrition)
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                                                     : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                CardPair(alignment: .center, spacing: 0) {
+                    Text("Food log").font(.title3.bold())
+                } trailing: {
+                    Text(count == 1 ? "1 entry" : "\(count) entries")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(theme.muted)
+                        .accessibilityIdentifier("diary.count")
+                }
+                HStack(spacing: 0) {
+                    if count > 0 { FoodLogSortMenu(sort: $foodLogSort) }
+                    TodayLogMenu(nutrition: nutrition)
+                }
             }
             if nutrition.status == .fasting || nutrition.status == .incomplete || nutrition.status == .notLogged {
                 Text(nutrition.status == .fasting
@@ -2154,7 +2208,7 @@ struct DiaryScreen: View {
             if wide {
                 rowWithFavourite(food) {
                     Button { if !suppressRowTap { inspected = food.id } } label: {
-                        DiaryFoodRow(food: food, targets: targets, loggedAt: store.loggingTime(for: food))
+                        diaryRow(food, targets: targets)
                     }.buttonStyle(.plain)
                 }
             } else { importedFood(food, targets: targets) }
@@ -2168,10 +2222,15 @@ struct DiaryScreen: View {
         }
     }
 
+    private func diaryRow(_ food: Food, targets: MacroTargets?) -> some View {
+        DiaryFoodRow(food: food, targets: targets, loggedAt: store.loggingTime(for: food),
+                     metric: foodLogSort.metric ?? .energy)
+    }
+
     private func importedFood(_ food: Food, targets: MacroTargets?) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             rowWithFavourite(food) {
-                DiaryFoodRow(food: food, targets: targets, loggedAt: store.loggingTime(for: food))
+                diaryRow(food, targets: targets)
             }
             if food.fromRitmDevice == true {
                 QualityFoodDetails(food: food)
@@ -2209,7 +2268,7 @@ struct DiaryScreen: View {
                 guard !suppressRowTap else { return }
                 if wide { inspected = food.id } else { onEdit(food) }
             } label: {
-                DiaryFoodRow(food: food, targets: targets, loggedAt: store.loggingTime(for: food))
+                diaryRow(food, targets: targets)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("diary.food")

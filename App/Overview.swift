@@ -201,12 +201,17 @@ struct NutritionMetric: Identifiable {
     var fractionDigits: Int { field == \.fiber ? 1 : 0 }
 
     static let energy = Self(id: "kcal", name: "Calories", field: \.kcal, targetField: nil, unit: "kcal", color: \.accent)
-    static let macros = [
-        Self(id: "protein", name: "Protein", field: \.protein, targetField: \.protein, unit: "g", color: \.protein),
-        Self(id: "fat", name: "Fat", field: \.fat, targetField: \.fat, unit: "g", color: \.fat),
-        Self(id: "carbs", name: "Carbs", field: \.carbs, targetField: \.carbs, unit: "g", color: \.carbs),
-        Self(id: "fiber", name: "Fibre", field: \.fiber, targetField: \.fiber, unit: "g", color: \.fibre)
-    ]
+    static let protein = Self(id: "protein", name: "Protein", field: \.protein, targetField: \.protein, unit: "g", color: \.protein)
+    static let fat = Self(id: "fat", name: "Fat", field: \.fat, targetField: \.fat, unit: "g", color: \.fat)
+    static let carbs = Self(id: "carbs", name: "Carbs", field: \.carbs, targetField: \.carbs, unit: "g", color: \.carbs)
+    static let fiber = Self(id: "fiber", name: "Fibre", field: \.fiber, targetField: \.fiber, unit: "g", color: \.fibre)
+    static let macros = [protein, fat, carbs, fiber]
+
+    func amount(in food: Food) -> Double? {
+        guard let value = food[keyPath: field] else { return nil }
+        let amount = value * food.multiplier
+        return amount.isFinite ? amount : nil
+    }
 }
 
 /// Keep both values intact. When a row would wrap, give each value its own line.

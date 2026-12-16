@@ -144,17 +144,51 @@ final class DiaryStripTests: XCTestCase {
         ])
         try JSONEncoder().encode(old).write(to: url)
         let diary = Diary(url: url)
-        XCTAssertEqual(diary.journalEntries(day: day, foods: diary.foods(day)),
+        XCTAssertEqual(diary.journalEntries(day: day),
+                       [.food(last), .water(glass), .food(second), .food(first)])
+        XCTAssertEqual(diary.journalEntries(day: day, sort: .oldest),
                        [.food(first), .food(second), .water(glass), .food(last)])
         second.kcal = 210
         XCTAssertTrue(diary.save([second], day: day))
         let restored = Diary(url: url)
-        XCTAssertEqual(restored.journalEntries(day: day, foods: restored.foods(day)),
-                       [.food(first), .food(second), .water(glass), .food(last)])
+        XCTAssertEqual(restored.journalEntries(day: day),
+                       [.food(last), .water(glass), .food(second), .food(first)])
         XCTAssertNil(restored.loggingTime(for: first))
         XCTAssertEqual(restored.loggingTime(for: second), Date(timeIntervalSince1970: 100))
         XCTAssertEqual(restored.hydration(day: day).water, 250)
         XCTAssertEqual(restored.dailyCalories[day], 610)
+    }
+
+    func testFoodLogSortUsesConsumedAmountsAndKeepsUnknownsAndWaterLast() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diary = Diary(url: url)
+        let day = "2026-12-12"
+        let half = Food(name: "Half", kcal: 600, protein: 30, fat: 12, carbs: 80, fiber: 5, multiplier: 0.5)
+        let full = Food(name: "Full", kcal: 350, protein: 14, fat: 8, carbs: 38, fiber: 2.6)
+        let zero = Food(name: "Zero", kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0)
+        let missing = Food(name: "Unknown")
+        let bottle = Food(name: "Still water", kcal: 0, quality: ["waterMl": 500])
+        XCTAssertTrue(diary.save([half, bottle, full, zero, missing], day: day))
+        XCTAssertTrue(diary.saveWater(ml: 250, day: day))
+        let glass = try XCTUnwrap(diary.waterEntries(day: day).first)
+        XCTAssertTrue(diary.save([Food(name: "Other day", kcal: 999)], day: "2026-12-11"))
+        let state = diary.cloudState
+        let tail: [JournalEntry] = [.food(zero), .food(missing), .water(glass), .food(bottle)]
+        for sort in [FoodLogSort.calories, .fat, .fiber] {
+            XCTAssertEqual(diary.journalEntries(day: day, sort: sort), [.food(full), .food(half)] + tail, sort.title)
+        }
+        for sort in [FoodLogSort.protein, .carbs] {
+            XCTAssertEqual(diary.journalEntries(day: day, sort: sort), [.food(half), .food(full)] + tail, sort.title)
+        }
+        XCTAssertEqual(diary.journalEntries(day: day),
+                       [.water(glass), .food(half), .food(bottle), .food(full), .food(zero), .food(missing)])
+        XCTAssertEqual(diary.cloudState, state)
+
+        let latest = Food(name: "Same protein", protein: 15)
+        XCTAssertTrue(diary.save([latest], day: day))
+        XCTAssertEqual(diary.journalEntries(day: day, sort: .protein),
+                       [.food(latest), .food(half), .food(full)] + tail)
     }
 
     func testCloudMealChangesRefreshRecentFoodsWithoutHealthWrites() throws {

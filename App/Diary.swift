@@ -233,11 +233,35 @@ enum JournalEntry: Identifiable, Equatable {
     case food(Food)
     case water(WaterEntry)
 
+    var foodItem: Food? {
+        if case .food(let item) = self { return item }
+        return nil
+    }
+
     var id: String {
         switch self {
         case .food(let item): return "food." + item.id.uuidString
         case .water(let item): return "water." + item.id.uuidString
         }
+    }
+}
+
+enum FoodLogSort: String, CaseIterable {
+    case newest, oldest, calories, protein, fat, carbs, fiber
+
+    var metric: NutritionMetric? {
+        switch self {
+        case .newest, .oldest: nil
+        case .calories: .energy
+        case .protein: .protein
+        case .fat: .fat
+        case .carbs: .carbs
+        case .fiber: .fiber
+        }
+    }
+
+    var title: String {
+        metric?.name ?? (self == .oldest ? "Oldest first" : "Newest first")
     }
 }
 
@@ -532,16 +556,30 @@ enum JournalEntry: Identifiable, Equatable {
     }
 
     // Merge only for display. Water never becomes a meal or contributes to day status.
-    func journalEntries(day: String, foods: [Food]) -> [JournalEntry] {
-        let meals = foods.map { food -> (JournalEntry, Date) in
-            let entry = JournalEntry.food(food)
-            // Health summaries have no individual logging time. Keep them after local entries.
-            if food.sourceType == "apple_health" { return (entry, .distantFuture) }
-            return (entry, loggingTime(for: food) ?? .distantPast)
+    func journalEntries(day: String, sort: FoodLogSort = .newest) -> [JournalEntry] {
+        // In descending order, even a known zero precedes an unknown amount.
+        enum Rank: Comparable { case water, unknown, amount(Double) }
+        let metric = sort.metric
+        let visible = foods(day) + [healthFood(day)].compactMap { $0 }
+        let meals = visible.map { food in
+            // Health imports have no individual logging time. Keep them below timed entries.
+            let fallback: Date = food.sourceType == "apple_health" && sort == .oldest ? .distantFuture : .distantPast
+            let rank: Rank
+            if let metric {
+                rank = food.isPlainWater ? .water : metric.amount(in: food).map(Rank.amount) ?? .unknown
+            } else {
+                rank = .unknown
+            }
+            return (entry: JournalEntry.food(food), time: loggingTime(for: food) ?? fallback, rank: rank)
         }
-        let water = waterEntries(day: day).map { (JournalEntry.water($0), $0.loggedAt ?? .distantPast) }
-        // Swift's stable sort preserves the saved order within a meal and for legacy rows.
-        return (meals + water).sorted { $0.1 < $1.1 }.map(\.0)
+        let water = waterEntries(day: day).map {
+            (entry: JournalEntry.water($0), time: $0.loggedAt ?? .distantPast, rank: Rank.water)
+        }
+        // Stable sorting keeps items logged together in their original order.
+        return (meals + water).sorted { lhs, rhs in
+            if metric != nil, lhs.rank != rhs.rank { return lhs.rank > rhs.rank }
+            return sort == .oldest ? lhs.time < rhs.time : lhs.time > rhs.time
+        }.map(\.entry)
     }
 
     func hydration(day: String) -> (water: Double, fluids: Double) {

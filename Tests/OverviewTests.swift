@@ -683,18 +683,26 @@ extension ReviewSnapshotTests {
         let diary = Diary(url: url)
         let date = Day.date("2026-12-03")
         diary.save([Food(name: "Wholegrain chicken, avocado and sun-dried tomato wrap with roasted vegetables",
-                         portion: "2 large wraps with garlic and coriander dressing", kcal: 12345)], day: Day.key(date))
+                         portion: "2 large wraps with garlic and coriander dressing", kcal: 12345, protein: 123,
+                         gramsPerServing: 350)], day: Day.key(date))
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let empty = Day.date("2026-12-02")
         let phones = [(375, 667), (375, 812), (402, 874), (430, 932), (440, 956), (820, 730)]
         for (width, height) in phones {
             for (label, size) in [("base", DynamicTypeSize.large), ("xxxl", .xxxLarge),
                                   ("ax4", .accessibility4), ("ax5", .accessibility5)] {
-                for selection in [date, empty] {
-                    let title = "\(width)x\(height)-\(label)-" + (selection == empty ? "empty" : "long")
+                let cases = [(date, "long"), (empty, "empty")] + (size == .large ? [(date, "protein")] : [])
+                for (selection, scenario) in cases {
+                    let title = "\(width)x\(height)-\(label)-\(scenario)"
+                    let sort: FoodLogSort = scenario == "protein" ? .protein : .newest
+                    defaults.set(sort.rawValue, forKey: "foodLogSort")
                     let theme: AinsiTheme = width == 430 || size == .accessibility5 ? .emerald : .graphite
                     let palette = theme.palette
                     let content = DiaryScreen(date: .constant(selection), today: date,
                                               onEdit: { _ in }, onRepeat: { _ in }, onCopy: { _ in })
+                        .defaultAppStorage(defaults)
                         .environmentObject(diary).environment(\.locale, journalLocale)
                         .environment(\.horizontalSizeClass, width > 700 ? .regular : .compact)
                         .environment(\.ainsiTheme, palette)
@@ -719,7 +727,7 @@ extension ReviewSnapshotTests {
                     // Each 44-point week button is inside the 16-point page margin.
                     XCTAssertEqual(frame.minX, 60, accuracy: 1, title)
                     XCTAssertEqual(CGFloat(width) - frame.maxX, 60, accuracy: 1, title)
-                    XCTAssertEqual(frame.minY, 12, accuracy: 1, title)
+                    XCTAssertEqual(frame.minY, MainTabLayout.dashboardTop, accuracy: 1, title)
                     let format = UIGraphicsImageRendererFormat()
                     format.scale = 1
                     let shot = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in

@@ -749,6 +749,47 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["diary.food"].exists)
     }
 
+    func testDiarySortsByTimeAndNutrients() {
+        continueAfterFailure = false
+        let app = layoutApp(["testDashboard"])
+        let sort = app.buttons["diary.sort"]
+        let rows = app.buttons.matching(identifier: "diary.food")
+
+        func checkRow(_ index: Int, _ name: String, _ amount: String, line: UInt = #line) {
+            let row = rows.element(boundBy: index)
+            let match = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", name, amount)
+            let settled = XCTNSPredicateExpectation(predicate: match, object: row)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 4), .completed, row.label, line: line)
+        }
+
+        func choose(_ option: String) {
+            tap(sort)
+            tap(app.buttons[option])
+        }
+
+        XCTAssertTrue(sort.waitForExistence(timeout: 6))
+        checkRow(0, "Oat latte", "124 kcal")
+        choose("Oldest first")
+        checkRow(0, "Avocado toast", "348 kcal")
+        choose("Calories")
+        checkRow(0, "Chicken poke", "563 kcal")
+        checkRow(1, "Avocado toast", "348 kcal")
+        tap(sort)
+        snapshot(app, "Food log sorting menu")
+        tap(app.buttons["Protein"])
+        checkRow(0, "Chicken poke", "48 g protein")
+        checkRow(1, "Greek yogurt", "22 g protein")
+        XCTAssertTrue(rows.firstMatch.label.contains("563 kcal"))
+        XCTAssertTrue(rows.firstMatch.label.contains("420 g"))
+        snapshot(app, "Food log sorted by protein")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(sort.waitForExistence(timeout: 6))
+        checkRow(1, "Greek yogurt", "22 g protein")
+        choose("Newest first")
+        checkRow(0, "Oat latte", "124 kcal")
+    }
+
     func testDiarySwipeDeletesOnlySelectedFood() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -758,8 +799,8 @@ final class AinsiUITests: XCTestCase {
         let rows = app.buttons.matching(identifier: "diary.food")
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(rows.count, 2)
-        let snack = rows.element(boundBy: 1)
-        XCTAssertTrue(snack.label.contains("Snack"))
+        let snack = rows.matching(NSPredicate(format: "label CONTAINS 'Snack'")).firstMatch
+        XCTAssertTrue(snack.isHittable)
         snack.swipeLeft()
         let delete = app.buttons["Delete"].firstMatch
         XCTAssertTrue(delete.waitForExistence(timeout: 3))
@@ -923,7 +964,7 @@ final class AinsiUITests: XCTestCase {
         title.swipeRight()
         XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertTrue(rows.firstMatch.label.contains("Wholegrain"))
-        let lastWater = water.matching(NSPredicate(format: "label CONTAINS '330 mL'")).element(boundBy: 1)
+        let lastWater = water.matching(NSPredicate(format: "label CONTAINS '330 mL'")).firstMatch
         XCTAssertFalse(lastWater.isHittable)
         app.swipeUp()
         XCTAssertTrue(lastWater.isHittable)
@@ -968,14 +1009,14 @@ final class AinsiUITests: XCTestCase {
             XCTAssertTrue(firstFood.label.contains(firstName), firstFood.label, line: line)
         }
 
-        check(today, firstName: "Поке")
+        check(today, firstName: "Banana")
         for (source, distance) in [(strip, dayWidth), (header, app.frame.width * 0.55)] {
             let start = source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             let end = start.withOffset(CGVector(dx: distance, dy: 0))
             start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.55)
             check(yesterday, firstName: "Wholegrain")
             today.tap()
-            check(today, firstName: "Поке")
+            check(today, firstName: "Banana")
         }
 
         // Long jumps use lightweight placeholders while moving. A settled
@@ -985,7 +1026,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(dayButton(-7, in: app).wait(for: \.isSelected, toEqual: true, timeout: 3))
         XCTAssertFalse(firstFood.exists)
         app.buttons["date.week.next"].tap()
-        check(today, firstName: "Поке")
+        check(today, firstName: "Banana")
         XCTAssertEqual(app.staticTexts["diary.count"].label, "6 entries")
     }
 
@@ -4665,9 +4706,9 @@ extension AinsiUITests {
         let rows = app.buttons.matching(identifier: "diary.food")
         let russian = rows.matching(NSPredicate(format: "label CONTAINS 'соусом из кунжута'")).firstMatch
         let english = rows.matching(NSPredicate(format: "label CONTAINS 'coriander dressing'")).firstMatch
-        XCTAssertTrue(russian.waitForExistence(timeout: 5))
-        tap(app.buttons["overview.toggle"])
         XCTAssertTrue(english.waitForExistence(timeout: 5))
+        tap(app.buttons["overview.toggle"])
+        XCTAssertTrue(russian.waitForExistence(timeout: 5))
         XCTAssertEqual(rows.count, 5)
         XCTAssertLessThanOrEqual(russian.frame.height, 100)
         XCTAssertLessThanOrEqual(english.frame.height, 100)
@@ -4676,8 +4717,8 @@ extension AinsiUITests {
         XCTAssertTrue(glass.exists)
         let yogurt = rows.matching(NSPredicate(format: "label CONTAINS 'Greek yogurt'")).firstMatch
         let banana = rows.matching(NSPredicate(format: "label CONTAINS 'Banana'")).firstMatch
-        XCTAssertLessThan(yogurt.frame.midY, glass.frame.midY)
-        XCTAssertLessThan(glass.frame.midY, banana.frame.midY)
+        XCTAssertLessThan(banana.frame.midY, glass.frame.midY)
+        XCTAssertLessThan(glass.frame.midY, yogurt.frame.midY)
         snapshot(app, "Diary-long")
         tap(russian)
         let name = app.textFields["food.name"]
