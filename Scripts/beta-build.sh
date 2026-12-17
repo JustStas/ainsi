@@ -71,20 +71,32 @@ out = Path(sys.argv[1])
 build, version, team = sys.argv[2:]
 app = out / "Release.xcarchive/Products/Applications/Ainsi.app"
 widget, = (app / "PlugIns").glob("*.appex")
-for bundle, identifier in [(app, "local.ration.Ritm"), (widget, "local.ration.Ritm.AnalysisWidget")]:
+watch, = (app / "Watch").glob("*.app")
+complications, = (watch / "PlugIns").glob("*.appex")
+watch_id = "local.ration.Ritm.watchkitapp"
+for bundle, identifier in [(app, "local.ration.Ritm"), (widget, "local.ration.Ritm.AnalysisWidget"),
+                           (watch, watch_id), (complications, watch_id + ".widgets")]:
     info = plistlib.loads((bundle / "Info.plist").read_bytes())
     identity = info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"]
     if identity != (identifier, version, build):
         sys.exit(f"Unexpected identity or version in {bundle.name}")
     if bundle == app and info.get("ITSAppUsesNonExemptEncryption") is not False:
         sys.exit("Review the app's export compliance declaration before distributing.")
+    if bundle == watch and info.get("WKCompanionAppBundleIdentifier") != "local.ration.Ritm":
+        sys.exit("Unexpected companion for the watch app")
     subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
     signed = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", bundle], stderr=subprocess.DEVNULL)
     profile = subprocess.check_output(["security", "cms", "-D", "-i", bundle / "embedded.mobileprovision"])
-    for rights in (plistlib.loads(signed), plistlib.loads(profile)["Entitlements"]):
-        if (rights["application-identifier"] != f"{team}.{identifier}" or
-                "group.local.ration.Ritm" not in rights["com.apple.security.application-groups"]):
-            sys.exit(f"Unexpected team, identifier or App Group in {bundle.name}")
+    for index, rights in enumerate((plistlib.loads(signed), plistlib.loads(profile)["Entitlements"])):
+        if rights["application-identifier"] != f"{team}.{identifier}":
+            sys.exit(f"Unexpected team or identifier in {bundle.name}")
+        if bundle in (watch, complications):
+            groups = rights.get("keychain-access-groups", [])
+            expected = f"{team}.{watch_id}.snapshot"
+            if expected not in groups and not (index == 1 and f"{team}.*" in groups):
+                sys.exit(f"Missing shared watch Keychain group in {bundle.name}")
+        elif "group.local.ration.Ritm" not in rights["com.apple.security.application-groups"]:
+            sys.exit(f"Missing App Group in {bundle.name}")
         if bundle == app and (not rights["com.apple.developer.healthkit"] or
                 "iCloud.local.ration.Ritm" not in rights["com.apple.developer.icloud-container-identifiers"] or
                 rights["com.apple.developer.icloud-services"] not in (["CloudKit"], "*")):
@@ -94,5 +106,5 @@ for bundle, identifier in [(app, "local.ration.Ritm"), (widget, "local.ration.Ri
     "method": "app-store-connect", "destination": "upload", "teamID": team,
     "signingStyle": "automatic", "manageAppVersionAndBuildNumber": False, "uploadSymbols": True,
 }))
-print("Verified app and widget versions, signatures and capabilities.")
+print("Verified iPhone and watch apps, widget versions, signatures and capabilities.")
 PY

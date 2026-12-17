@@ -280,6 +280,7 @@ enum FoodLogSort: String, CaseIterable {
         snapshot.themeMode = theme.mode.rawValue
         snapshot.themeIcon = theme.icon.rawValue
         AinsiWidgetStore.publish(snapshot)
+        PhoneWatchSession.shared.publish(snapshot)
     })
 
     struct State: Codable, Equatable {

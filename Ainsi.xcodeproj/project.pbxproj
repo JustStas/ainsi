@@ -112,6 +112,25 @@
 		8FD302B9B586F96D52566164 /* HomeWidgetActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E007DD838EDA94CAC4B597EC /* HomeWidgetActions.swift */; };
 		CE675D3952E5473384C0385F /* HomeWidgetActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E007DD838EDA94CAC4B597EC /* HomeWidgetActions.swift */; };
 		ADE42A96DE863BC7EFFADE81 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882991AD81A040CB9C1DC55B /* Theme.swift */; };
+		32149FA9E749F12BC373B6C8 /* WatchWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79EC34C988C88F09430FC88F /* WatchWidgets.swift */; };
+		47AD03AF9500AA032179ED0D /* WatchComplicationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C6FBF405860E80903CE8B06 /* WatchComplicationView.swift */; };
+		4C587759657CBD90528A032C /* WatchComplicationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C6FBF405860E80903CE8B06 /* WatchComplicationView.swift */; };
+		4F5539BE150BB23F670C3A06 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882991AD81A040CB9C1DC55B /* Theme.swift */; };
+		53D09810C64C526B3C23A063 /* WatchSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78A25B6F6F2B41DDA8B03258 /* WatchSnapshot.swift */; };
+		5A98677CF84716F92AF0B8B1 /* WatchSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78A25B6F6F2B41DDA8B03258 /* WatchSnapshot.swift */; };
+		64EDEC6A3F99D61B737E9A6B /* WatchLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13D40ADC09410122DEAEA4C4 /* WatchLayoutTests.swift */; };
+		82591A5A39B0D1F698BFE9F2 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882991AD81A040CB9C1DC55B /* Theme.swift */; };
+		848C2EC41C3B54F14C815AFF /* PhoneWatchSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 095B654401AB5B455FAD7C79 /* PhoneWatchSession.swift */; };
+		8A51E3B55037A6C30641D36E /* WatchReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56297BF225F48A3BFB9012C4 /* WatchReceiver.swift */; };
+		90E7FAE94FD35C82F64865BF /* AinsiWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = FC65A4EBCA210A700881736F /* AinsiWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		950797EDB9CFE15DB993A0D7 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4CAB7EC01A6CB044B3821A05 /* AppIcon.icon */; };
+		B0C407BB0CCA1B1F53927210 /* AinsiDaySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F1 /* AinsiDaySnapshot.swift */; };
+		B4F4E760650B622A1E67850B /* WatchSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0074178CCC7AA5D2848E314 /* WatchSnapshotTests.swift */; };
+		B61266373F62771D02CC4500 /* AinsiDaySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEADAAA510DE89B72375B1F1 /* AinsiDaySnapshot.swift */; };
+		D3F95DEBEFEEFDD6EFD15D73 /* WatchComplicationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C6FBF405860E80903CE8B06 /* WatchComplicationView.swift */; };
+		DC0D03FA76ED4DB27212D623 /* AinsiWatchWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = E425924D61AB3CB5305E55EC /* AinsiWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E610464C742A3D18A098F41D /* WatchSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78A25B6F6F2B41DDA8B03258 /* WatchSnapshot.swift */; };
+		FFF5EDB74742164AAA445435 /* AinsiWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F354ED3C1A775CA2951E0381 /* AinsiWatchApp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -136,6 +155,20 @@
 			remoteGlobalIDString = 6FC7D51EBE31E0BE43C9A8A9;
 			remoteInfo = Ainsi;
 		};
+		4DE92C67AC0EAC6987C2D2ED /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3D24AC61FCB9DC071DB88A5B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E73AE69F5F01804E77E6B654;
+			remoteInfo = AinsiWatch;
+		};
+		E225C2349852FEF592FBA416 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3D24AC61FCB9DC071DB88A5B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 578F5B9F6B82C95E716C5E43;
+			remoteInfo = AinsiWatchWidgets;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -146,6 +179,28 @@
 			dstSubfolderSpec = 13;
 			files = (
 				FE91EBFC29DDC655ED963A7C /* AnalysisWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		221A551EBE2DB4029C2DB4C9 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				90E7FAE94FD35C82F64865BF /* AinsiWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		86B47E6B21832CA5A05C5E41 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				DC0D03FA76ED4DB27212D623 /* AinsiWatchWidgets.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -253,6 +308,17 @@
 		FF05412F76C31300EB0B7D5C /* HomeWidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWidgetTests.swift; sourceTree = "<group>"; };
 		5A60CFC9C17CA90D408EC604 /* HomeWidgetContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWidgetContent.swift; sourceTree = "<group>"; };
 		E007DD838EDA94CAC4B597EC /* HomeWidgetActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWidgetActions.swift; sourceTree = "<group>"; };
+		095B654401AB5B455FAD7C79 /* PhoneWatchSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhoneWatchSession.swift; sourceTree = "<group>"; };
+		13D40ADC09410122DEAEA4C4 /* WatchLayoutTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchLayoutTests.swift; sourceTree = "<group>"; };
+		56297BF225F48A3BFB9012C4 /* WatchReceiver.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchReceiver.swift; sourceTree = "<group>"; };
+		78A25B6F6F2B41DDA8B03258 /* WatchSnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchSnapshot.swift; sourceTree = "<group>"; };
+		79EC34C988C88F09430FC88F /* WatchWidgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchWidgets.swift; sourceTree = "<group>"; };
+		7C6FBF405860E80903CE8B06 /* WatchComplicationView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchComplicationView.swift; sourceTree = "<group>"; };
+		E0074178CCC7AA5D2848E314 /* WatchSnapshotTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WatchSnapshotTests.swift; sourceTree = "<group>"; };
+		E425924D61AB3CB5305E55EC /* AinsiWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AinsiWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F354ED3C1A775CA2951E0381 /* AinsiWatchApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AinsiWatchApp.swift; sourceTree = "<group>"; };
+		FC65A4EBCA210A700881736F /* AinsiWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AinsiWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F34F3D23372E87E344953101 /* Watch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Watch.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -288,6 +354,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		2DF692A16FE9CA64D702F723 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A754B3A94254CC4BD9EB163 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -320,6 +400,8 @@
 				6D9AEFC14F484B6A4D3EA470 /* WeightRangeTests.swift */,
 				C22A23E6CE612C71792ECB39 /* RecentFoodsTests.swift */,
 				ED5164A88CCC8372D6C81F9B /* CaptureDraftTests.swift */,
+				13D40ADC09410122DEAEA4C4 /* WatchLayoutTests.swift */,
+				E0074178CCC7AA5D2848E314 /* WatchSnapshotTests.swift */,
 			);
 			name = Tests;
 			path = Tests;
@@ -332,6 +414,8 @@
 				67FA5ACD0A4A6D6F1E8C6A08 /* AinsiTests.xctest */,
 				DA44FB92B32CE3ECD5E01E11 /* AinsiUITests.xctest */,
 				149051F35B21034D991EEFEA /* AnalysisWidget.appex */,
+				FC65A4EBCA210A700881736F /* AinsiWatch.app */,
+				E425924D61AB3CB5305E55EC /* AinsiWatchWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -354,6 +438,7 @@
 				1512404CD757282268F42008 /* Tests */,
 				57A6115D1EA94201E75CBC4F /* UITests */,
 				F504F8DC1D6A5EC78646EF01 /* AnalysisWidget */,
+				2218807986034843990A2A61 /* Watch */,
 			);
 			sourceTree = "<group>";
 		};
@@ -457,6 +542,21 @@
 			path = AnalysisWidget;
 			sourceTree = "<group>";
 		};
+		2218807986034843990A2A61 /* Watch */ = {
+			isa = PBXGroup;
+			children = (
+				095B654401AB5B455FAD7C79 /* PhoneWatchSession.swift */,
+				78A25B6F6F2B41DDA8B03258 /* WatchSnapshot.swift */,
+				56297BF225F48A3BFB9012C4 /* WatchReceiver.swift */,
+				F34F3D23372E87E344953101 /* Watch.entitlements */,
+				7C6FBF405860E80903CE8B06 /* WatchComplicationView.swift */,
+				F354ED3C1A775CA2951E0381 /* AinsiWatchApp.swift */,
+				79EC34C988C88F09430FC88F /* WatchWidgets.swift */,
+			);
+			name = Watch;
+			path = Watch;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -521,15 +621,53 @@
 				5F4E75D358B6AF35772F314B /* Frameworks */,
 				9F9D7D15180DF668CC30D0DD /* Resources */,
 				88986F52053CDA2C1B586926 /* Embed App Extensions */,
+				221A551EBE2DB4029C2DB4C9 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				E56767DF632E81C6FD021EA1 /* PBXTargetDependency */,
+				7CB9C66E227377436B92B568 /* PBXTargetDependency */,
 			);
 			name = Ainsi;
 			productName = Ainsi;
 			productReference = A8A70C131517686CBDDA6FD9 /* Ainsi.app */;
+			productType = "com.apple.product-type.application";
+		};
+		578F5B9F6B82C95E716C5E43 /* AinsiWatchWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 95D46B60CE0C307A343D614F /* Build configuration list for PBXNativeTarget "AinsiWatchWidgets" */;
+			buildPhases = (
+				74B9EC801C2AD7CB3959567F /* Sources */,
+				5A754B3A94254CC4BD9EB163 /* Frameworks */,
+				CE833036DA4DD68ABFF2246C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AinsiWatchWidgets;
+			productName = AinsiWatchWidgets;
+			productReference = E425924D61AB3CB5305E55EC /* AinsiWatchWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E73AE69F5F01804E77E6B654 /* AinsiWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3C8754B81BCD231F8E1D691E /* Build configuration list for PBXNativeTarget "AinsiWatch" */;
+			buildPhases = (
+				81A7AEA11D4DF6C1DBDB5620 /* Sources */,
+				2DF692A16FE9CA64D702F723 /* Frameworks */,
+				4614856834BCF7215BB51C56 /* Resources */,
+				86B47E6B21832CA5A05C5E41 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FE5CE6F31D8E1D49737171A3 /* PBXTargetDependency */,
+			);
+			name = AinsiWatch;
+			productName = AinsiWatch;
+			productReference = FC65A4EBCA210A700881736F /* AinsiWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -560,6 +698,8 @@
 				60943E512B82BC15ACA74427 /* AinsiTests */,
 				393F7F10E1B1A22D90A9CDF5 /* AinsiUITests */,
 				562396232AC8BEAFD8FB1E6D /* AnalysisWidget */,
+				E73AE69F5F01804E77E6B654 /* AinsiWatch */,
+				578F5B9F6B82C95E716C5E43 /* AinsiWatchWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -597,6 +737,21 @@
 				7D69BBFACA574D0CBDFF2B12 /* IconGarden.icon in Resources */,
 				ECE17D797B7D4DD4AEE7F58A /* IconCoast.icon in Resources */,
 				2EF7D25DF2E54077AE4591BE /* IconBloom.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4614856834BCF7215BB51C56 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				950797EDB9CFE15DB993A0D7 /* AppIcon.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CE833036DA4DD68ABFF2246C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -674,6 +829,8 @@
 				CC00B886DB5E46103ABEFA12 /* AinsiWidgetContent.swift in Sources */,
 				CC00B886DB5E46103ABEFA11 /* AinsiDaySnapshot.swift in Sources */,
 				5E673BCEF6EE230E0EAF8159 /* AnalysisLive.swift in Sources */,
+				E610464C742A3D18A098F41D /* WatchSnapshot.swift in Sources */,
+				848C2EC41C3B54F14C815AFF /* PhoneWatchSession.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -721,6 +878,34 @@
 				DDC31B390EBDDF86B7480BD3 /* WeightRangeTests.swift in Sources */,
 				FBCC078BE175D37AE49CD7CD /* RecentFoodsTests.swift in Sources */,
 				83D66B04368D5881131A21F1 /* CaptureDraftTests.swift in Sources */,
+				47AD03AF9500AA032179ED0D /* WatchComplicationView.swift in Sources */,
+				64EDEC6A3F99D61B737E9A6B /* WatchLayoutTests.swift in Sources */,
+				B4F4E760650B622A1E67850B /* WatchSnapshotTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		74B9EC801C2AD7CB3959567F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B61266373F62771D02CC4500 /* AinsiDaySnapshot.swift in Sources */,
+				4F5539BE150BB23F670C3A06 /* Theme.swift in Sources */,
+				5A98677CF84716F92AF0B8B1 /* WatchSnapshot.swift in Sources */,
+				4C587759657CBD90528A032C /* WatchComplicationView.swift in Sources */,
+				32149FA9E749F12BC373B6C8 /* WatchWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		81A7AEA11D4DF6C1DBDB5620 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B0C407BB0CCA1B1F53927210 /* AinsiDaySnapshot.swift in Sources */,
+				82591A5A39B0D1F698BFE9F2 /* Theme.swift in Sources */,
+				53D09810C64C526B3C23A063 /* WatchSnapshot.swift in Sources */,
+				8A51E3B55037A6C30641D36E /* WatchReceiver.swift in Sources */,
+				D3F95DEBEFEEFDD6EFD15D73 /* WatchComplicationView.swift in Sources */,
+				FFF5EDB74742164AAA445435 /* AinsiWatchApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -744,6 +929,18 @@
 			name = AnalysisWidget;
 			target = 562396232AC8BEAFD8FB1E6D /* AnalysisWidget */;
 			targetProxy = 356E0AA0199767BD93385E4B /* PBXContainerItemProxy */;
+		};
+		7CB9C66E227377436B92B568 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = AinsiWatch;
+			target = E73AE69F5F01804E77E6B654 /* AinsiWatch */;
+			targetProxy = 4DE92C67AC0EAC6987C2D2ED /* PBXContainerItemProxy */;
+		};
+		FE5CE6F31D8E1D49737171A3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = AinsiWatchWidgets;
+			target = 578F5B9F6B82C95E716C5E43 /* AinsiWatchWidgets */;
+			targetProxy = E225C2349852FEF592FBA416 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1051,6 +1248,96 @@
 			};
 			name = Release;
 		};
+		150537F974385DFB5AC1F361 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Watch/Watch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 82;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AnalysisWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Ainsi;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ration.Ritm.watchkitapp.widgets;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		171D6F4850DEC40B10B21DBD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Watch/Watch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 82;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Ainsi;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = local.ration.Ritm;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ration.Ritm.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		B9BB462259DA7348A17DBFA3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Watch/Watch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 82;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AnalysisWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Ainsi;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ration.Ritm.watchkitapp.widgets;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		EBA8EA5201461160000188E1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Watch/Watch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 82;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Ainsi;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = local.ration.Ritm;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.ration.Ritm.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1095,6 +1382,24 @@
 			buildConfigurations = (
 				C506D58E430E9179283D43E8 /* Release */,
 				00802C4404BAE098ED6BDA16 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		3C8754B81BCD231F8E1D691E /* Build configuration list for PBXNativeTarget "AinsiWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EBA8EA5201461160000188E1 /* Release */,
+				171D6F4850DEC40B10B21DBD /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		95D46B60CE0C307A343D614F /* Build configuration list for PBXNativeTarget "AinsiWatchWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B9BB462259DA7348A17DBFA3 /* Release */,
+				150537F974385DFB5AC1F361 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -202,13 +202,3 @@ struct WidgetWaterInbox {
         return result
     }
 }
-
-extension AinsiDaySnapshot {
-    static func example(on date: Date) -> Self {
-        Self(day: key(date), kcal: 1560, target: 2200, protein: 98, fat: 56, carbs: 166,
-             fiber: 19, proteinGoal: 140, fatGoal: 72, carbsGoal: 248, fiberGoal: 30,
-             water: 1000, fluids: 1400, fluidGoal: 2000,
-             weight: WidgetWeight(average: 74.2, count: 6, averages: [74.8, 74.6, 74.61, 74.4, 74.45, 74.1, 74.2],
-                                  lower: 73.8, upper: 74.6, status: "Within range"))
-    }
-}

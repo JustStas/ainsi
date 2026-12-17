@@ -39,7 +39,7 @@ class BetaRelease
       raise 'Unknown release command.' unless %w[beta beta-dry-run].include?(action)
 
       commit = git('rev-parse', '--verify', 'HEAD')
-      dirty = git('status', '--porcelain', '--', 'App', 'AnalysisWidget', 'Ainsi.xcodeproj', 'Tests')
+      dirty = git('status', '--porcelain', '--', 'App', 'AnalysisWidget', 'Watch', 'Ainsi.xcodeproj', 'Tests')
       raise 'Commit app, widget, project and test changes first. The release uses git HEAD.' unless dirty.empty?
 
       if action == 'beta' && previous && previous.fetch('commit') == commit

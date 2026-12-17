@@ -1,12 +1,14 @@
 # Ainsi Privacy Policy
 
-**16 December 2026** · [Contact Stanislav Nosulenko](mailto:ainsi-support@shtab.uk), the independent developer of Ainsi in the United Kingdom.
+**17 December 2026** · [Contact Stanislav Nosulenko](mailto:ainsi-support@shtab.uk), the independent developer of Ainsi in the United Kingdom.
 
 You can log food, water and weight without signing in. I don’t run a server that receives your diary, photos or ChatGPT requests. I can’t open your private iCloud or Apple Health records. Ainsi has no ads or tracking tools.
 
 ## Where is my diary?
 
 **On your iPhone.** Ainsi uses your entries and goals to show daily totals, trends and weekly reviews. Widgets use a local copy of recent figures such as calories and average weight. Draft photos stay on this device until you log or discard the draft. If you use AI analysis, a copy of the selected images goes to OpenAI.
+
+**On your paired Apple Watch.** If you install Ainsi on your watch, your iPhone sends it a summary of today’s nutrition, fluids, goals and recent weight averages. These can include figures from Apple Health. The watch app and its widgets share the latest summary in the watch’s local Keychain. This transfer excludes meal names, photos and account details. Numbers may be visible on your watch face.
 
 **In iCloud.** When available, [iCloud](https://www.apple.com/legal/privacy/data/en/apple-account/) automatically syncs meals, drinks, manually entered weights, goals, reviews, day labels, favourites, saved products, draft text, analysis results and your preferred country to your private CloudKit database. Weekly reviews can include dated weight readings and nutrition summaries derived from Apple Health. Ainsi leaves photos and sign-in credentials out of this sync.
 

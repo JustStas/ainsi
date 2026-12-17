@@ -65,13 +65,25 @@ Touch and hold **Today** or **Three dots** and choose **Edit Widget**. Set **But
 
 Widget actions use today even when the diary is displaying another day. A glass logged by the widget extension is counted immediately in Fluids and transferred to the diary when you next open Ainsi. You can edit or delete it like any other water entry. The Lock Screen still offers **Daily calories** and **Daily macros**.
 
+## Apple Watch
+
+Install **Ainsi** from **Watch → My Watch** on your paired iPhone (watchOS 10 or later). Open Ainsi on the iPhone and watch. The watch shows a read-only summary of today's nutrition, fluids and seven-day average weight. The update time appears below the cards.
+
+Touch and hold a watch face, tap **Edit**, swipe to **Complications** and choose **Ainsi** in a supported space. Turn the Digital Crown to open the Smart Stack, then touch and hold to add a widget. The available choices depend on the space and the face.
+
+- For a wide space, choose **Today**, **Three dots**, **Daily macros**, **Fluids and water**, **Weight trend** or **Left today**.
+- For a circle, choose **Calories**, **Protein**, **Fluids**, **Calorie goal**, **Average weight** or **Macro rings**. Calories and Fluids also fit corners. Calories supports an inline space.
+- The rings show progress towards each goal. In **Three dots** and **Macro rings**, protein is on top, carbs on the left and fat on the right. The calorie ring fills as you eat. The number shows what is left or how much you went over. Without a goal or with incomplete totals it shows the intake instead.
+
+The phone sends a new summary when the diary changes. watchOS schedules delivery and screen updates, so changes may take time to appear. At midnight the watch hides the previous day’s numbers until the next summary arrives. Open Ainsi on both devices to refresh the data.
+
 ## Getting started
 
 1. Open `Ainsi.xcodeproj` in Xcode.
 2. Select the **Ainsi** scheme and an iPhone simulator, then press **⌘R**.
 3. On the **Choose your theme** screen, pick a theme or keep the default, then tap **Continue**. On the next screen, you can connect ChatGPT and Apple Health or tap **Open diary** to get started. Manual logging works without an account, an API key, or a separate server.
 
-To run Ainsi on your own iPhone, select your development team under **Signing & Capabilities** and set unique bundle identifiers for the app and widget. Configure a shared App Group for both targets and update its identifier in [AinsiDaySnapshot.swift](App/AinsiDaySnapshot.swift). To enable iCloud sync, configure your own CloudKit container and set its identifier in [CloudTransport.swift](App/CloudTransport.swift).
+To run Ainsi on your own iPhone, select your development team under **Signing & Capabilities** and set unique bundle identifiers for the app and widget. Configure a shared App Group for both targets and update its identifier in [AinsiDaySnapshot.swift](App/AinsiDaySnapshot.swift). For the two watch targets, set the same signing team, use bundle identifiers prefixed with your iPhone app identifier, and update the companion identifier and the shared [watch keychain group](Watch/Watch.entitlements). To enable iCloud sync, configure your own CloudKit container and set its identifier in [CloudTransport.swift](App/CloudTransport.swift).
 
 ## Data and integrations
 

@@ -312,6 +312,7 @@ struct QuantityEditingArea: UIViewRepresentable {
 
 @main struct Ainsi: App {
     init() {
+        if !Self.isTestRun { PhoneWatchSession.shared.start() }
         _ = AnalysisBackground.shared
         AnalysisLive.cleanup()
     }
