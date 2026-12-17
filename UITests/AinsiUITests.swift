@@ -3351,22 +3351,22 @@ final class AinsiUITests: XCTestCase {
         let draft = app.buttons["diary.draft"]
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         XCTAssertTrue(draft.label.contains("Photo draft"), draft.label)
+        func deleteBySwipe() {
+            reveal(draft, in: app)
+            XCTAssertFalse(app.buttons["diary.deleteDraft"].exists)
+            draft.swipeLeft()
+            tap(app.buttons["Delete"].firstMatch)
+            XCTAssertTrue(draft.waitForNonExistence(timeout: 4))
+        }
         snapshot(app, "Delete photo draft")
-        tap(app.buttons["diary.deleteDraft"])
-        XCTAssertTrue(draft.waitForNonExistence(timeout: 4))
+        deleteBySwipe()
         tap(app.buttons["diary.undo"])
 
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
         tap(draft)
         XCTAssertEqual(try previewImage(), original)
         tab("Today", in: app)
-        reveal(draft, in: app)
-        draft.swipeLeft()
-        let swipeDelete = app.buttons.matching(NSPredicate(
-            format: "label == 'Delete' AND identifier != 'diary.deleteDraft'"
-        )).firstMatch
-        tap(swipeDelete)
-        XCTAssertTrue(draft.waitForNonExistence(timeout: 4))
+        deleteBySwipe()
 
         tab("Add", in: app)
         XCTAssertTrue(app.textViews["scan.note"].waitForExistence(timeout: 5))

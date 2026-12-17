@@ -1764,37 +1764,20 @@ private struct DiaryDraftRow: View {
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
-    let open: () -> Void
-    let delete: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            Button(action: open) {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Draft").font(.caption.bold()).foregroundStyle(theme.muted)
-                        Text(verbatim: title).font(.headline).foregroundStyle(theme.ink)
-                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 2).truncationMode(.tail)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
-                }
-                .padding(.leading, 16).padding(.vertical, 10)
-                .padding(.trailing, 6).contentShape(Rectangle())
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Draft").font(.caption.bold()).foregroundStyle(theme.muted)
+                Text(verbatim: title).font(.headline).foregroundStyle(theme.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 2).truncationMode(.tail)
             }
-            .accessibilityLabel("Draft, " + title)
-            .accessibilityIdentifier("diary.draft")
-            Divider().frame(height: 22)
-            Button(action: delete) {
-                Image(systemName: "trash").font(.body).foregroundStyle(theme.muted)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Delete draft, " + title)
-            .accessibilityIdentifier("diary.deleteDraft")
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
+                .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .padding(.trailing, 6)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .frame(minHeight: 44)
         .background(Theme.panelShape.fill(theme.panel))
         .overlay {
@@ -2101,11 +2084,12 @@ struct DiaryScreen: View {
             if !unfinished.isEmpty {
                 Section {
                     ForEach(unfinished) { draft in
-                        DiaryDraftRow(title: draft.title, open: {
-                            if !suppressRowTap { onOpenDraft(draft.store) }
-                        }, delete: {
-                            if !suppressRowTap { store.deleteDraft(draft.store) }
-                        })
+                        Button { if !suppressRowTap { onOpenDraft(draft.store) } } label: {
+                            DiaryDraftRow(title: draft.title)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Draft, " + draft.title)
+                        .accessibilityIdentifier("diary.draft")
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             // The disk change drives removal. UIKit's automatic destructive
                             // swipe can otherwise delete the last row a second time.
