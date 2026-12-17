@@ -960,10 +960,17 @@ extension ThemeCatalogTests {
     }
 
     func testSelectedPortionsAtPhoneWidths() throws {
+        let wraps = Food(name: "Mortadella and cheddar wraps", kcal: 1288, protein: 57.5, fat: 78, carbs: 89, fiber: 8,
+                         sourceType: "estimate", servingCount: 2, gramsPerServing: 205,
+                         portionWeightEstimated: true, icon: "burrito",
+                         countUnit: FoodCountUnit(singular: "wrap", plural: "wraps"))
         let sandwich = Food(name: "Chicken sandwich", kcal: 420, protein: 28, fat: 16, carbs: 41, fiber: 4,
                             sourceType: "estimate", servingCount: 1, gramsPerServing: 180,
                             portionWeightEstimated: true, icon: "sandwich",
                             countUnit: FoodCountUnit(singular: "sandwich", plural: "sandwiches"))
+        let avocado = Food(name: "Chicken and avocado sandwich", kcal: 495, protein: 32, fat: 19, carbs: 49, fiber: 6,
+                           sourceType: "estimate", servingCount: 1, gramsPerServing: 220,
+                           portionWeightEstimated: true, icon: "sandwich", countUnit: sandwich.countUnit)
         var half = sandwich
         half.multiplier = 0.5
         let cookies = Food(name: "Chocolate chip cookies", kcal: 360, protein: 5, fat: 16, carbs: 49, fiber: 3,
@@ -974,7 +981,9 @@ extension ThemeCatalogTests {
         long.name = "Wholegrain chicken and avocado sandwich with grilled peppers and red onion"
         let incomplete = Food(name: "Iced tea", kcal: 0, protein: 0, millilitresPerServing: 300)
 
+        XCTAssertTrue(summary(wraps).accessibilitySummary.contains("2 wraps · ≈410 g, 1,288 kcal"))
         XCTAssertTrue(summary(sandwich).accessibilitySummary.contains("1 sandwich · ≈180 g, 420 kcal"))
+        XCTAssertTrue(summary(avocado).accessibilitySummary.contains("1 sandwich · ≈220 g, 495 kcal"))
         XCTAssertTrue(summary(half).accessibilitySummary.contains("½ sandwich · ≈90 g, 210 kcal"))
         XCTAssertTrue(summary(half).accessibilitySummary.contains("Protein 14 g, Fat 8 g, Carbs 20.5 g, Fibre 2 g"))
         XCTAssertTrue(summary(cookies).accessibilitySummary.contains("5 cookies · ≈75 g, 360 kcal"))
@@ -992,12 +1001,15 @@ extension ThemeCatalogTests {
             }
 
             // Card widths exclude the 16 pt margins and, on Duo, the side rail.
-            for width in [CGFloat(338), 343, 370, 408] {
-                for food in [sandwich, half, cookies, long, incomplete] {
+            for width in [CGFloat(338), 343, 344, 370, 408] {
+                for food in [wraps, sandwich, half, avocado, cookies, long, incomplete] {
                     let size = try render(summary(food), width: width).size
                     let context = "\(food.name), \(scheme), \(width)"
                     XCTAssertEqual(size.width, width, accuracy: 1, context)
-                    if food.name == sandwich.name {
+                    if food == avocado {
+                        // On narrower cards the weight moves below the count to preserve the full title.
+                        XCTAssertEqual(size.height, width <= 344 ? 162 : 148, accuracy: 2, context)
+                    } else if food == wraps || food == sandwich || food == half {
                         XCTAssertEqual(size.height, 148, accuracy: 2, context)
                     } else {
                         XCTAssertLessThanOrEqual(size.height, 174, context)
@@ -1006,14 +1018,18 @@ extension ThemeCatalogTests {
             }
 
             let preview = VStack(spacing: 14) {
+                summary(wraps).background(palette.panel, in: Theme.panelShape)
                 summary(sandwich).background(palette.panel, in: Theme.panelShape)
+                summary(avocado).background(palette.panel, in: Theme.panelShape)
                 summary(half).background(palette.panel, in: Theme.panelShape)
                 summary(cookies).background(palette.panel, in: Theme.panelShape)
             }.padding(16).background(palette.bg)
-            let attachment = XCTAttachment(image: try render(preview, width: 402))
-            attachment.name = "compact-food-\(scheme == .dark ? "dark" : "light")"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+            for width in [338, 344, 370, 408] {
+                let attachment = XCTAttachment(image: try render(preview, width: CGFloat(width + 32)))
+                attachment.name = "compact-food-\(scheme == .dark ? "dark" : "light")-\(width)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
         }
     }
 }
