@@ -877,3 +877,155 @@ extension PortionTests {
         XCTAssertEqual(draft.food?.publishedQuality?["fluidsMl"], 400)
     }
 }
+
+final class CompactPortionTests: XCTestCase {
+    private let sandwich = FoodCountUnit(singular: "sandwich", plural: "sandwiches")
+    private let cookie = FoodCountUnit(singular: "cookie", plural: "cookies")
+
+    func testCountAndWeightEditOneSelectionAndPreserveReferenceMass() throws {
+        let item = Food(name: "Chicken sandwich", kcal: 420, protein: 28, fat: 16, carbs: 41, fiber: 4,
+                        servingCount: 1, gramsPerServing: 180, portionWeightEstimated: true, countUnit: sandwich)
+        var draft = FoodDraft(item)
+        XCTAssertEqual(item.compactPortion, "1 sandwich · ≈180 g")
+        XCTAssertEqual(draft.compactHalfLabel, "½ sandwich")
+        XCTAssertEqual(sandwich.display(1.001), "1 sandwich")
+        draft.selectCompactFraction(0.5)
+        XCTAssertEqual(draft.compactCount, "0.5")
+        XCTAssertEqual(draft.compactWeight, "90")
+        XCTAssertEqual(draft.food?.compactPortion, "½ sandwich · ≈90 g")
+        XCTAssertEqual(draft.portionNutritionText(for: .kcal, editing: false), "210")
+        XCTAssertEqual(draft.portionNutritionText(for: .carbs, editing: false), "21")
+        XCTAssertEqual(draft.portionNutritionText(for: .carbs, editing: false, roundMacros: false), "20.5")
+        XCTAssertEqual(draft.portionNutritionText(for: .fiber, editing: false), "2")
+        draft.compactWeight = ""
+        XCTAssertNil(draft.food)
+        XCTAssertEqual(draft.compactCount, "")
+        draft.compactWeight = "45"
+        XCTAssertEqual(draft.compactCount, "0.25")
+        XCTAssertEqual(draft.food?.compactPortion, "¼ sandwich · ≈45 g")
+        draft.compactCount = "1,"
+        XCTAssertEqual(draft.compactCount, "1,")
+        draft.compactCount = "1,5"
+        XCTAssertEqual(draft.compactWeight, "270")
+        XCTAssertEqual(draft.compactCountUnit, "sandwiches")
+        let saved = try XCTUnwrap(draft.food)
+        XCTAssertEqual(saved.compactPortion, "1½ sandwiches · ≈270 g")
+        XCTAssertEqual(saved.gramsPerServing, 180)
+        XCTAssertEqual([saved].total(\.protein).value, 42)
+        draft.selectCompactFraction(1)
+        XCTAssertEqual(draft.food, item)
+    }
+
+    func testLooseAndPackedItemsScaleOnlyOnceAndSurviveSharing() throws {
+        let loose = Food(name: "Chocolate chip cookies", kcal: 360, servingCount: 5, gramsPerServing: 15,
+                         portionWeightEstimated: true, countUnit: cookie)
+        let packed = Food(name: "Chocolate chip cookies", kcal: 360, servingCount: 1, gramsPerServing: 75,
+                          portionWeightEstimated: true, piecesPerServing: 5, countUnit: cookie)
+        for item in [loose, packed] {
+            var draft = FoodDraft(item)
+            XCTAssertEqual(draft.compactCountBasis, item.piecesPerServing == nil ? .serving : .piece)
+            XCTAssertEqual(item.compactPortion, "5 cookies · ≈75 g")
+            XCTAssertEqual(item.portionDisplay, "5 cookies")
+            XCTAssertTrue(draft.selectUnit(.grams))
+            XCTAssertEqual(draft.food?.portionDisplay, "75 g")
+            XCTAssertEqual(draft.compactHalfLabel, "Half amount")
+            draft.selectCompactFraction(0.5)
+            XCTAssertEqual(draft.compactCount, "2.5")
+            XCTAssertEqual(draft.compactWeight, "37.5")
+            draft.compactCount = "1"
+            XCTAssertEqual(draft.compactCountUnit, "cookie")
+            let saved = try XCTUnwrap(draft.food)
+            let received = try SharedFood.decode(SharedFood.data(for: saved))
+            XCTAssertEqual(received.compactPortion, "1 cookie · ≈15 g")
+            XCTAssertEqual(received.portionDisplay, "1 cookie")
+            XCTAssertEqual([received].total(\.kcal).value, 72)
+            let restored = try JSONDecoder().decode(FoodDraft.self, from: JSONEncoder().encode(draft))
+            XCTAssertEqual(restored.food, saved)
+        }
+    }
+
+    func testOnlyKnownLegacyCountsOrMeasurementsAreShown() {
+        let old = Food(name: "Ham and cheese wrap", portion: "1 wrap", multiplier: 0.5,
+                       servingCount: 1, gramsPerServing: 280, portionWeightEstimated: true)
+        XCTAssertEqual(old.compactPortion, "½ wrap · ≈140 g")
+        for description in ["", "1 serving", "1 large", "1 of 2", "2 slices of bread", "1 g", "5 cookies"] {
+            let item = Food(name: "Rice", portion: description, servingCount: 1, gramsPerServing: 150)
+            XCTAssertNil(FoodDraft(item).compactCountBasis)
+            XCTAssertEqual(item.compactPortion, "150 g")
+        }
+        XCTAssertEqual(Food(name: "Tea", millilitresPerServing: 120).compactPortion, "120 mL")
+        XCTAssertEqual(Food(name: "Soup", portion: "1 serving").compactPortion, "Full amount")
+        XCTAssertEqual(Food(name: "Apple", servingCount: 1,
+                            countUnit: FoodCountUnit(singular: "apple", plural: "apples")).compactPortion, "1 apple")
+    }
+
+    func testCorrectionKeepsUnchangedUnitsAndCanReplaceAPackWithLoosePieces() throws {
+        let item = Food(name: "Pack", kcal: 360, servingCount: 1, gramsPerServing: 75,
+                        piecesPerServing: 5, countUnit: cookie)
+        let draft = FoodDraft(item)
+        let update = try XCTUnwrap(draft.correction("Oat cookies", summary: ""))
+        let revised = try XCTUnwrap(draft.corrected(with: Food(name: "Oat cookies", kcal: 350), request: update))
+        XCTAssertEqual(revised.food?.compactPortion, "5 cookies · 75 g")
+        let recount = try XCTUnwrap(draft.correction("Only two loose cookies", summary: ""))
+        let pair = Food(name: "Cookies", kcal: 144, servingCount: 2, gramsPerServing: 15, countUnit: cookie)
+        let corrected = try XCTUnwrap(draft.corrected(with: pair, request: recount, quantityChanged: true))
+        XCTAssertEqual(corrected.food?.compactPortion, "2 cookies · 30 g")
+
+        var withoutWeight = pair
+        withoutWeight.gramsPerServing = nil
+        let inferred = try XCTUnwrap(draft.corrected(with: withoutWeight, request: recount, quantityChanged: true))
+        XCTAssertEqual(inferred.food?.compactPortion, "2 cookies · 30 g")
+    }
+
+    func testCorrectionCannotCountBothLooseCookiesAndABox() throws {
+        let box = Food(name: "Oat cookies", kcal: 350, servingCount: 1, gramsPerServing: 75,
+                       piecesPerServing: 5, countUnit: cookie)
+        for grams: Double? in [15, nil] {
+            var draft = FoodDraft(Food(name: "Cookies", kcal: 360, servingCount: 5, gramsPerServing: grams,
+                                      countUnit: cookie))
+            draft.compactCount = "2"
+            let request = try XCTUnwrap(draft.correction("Oat cookies", summary: ""))
+            var revised = try XCTUnwrap(draft.corrected(with: box, request: request))
+            XCTAssertEqual(revised.food?.compactPortion, "2 cookies · 30 g")
+            revised.selectCompactFraction(1)
+            XCTAssertEqual(revised.food?.compactPortion, "5 cookies · 75 g")
+            XCTAssertEqual(revised.food?.gramsPerServing, 15)
+            XCTAssertNil(revised.food?.piecesPerServing)
+        }
+    }
+
+    func testAddingACountToALegacyWeightKeepsTheTotal() throws {
+        let draft = FoodDraft(Food(name: "Cookies", kcal: 350, gramsPerServing: 75))
+        let request = try XCTUnwrap(draft.correction("Oat cookies", summary: ""))
+        let counted = Food(name: "Oat cookies", kcal: 340, servingCount: 5, gramsPerServing: 15, countUnit: cookie)
+        let revised = try XCTUnwrap(draft.corrected(with: counted, request: request))
+        XCTAssertEqual(revised.food?.compactPortion, "5 cookies · 75 g")
+        XCTAssertEqual(revised.food?.gramsPerServing, 15)
+    }
+
+    func testCanRestoreQuantityWhenServingWeightWasCleared() {
+        var draft = FoodDraft(Food(name: "Rice", kcal: 180, gramsPerServing: 120))
+        XCTAssertEqual(draft.compactUnit(), .grams)
+        draft.compactWeight = "60"
+        draft.gramsPerServing = ""
+        XCTAssertNil(draft.food)
+        XCTAssertEqual(draft.compactUnit(choosing: .grams), .serving)
+        draft.selectCompactFraction(1)
+        XCTAssertEqual(draft.food?.multiplier, 1)
+
+        var drink = FoodDraft(Food(name: "Tea", kcal: 0, millilitresPerServing: 200))
+        drink.quantity = ""
+        XCTAssertEqual(drink.compactUnit(), .millilitres)
+        drink.setSelectedAmount("150", in: drink.compactUnit())
+        XCTAssertEqual(drink.food?.compactPortion, "150 mL")
+        XCTAssertEqual(drink.food?.multiplier, 0.75)
+    }
+
+    func testLegacyCountTracksTheEditedDescription() {
+        var draft = FoodDraft(Food(name: "Lunch", portion: "1 wrap", kcal: 180, gramsPerServing: 120))
+        draft.portion = "1 sandwich"
+        XCTAssertEqual(draft.compactCountUnit, "sandwich")
+        XCTAssertEqual(draft.compactHalfLabel, "½ sandwich")
+        XCTAssertEqual(draft.food?.compactPortion, "1 sandwich · 120 g")
+    }
+}

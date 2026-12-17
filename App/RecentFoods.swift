@@ -80,6 +80,7 @@ enum RecentFoods {
         let portionWeightEstimated: Bool?
         let portionUnit: PortionUnit?
         let piecesPerServing: Int?
+        let countUnit: FoodCountUnit?
         let quality, publishedQuality: [String: Double]?
         let rejectedQuality: Set<String>
         let ingredients: [FoodIngredient]?
@@ -109,6 +110,7 @@ enum RecentFoods {
             portionWeightEstimated = food.portionWeightEstimated
             portionUnit = food.portionUnit
             piecesPerServing = food.resolvedPiecesPerServing
+            countUnit = food.countUnit
             quality = food.quality
             publishedQuality = food.publishedQuality
             rejectedQuality = Set(food.rejectedQuality ?? [])
@@ -165,6 +167,7 @@ private struct RepeatFoodSummary: View {
     var detailed = false
 
     private var portion: String {
+        if food.countUnit != nil { return food.compactPortion }
         let quantity = food.diaryQuantity
         let description = food.multiplier == 1 && !food.portion.isEmpty ? food.portion : food.portionDisplay
         if quantity.isEmpty { return description.isEmpty ? "1 serving" : description }

@@ -1528,6 +1528,10 @@ struct DiaryFoodRow: View {
         if food.sourceType == "apple_health" { return food.note }
         if !food.restaurant.isEmpty { return food.restaurant }
         let portion = food.portionDisplay
+        if food.countUnit != nil, let info = food.compactCountInfo {
+            let count = info.label.display(info.baseline * food.multiplier)
+            return count == quantity ? "" : count
+        }
         if portion.hasSuffix(" · " + quantity) { return food.portion }
         if food.multiplier == 1, !food.portion.isEmpty, food.portion != quantity { return food.portion }
         return portion != quantity ? portion : ""

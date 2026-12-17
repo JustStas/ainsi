@@ -62,6 +62,8 @@ struct Food: Codable, Identifiable, Equatable {
     var fromRitmDevice: Bool?
     // Optional for existing diaries and local additions. Never persist a day-dependent color.
     var icon: String?
+    // Names one loose item or one piece inside a pack. Totals still use servingCount.
+    var countUnit: FoodCountUnit?
 
     // Keep the saved entry editable. Only explicit plain water is hydration-only.
     // A zero calorie drink or a portion measured in mL need not be water.
@@ -93,6 +95,10 @@ struct Food: Codable, Identifiable, Equatable {
     }
 
     var portionDisplay: String {
+        if countUnit != nil, let info = compactCountInfo, portionUnit == nil || portionUnit == info.basis {
+            let selected = info.baseline * multiplier
+            if selected.isFinite, selected > 0 { return info.label.display(selected) }
+        }
         let unit = portionUnit ?? .serving
         let hasStructuredSize = servingCount != nil || gramsPerServing != nil || millilitresPerServing != nil
         if hasStructuredSize || (portionUnit != nil && unit != .percent),

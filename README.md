@@ -20,6 +20,8 @@ Tap **Log weight** beside your calories in **Today**. The button stays visible i
 
 Tap **+ → Food** to describe a meal, use the camera, choose photos, scan a barcode or enter nutrition manually. Tap the date at the top to choose another day. The **Recent** and **Favorites** lists let you tap a food to change the portion or tap **+** to log its saved portion immediately. Use **Undo** to reverse a quick addition. The search button opens the full list with multiple selection.
 
+After analysis, review each food’s quantity, weight, calories, protein, fat, carbs and fibre. A weight marked **≈** is estimated. Tap the card or **Details** to change the quantity or weight. Both fields describe the same portion. **Nutrition** lets you edit values for that portion, and **Portion options** lets you change the reference weight or volume. Tap **Edit with AI** to describe a correction directly from the card. Check the updated values before saving.
+
 Open a food in **Today → Food log** and tap **Share food** (the square with an up arrow) to send one `.ainsifood` file. It includes the portion shown in the editor, nutrition, ingredients, notes, restaurant and source when available. Open a received file in Ainsi, check the quantity and date, then tap **Add to diary**. Expand **Portion options** to change units or serving size. Closing the review leaves your diary unchanged. Both people need a version of Ainsi that supports food files.
 
 During analysis the model chooses an icon for the whole food or drink. If it chooses `other`, Ainsi shows a fork and knife. Entries without a saved choice, including older and manually entered foods, can still use an offline name match.

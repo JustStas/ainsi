@@ -2,6 +2,17 @@ import XCTest
 @testable import Ainsi
 
 final class RecentFoodsTests: XCTestCase {
+    func testRecentFoodsPreserveNamedUnitsWhenRepeatingAPortion() {
+        let item = Food(name: "Chocolate chip", kcal: 360, multiplier: 0.4, servingCount: 5, gramsPerServing: 15,
+                        countUnit: FoodCountUnit(singular: "cookie", plural: "cookies"))
+        var other = RecentFoods.repeatFood(item)
+        other.countUnit = FoodCountUnit(singular: "bar", plural: "bars")
+        let history = [item, other].map { LoggedFood(day: "2026-12-17", food: $0) }
+        let portions = RecentFoods.entries(in: history).map(\.food)
+        let drafts = RecentFoods.repeatDrafts(portions)
+        XCTAssertEqual(drafts.compactMap { $0.food?.compactPortion }, ["2 cookies · 30 g", "2 bars · 30 g"])
+    }
+
     func testRecentSelectionSurvivesFavouriteSnapshotAndSearch() throws {
         let food = Food(name: "Café toast", kcal: 220, restaurant: "Breakfast room")
         let snapshot = RecentFoods.repeatFood(food)

@@ -706,6 +706,8 @@ final class MealSchemaTests: XCTestCase {
         let line = try fields((root["items"] as? Object)?["items"])
         XCTAssertNotNil(line["recipeChanged"])
         XCTAssertNotNil(line["piecesPerServing"])
+        XCTAssertEqual((line["quantity"] as? Object)?["type"] as? String, "number")
+        XCTAssertEqual(Set(try fields(line["countUnit"]).keys), ["singular", "plural"])
         let ingredient = try fields((line["ingredients"] as? Object)?["items"])
         XCTAssertNotNil(ingredient["protein"])
         let extras = try fields(line["extras"])
@@ -1009,5 +1011,54 @@ final class FoodIconTests: XCTestCase {
         let water = Food(name: "Spring", kcal: 0, quality: ["waterMl": 250, "fluidsMl": 250])
         XCTAssertEqual(FoodIcon.Role.contribution(of: water, to: nil), .water)
         XCTAssertEqual(FoodIcon.key(for: water), "water")
+    }
+}
+
+extension SearchTests {
+    func testCountedHalfUsesWholePieceWeightAndAlreadyScaledLineTotals() async throws {
+        let json = #"""
+        {"name":"Chicken sandwich","portion":"½ sandwich","countUnit":{"singular":"sandwich","plural":"sandwiches"},
+         "quantity":0.5,"servingGrams":180,"servingWeightEstimated":false,"sourceType":"label","kcal":210,
+         "protein":14,"fat":8,"carbs":20.5,"fiber":2,"extras":{"basis":"serving","sugarsG":6},
+         "quality":[{"key":"sodiumMg","amount":250}]}
+        """#
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+        let item = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        XCTAssertEqual(item.compactPortion, "½ sandwich · 90 g")
+        XCTAssertEqual(item.sugars, 3)
+        XCTAssertEqual(item.nutrients[.sodiumMg]?.value, 250)
+        XCTAssertEqual(item.kcal, 210)
+        XCTAssertEqual(item.multiplier, 1)
+        var draft = FoodDraft(item)
+        draft.compactCount = "1"
+        let whole = try XCTUnwrap(draft.food)
+        XCTAssertEqual(whole.compactPortion, "1 sandwich · 180 g")
+        XCTAssertEqual([whole].total(\.kcal).value, 420)
+        XCTAssertEqual([whole].total(\.sugars).value, 6)
+
+        let url = "https://example.org/menu"
+        let menu = #"""
+        {"name":"Sandwich","restaurant":"Example","sourceURL":"\#(url)","market":"GB","standard":true,
+         "quantity":0.5,"countUnit":{"singular":"sandwich","plural":"sandwiches"},"estimatedFields":[],
+         "servingGrams":180,"servingWeightEstimated":false,"sourceType":"official","kcal":210,
+         "carbs":20.5,"extras":{"basis":"100g","sugarsG":6}}
+        """#
+        let official = try await reviewed(menu, url: url)
+        XCTAssertEqual(official.sourceType, "official")
+        XCTAssertEqual(official.compactPortion, "½ sandwich · 90 g")
+        XCTAssertEqual(official.sugars ?? -1, 5.4, accuracy: 0.0001)
+    }
+
+    func testCountLabelsRejectMeasurementsAndFractionsRequireACountableItem() async {
+        let bad = FoodCountUnit(singular: "1 serving", plural: "servings")
+        var line = Analyzer.Line(name: "Rice", sourceType: "estimate", quantity: 1, kcal: 180,
+                                 servingGrams: 130, countUnit: bad)
+        let rice = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        XCTAssertNil(rice.countUnit)
+        XCTAssertEqual(rice.compactPortion, "≈130 g")
+        line.quantity = 0.5
+        let invalid = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        XCTAssertNil(invalid.kcal)
+        XCTAssertEqual(invalid.servingCount, 1)
     }
 }

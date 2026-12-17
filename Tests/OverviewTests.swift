@@ -952,3 +952,68 @@ extension ThemeCatalogTests {
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 }
+
+@MainActor final class CompactFoodSummaryTests: XCTestCase {
+    private func summary(_ food: Food) -> CompactFoodSummary {
+        CompactFoodSummary(draft: FoodDraft(food), targets: MacroTargets(protein: 110, fat: 70, carbs: 210),
+                           expanded: false, onToggle: {}, onCorrect: {})
+    }
+
+    func testSelectedPortionsAtPhoneWidths() throws {
+        let sandwich = Food(name: "Chicken sandwich", kcal: 420, protein: 28, fat: 16, carbs: 41, fiber: 4,
+                            sourceType: "estimate", servingCount: 1, gramsPerServing: 180,
+                            portionWeightEstimated: true, icon: "sandwich",
+                            countUnit: FoodCountUnit(singular: "sandwich", plural: "sandwiches"))
+        var half = sandwich
+        half.multiplier = 0.5
+        let cookies = Food(name: "Chocolate chip cookies", kcal: 360, protein: 5, fat: 16, carbs: 49, fiber: 3,
+                           sourceType: "estimate", servingCount: 5, gramsPerServing: 15,
+                           portionWeightEstimated: true, icon: "cookie",
+                           countUnit: FoodCountUnit(singular: "cookie", plural: "cookies"))
+        var long = sandwich
+        long.name = "Wholegrain chicken and avocado sandwich with grilled peppers and red onion"
+        let incomplete = Food(name: "Iced tea", kcal: 0, protein: 0, millilitresPerServing: 300)
+
+        XCTAssertTrue(summary(sandwich).accessibilitySummary.contains("1 sandwich · ≈180 g, 420 kcal"))
+        XCTAssertTrue(summary(half).accessibilitySummary.contains("½ sandwich · ≈90 g, 210 kcal"))
+        XCTAssertTrue(summary(half).accessibilitySummary.contains("Protein 14 g, Fat 8 g, Carbs 20.5 g, Fibre 2 g"))
+        XCTAssertTrue(summary(cookies).accessibilitySummary.contains("5 cookies · ≈75 g, 360 kcal"))
+        XCTAssertTrue(summary(incomplete).accessibilitySummary.contains("0 kcal, Protein 0 g, Fat —, Carbs —, Fibre —"))
+
+        for scheme in [ColorScheme.light, .dark] {
+            let palette = ThemeBackground.neutral.palette(for: scheme, accent: .classic)
+            func render<V: View>(_ content: V, width: CGFloat) throws -> UIImage {
+                let view = content.environment(\.ainsiTheme, palette).environment(\.colorScheme, scheme)
+                    .dynamicTypeSize(.large).environment(\.locale, journalLocale)
+                let renderer = ImageRenderer(content: view)
+                renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+                renderer.scale = 3
+                return try XCTUnwrap(renderer.uiImage)
+            }
+
+            // Card widths exclude the 16 pt margins and, on Duo, the side rail.
+            for width in [CGFloat(338), 343, 370, 408] {
+                for food in [sandwich, half, cookies, long, incomplete] {
+                    let size = try render(summary(food), width: width).size
+                    let context = "\(food.name), \(scheme), \(width)"
+                    XCTAssertEqual(size.width, width, accuracy: 1, context)
+                    if food.name == sandwich.name {
+                        XCTAssertEqual(size.height, 148, accuracy: 2, context)
+                    } else {
+                        XCTAssertLessThanOrEqual(size.height, 174, context)
+                    }
+                }
+            }
+
+            let preview = VStack(spacing: 14) {
+                summary(sandwich).background(palette.panel, in: Theme.panelShape)
+                summary(half).background(palette.panel, in: Theme.panelShape)
+                summary(cookies).background(palette.panel, in: Theme.panelShape)
+            }.padding(16).background(palette.bg)
+            let attachment = XCTAttachment(image: try render(preview, width: 402))
+            attachment.name = "compact-food-\(scheme == .dark ? "dark" : "light")"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}

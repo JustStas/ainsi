@@ -279,14 +279,14 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         return PortionUnit.macroGrams(amount * multiplier)
     }
 
-    func portionNutritionText(for nutrient: PrimaryNutrient, editing: Bool) -> String {
+    func portionNutritionText(for nutrient: PrimaryNutrient, editing: Bool, roundMacros: Bool = true) -> String {
         guard let multiplier = consumedMultiplier else { return "" }
         let edit = portionNutritionEdits?[nutrient.rawValue]
         if editing, let edit, edit.multiplier == multiplier { return edit.text }
         guard let value = primaryValue(nutrient) else { return edit?.text ?? "" }
         let amount = value * multiplier
         if editing { return Self.format(amount) }
-        if nutrient.roundsToWholeGrams { return PortionUnit.macroGrams(amount) }
+        if roundMacros && nutrient.roundsToWholeGrams { return PortionUnit.macroGrams(amount) }
         return amount.formatted(.number.locale(journalLocale).grouping(.never).precision(.fractionLength(0...1)))
     }
 
@@ -433,16 +433,41 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         let current = request.current
         if quantityChanged {
             item.servingCount = item.servingCount ?? current.servingCount
-            item.piecesPerServing = item.piecesPerServing ?? current.resolvedPiecesPerServing
+            if item.countUnit == nil {
+                item.piecesPerServing = item.piecesPerServing ?? current.resolvedPiecesPerServing
+            }
+            if item.gramsPerServing == nil && item.millilitresPerServing == nil {
+                // A box and one loose cookie have different reference weights.
+                // Convert only when the response names the same counted item.
+                let oldPieces = current.resolvedPiecesPerServing ?? 1
+                let newPieces = item.resolvedPiecesPerServing ?? 1
+                let sameUnit = current.countUnit != nil && current.countUnit == item.countUnit
+                if sameUnit || (oldPieces == newPieces && (item.countUnit == nil || current.countUnit == nil)) {
+                    let scale = Double(newPieces) / Double(oldPieces)
+                    item.gramsPerServing = current.gramsPerServing.map { $0 * scale }
+                    item.millilitresPerServing = current.millilitresPerServing.map { $0 * scale }
+                    item.portionWeightEstimated = current.portionWeightEstimated
+                }
+            }
         } else {
-            item.servingCount = current.servingCount ?? item.servingCount
-            item.piecesPerServing = current.resolvedPiecesPerServing ?? item.piecesPerServing
-        }
-        let keepMeasurements = !quantityChanged && (current.gramsPerServing != nil || current.millilitresPerServing != nil)
-        if keepMeasurements || (item.gramsPerServing == nil && item.millilitresPerServing == nil) {
-            item.gramsPerServing = request.current.gramsPerServing
-            item.millilitresPerServing = request.current.millilitresPerServing
-            item.portionWeightEstimated = request.current.portionWeightEstimated
+            // Preserve the whole quantity description together. Combining the old
+            // five loose servings with a returned five-piece box would give 25.
+            if current.servingCount != nil || current.compactCountInfo != nil {
+                item.servingCount = current.servingCount
+                item.piecesPerServing = current.resolvedPiecesPerServing
+                item.portion = current.portion
+                if current.compactCountInfo != nil || item.servingCount != result.servingCount ||
+                    item.piecesPerServing != result.resolvedPiecesPerServing {
+                    item.countUnit = current.countUnit
+                }
+            }
+            // Use the original measurements if present. A legacy entry may
+            // have only a total weight, while the correction adds a count.
+            let measured = current.gramsPerServing != nil || current.millilitresPerServing != nil ? current : result
+            let scale = (measured.servingCount ?? 1) / (item.servingCount ?? 1)
+            item.gramsPerServing = measured.gramsPerServing.map { $0 * scale }
+            item.millilitresPerServing = measured.millilitresPerServing.map { $0 * scale }
+            item.portionWeightEstimated = measured.portionWeightEstimated
         }
         item.portionUnit = unit
         if item.restaurant.isEmpty { item.restaurant = request.current.restaurant }
@@ -480,6 +505,69 @@ struct FoodDraft: Identifiable, Codable, Equatable {
     private func baselineQuantity(for unit: PortionUnit) -> Double? {
         unit.baselineQuantity(servingCount: original.servingCount, grams: servingMass, millilitres: servingVolume,
                               pieces: unit == .piece ? original.resolvedPiecesPerServing : nil)
+    }
+
+    // Count and weight are alternate inputs for one selection. Keep the user's
+    // in-progress text only in the field that most recently supplied the amount.
+    var compactCountInfo: (label: FoodCountUnit, basis: PortionUnit, baseline: Double)? {
+        var reference = original
+        reference.portion = portion
+        return reference.compactCountInfo
+    }
+
+    var compactCountBasis: PortionUnit? { compactCountInfo?.basis }
+
+    func compactUnit(choosing preferred: PortionUnit? = nil) -> PortionUnit {
+        if let preferred, baselineQuantity(for: preferred) != nil { return preferred }
+        if let basis = compactCountBasis { return basis }
+        let available = baselineQuantity(for: unit) != nil
+        if !available || (unit == .serving && (original.servingCount ?? 1) == 1) {
+            if servingMass != nil { return .grams }
+            if servingVolume != nil { return .millilitres }
+        }
+        if available { return unit }
+        return baselineQuantity(for: .serving) != nil ? .serving : .percent
+    }
+
+    var compactCountUnit: String? {
+        guard let info = compactCountInfo else { return nil }
+        return info.label.noun(for: info.baseline * (consumedMultiplier ?? 1))
+    }
+
+    var compactCount: String {
+        get { compactCountBasis.map(selectedAmount) ?? "" }
+        set { if let basis = compactCountBasis { setSelectedAmount(newValue, in: basis) } }
+    }
+
+    var compactWeight: String {
+        get { selectedAmount(in: .grams) }
+        set { setSelectedAmount(newValue, in: .grams) }
+    }
+
+    func selectedAmount(in target: PortionUnit) -> String {
+        if unit == target { return quantity }
+        guard let baseline = baselineQuantity(for: target), let multiplier = consumedMultiplier else { return "" }
+        return Self.format(baseline * multiplier)
+    }
+
+    mutating func setSelectedAmount(_ input: String, in target: PortionUnit) {
+        guard baselineQuantity(for: target) != nil, input != selectedAmount(in: target) else { return }
+        unit = target
+        convertedAmount = nil
+        quantity = input
+    }
+
+    var compactHalfLabel: String {
+        guard let info = compactCountInfo, info.baseline == 1 else { return "Half amount" }
+        return info.label.display(0.5)
+    }
+
+    mutating func selectCompactFraction(_ fraction: Double) {
+        let target = compactUnit()
+        guard let baseline = baselineQuantity(for: target) else { return }
+        unit = target
+        quantity = Self.format(baseline * fraction)
+        convertedAmount = Amount(multiplier: fraction, baseline: baseline)
     }
 
     var availableUnits: [PortionUnit] {

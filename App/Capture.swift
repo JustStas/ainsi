@@ -1134,22 +1134,6 @@ struct Capture: View {
                 addAnother.padding(.horizontal, 18).padding(.vertical, 6)
             }
             .background(theme.panel, in: Theme.panelShape)
-            if embedded && hasInput {
-                let candidates = session.drafts.filter { $0.correctionComments != nil || $0.original.sourceType != "manual" }
-                if !candidates.isEmpty {
-                    Menu {
-                        ForEach(candidates) { draft in
-                            Button(draft.name.isEmpty ? "New food" : draft.name) { correcting = draft }
-                        }
-                    } label: {
-                        HStack {
-                            Label("Correct meal", systemImage: "square.and.pencil")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(theme.muted)
-                        }.font(.body.weight(.medium)).contentShape(Rectangle()).panel()
-                    }.accessibilityIdentifier("food.correctMeal")
-                }
-            }
         } else {
             ForEach(session.drafts) { draft in
                 reviewRow($work.session.drafts.editor(for: draft)).id(draft.id)
@@ -1188,7 +1172,7 @@ struct Capture: View {
             hideKeyboard()
             let draft = FoodDraft(Food())
             session.drafts.append(draft)
-            if orderReview { expandedFood = draft.id }
+            if compactReview { expandedFood = draft.id }
         } label: {
             Label("Add another item", systemImage: "plus.circle")
                 .font(.body.weight(.medium)).foregroundStyle(theme.positive)
@@ -1239,48 +1223,65 @@ struct Capture: View {
         }.panel()
     }
 
+    private var compactReview: Bool { !newManual && barcode == nil && !shared }
+
     private func reviewRow(_ binding: Binding<FoodDraft>) -> some View {
         let draft = binding.wrappedValue
         let expanded = expandedFood == draft.id
-        return VStack(spacing: 12) {
-            if orderReview {
-                OrderFoodRow(draft: binding, expanded: expanded, targets: store.targets(on: loggingDay)?.macros) {
+        let canCorrect = editing != nil || (embedded && hasInput &&
+            (draft.correctionComments != nil || draft.original.sourceType != "manual"))
+        return VStack(spacing: 0) {
+            if compactReview {
+                CompactFoodSummary(draft: draft, targets: store.targets(on: loggingDay)?.macros,
+                                   expanded: expanded, onToggle: {
                     hideKeyboard()
                     withAnimation(reviewAnimation) { expandedFood = expanded ? nil : draft.id }
-                }
-            }
-            if !orderReview || expanded {
-                if orderReview { Divider() }
-                let canCorrect = editing != nil || (embedded && (draft.correctionComments != nil || draft.original.sourceType != "manual")
-                    && (!session.photos.isEmpty || !session.note.isEmpty))
-                FoodEditor(draft: binding, isManual: newManual, shared: shared,
-                           inlineShare: embedded || session.drafts.count > 1 ? $sharedFood : nil,
-                           onCorrect: canCorrect ? {
+                }, onCorrect: canCorrect ? {
                     hideKeyboard()
                     correcting = draft
-                } : nil) { qualityAction(draft) }
-                if orderReview && draft.isExcluded == true {
-                    Button("Include this food") {
-                        binding.wrappedValue.isExcluded = false
-                        UISelectionFeedbackGenerator().selectionChanged()
-                    }
-                    .ainsiActionStyle()
-                    .accessibilityIdentifier("food.includeExpanded")
-                }
-                if session.drafts.count > 1 {
-                    Button("Remove food", role: .destructive) {
-                        hideKeyboard()
-                        expandedFood = nil
-                        session.drafts.removeAll { $0.id == draft.id }
-                    }.font(.subheadline)
-                        .accessibilityLabel(draft.name.isEmpty ? "Remove food" : "Remove " + draft.name)
-                        .accessibilityIdentifier("food.remove")
+                } : nil, onInclude: orderReview ? {
+                    binding.wrappedValue.isExcluded = draft.isExcluded != true
+                    UISelectionFeedbackGenerator().selectionChanged()
+                } : nil)
+            }
+            if !compactReview || expanded {
+                FoodEditorSection {
+                    editorContents(binding)
                 }
             }
         }
-        .padding(newManual ? 0 : orderReview && !expanded ? 10 : 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(newManual || orderReview ? Color.clear : theme.panel, in: Theme.panelShape)
+    }
+
+    private func editorContents(_ binding: Binding<FoodDraft>) -> some View {
+        let draft = binding.wrappedValue
+        return VStack(spacing: 12) {
+            FoodEditor(draft: binding, isManual: newManual, compact: compactReview, shared: shared,
+                       inlineShare: embedded || session.drafts.count > 1 ? $sharedFood : nil) {
+                qualityAction(draft)
+            }
+            if orderReview && draft.isExcluded == true {
+                Button("Include this food") {
+                    binding.wrappedValue.isExcluded = false
+                    UISelectionFeedbackGenerator().selectionChanged()
+                }
+                .ainsiActionStyle()
+                .accessibilityIdentifier("food.includeExpanded")
+            }
+            if session.drafts.count > 1 {
+                Button("Remove food", role: .destructive) {
+                    hideKeyboard()
+                    expandedFood = nil
+                    session.drafts.removeAll { $0.id == draft.id }
+                }.font(.subheadline)
+                    .accessibilityLabel(draft.name.isEmpty ? "Remove food" : "Remove " + draft.name)
+                    .accessibilityIdentifier("food.remove")
+            }
+        }
+        .padding(.horizontal, newManual ? 0 : 18)
+        .padding(.top, newManual || compactReview ? 0 : 18)
+        .padding(.bottom, newManual ? 0 : compactReview ? 8 : 18)
     }
 
     private func stopButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
@@ -1318,7 +1319,7 @@ struct Capture: View {
                 let ready = !selected.isEmpty && foods.count == selected.count
                 let total = foods.reduce(0.0) { $0 + ($1.kcal ?? 0) * $1.multiplier }
                 if let invalid = selected.first(where: { $0.problem != nil }), let problem = invalid.problem {
-                    if orderReview {
+                    if compactReview && expandedFood != invalid.id {
                         Button {
                             withAnimation(reviewAnimation) { expandedFood = invalid.id }
                         } label: {
@@ -2026,72 +2027,6 @@ private struct ScanLabelStyle: LabelStyle {
     }
 }
 
-private struct OrderFoodRow: View {
-    @Environment(\.ainsiTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Binding var draft: FoodDraft
-    let expanded: Bool
-    let targets: MacroTargets?
-    let showDetails: () -> Void
-
-    private var detailsLayout: AnyLayout {
-        typeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 8))
-    }
-
-    var body: some View {
-        let included = draft.isExcluded != true
-        let name = draft.name.isEmpty ? "New food" : draft.name
-        let food = draft.food
-        let portion = food?.diaryQuantity ?? ""
-        HStack(spacing: 2) {
-            Button {
-                draft.isExcluded = included
-                UISelectionFeedbackGenerator().selectionChanged()
-            } label: {
-                Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                    .font(.title2).foregroundStyle(included ? theme.positive : theme.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel((included ? "Exclude " : "Include ") + name)
-            .accessibilityAddTraits(included ? .isSelected : [])
-            .accessibilityIdentifier("food.include")
-
-            Button(action: showDetails) {
-                HStack(spacing: 8) {
-                    FoodIconBadge(food: food ?? draft.correctionInput ?? draft.original, targets: targets, size: 40)
-                        .accessibilityHidden(true)
-                    detailsLayout {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: name).font(.body.weight(.semibold))
-                                .foregroundStyle(included ? theme.ink : theme.muted)
-                                .lineLimit(2).truncationMode(.tail)
-                            Text(food == nil ? "Check details" : (portion.isEmpty ? "1 serving" : portion))
-                                .font(.footnote).foregroundStyle(theme.muted).lineLimit(1)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        if let food, let kcal = food.kcal {
-                            let calories = NutrientAmount.complete(kcal * food.multiplier).formatted()
-                            Text(calories + " kcal").font(.subheadline.weight(.medium))
-                                .monospacedDigit().foregroundStyle(included ? theme.ink : theme.muted)
-                                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
-                        }
-                    }
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(theme.muted)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .accessibilityHidden(true)
-                }
-                .multilineTextAlignment(.leading).frame(minHeight: 52).contentShape(Rectangle())
-            }
-            .accessibilityHint(expanded ? "Collapse food details" : "Show portion, nutrition and source")
-            .accessibilityIdentifier("food.details")
-        }.buttonStyle(.plain)
-    }
-}
-
 private struct CorrectionError: LocalizedError {
     var errorDescription: String? { "Couldn’t update this food. Your changes weren’t applied." }
 }
@@ -2245,14 +2180,17 @@ private struct FoodEditor<QualityAction: View>: View {
     @Environment(\.ainsiTheme) private var theme
     @Binding var draft: FoodDraft
     var isManual = false
+    let compact: Bool
     let shared: Bool
     let inlineShare: Binding<ShareAttachment?>?
-    let onCorrect: (() -> Void)?
     @ViewBuilder let qualityAction: () -> QualityAction
     @FocusState private var editingName: Bool
     @FocusState private var editingQuantity: Bool
     @FocusState private var editingNutrient: String?
     @State private var showingPortionOptions = false
+    @State private var showingNutrition = false
+    @State private var renaming = false
+    @State private var chosenUnit: PortionUnit?
     // Preserve the selected number of servings while the first weight or volume is incomplete.
     @State private var measuringServings: Double?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -2270,6 +2208,8 @@ private struct FoodEditor<QualityAction: View>: View {
     var body: some View {
         if isManual {
             manualEntry
+        } else if compact {
+            FoodEditorSection { compactDetails }
         } else {
             details
         }
@@ -2282,23 +2222,27 @@ private struct FoodEditor<QualityAction: View>: View {
                 .lineLimit(1...(editingName ? 5 : 2))
                 .font(.title3.bold()).frame(minHeight: 44)
                 .accessibilityLabel("Food name").accessibilityIdentifier("food.name")
-            if let food = draft.food, food.sourceType != "apple_health" {
-                if let inlineShare {
-                    FoodShareButton(food: food, attachment: inlineShare)
-                        .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3)
-                        .foregroundStyle(theme.accent).frame(minWidth: 44, minHeight: 44)
-                }
-                FavouriteButton(food: food, compact: true, identifier: "editor.favorite")
-                    .buttonStyle(.plain).font(.title3)
-            } else if isManual {
-                Button {
-                    editingName = true
-                } label: {
-                    Image(systemName: "pencil").foregroundStyle(theme.muted)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("Edit food name")
+            foodActions
+        }
+    }
+
+    @ViewBuilder private var foodActions: some View {
+        if let food = draft.food, food.sourceType != "apple_health" {
+            if let inlineShare {
+                FoodShareButton(food: food, attachment: inlineShare)
+                    .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3)
+                    .foregroundStyle(theme.accent).frame(minWidth: 44, minHeight: 44)
             }
+            FavouriteButton(food: food, compact: true, identifier: "editor.favorite")
+                .buttonStyle(.plain).font(.title3)
+        } else if isManual {
+            Button {
+                editingName = true
+            } label: {
+                Image(systemName: "pencil").foregroundStyle(theme.muted)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("Edit food name")
         }
     }
 
@@ -2337,35 +2281,94 @@ private struct FoodEditor<QualityAction: View>: View {
                 portionControls
                 if draft.original.kcal != nil { consumedNutrition }
             }
-            if let ingredients = draft.original.ingredients, let multiplier = draft.consumedMultiplier {
-                if draft.recipeNutritionChanged {
-                    Text("Nutrition changes remove the old ingredient breakdown.")
-                        .font(.footnote).foregroundStyle(theme.muted)
-                } else if !draft.removeIngredients {
-                    IngredientBreakdown(ingredients: ingredients, multiplier: multiplier)
-                }
-            }
-            if let onCorrect {
-                Divider()
-                Button(action: onCorrect) {
-                    Label("Correct food", systemImage: "sparkles")
-                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .disabled(draft.correctionInput == nil)
-                .accessibilityIdentifier("food.correct")
-            }
+            ingredientList
             qualityAction()
             if !item.note.isEmpty {
                 Divider()
-                if item.kcal == nil || item.sourceType == "openfoodfacts" || item.sourceType == "label" {
-                    Text(verbatim: item.note).font(.footnote).foregroundStyle(theme.muted)
+                foodNotes
+            }
+        }
+    }
+
+    @ViewBuilder private var ingredientList: some View {
+        if let ingredients = draft.original.ingredients, !ingredients.isEmpty, let multiplier = draft.consumedMultiplier {
+            if draft.recipeNutritionChanged {
+                Text("Nutrition changes remove the old ingredient breakdown.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+            } else if !draft.removeIngredients {
+                IngredientBreakdown(ingredients: ingredients, multiplier: multiplier)
+                    .frame(minHeight: 44)
+            }
+        }
+    }
+
+    @ViewBuilder private var foodNotes: some View {
+        if item.kcal == nil || item.sourceType == "openfoodfacts" || item.sourceType == "label" {
+            Text(verbatim: item.note).font(.footnote).foregroundStyle(theme.muted)
+        } else {
+            DisclosureGroup("Food notes") {
+                Text(verbatim: item.note).font(.footnote).foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+            }.font(.subheadline).frame(minHeight: 44)
+        }
+    }
+
+    private var compactDetails: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Divider()
+            if draft.original.name.isEmpty { foodName }
+            CompactFoodQuantity(draft: $draft, chosenUnit: $chosenUnit)
+                .padding(.top, 14).padding(.bottom, 8)
+            DisclosureGroup(isExpanded: $showingPortionOptions) {
+                VStack(alignment: .leading, spacing: 10) {
+                    servingDescription
+                    portionOptions
+                }.padding(.bottom, 10)
+            } label: {
+                Text("Portion options").font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                    .accessibilityIdentifier("food.portionOptions")
+            }
+            Divider()
+            DisclosureGroup(isExpanded: $showingNutrition) {
+                consumedNutrition
+                qualityAction()
+            } label: {
+                Text("Nutrition").font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                    .accessibilityIdentifier("food.nutritionDetails")
+            }
+            if draft.original.ingredients?.isEmpty == false, draft.consumedMultiplier != nil,
+               draft.recipeNutritionChanged || !draft.removeIngredients {
+                Divider()
+                ingredientList
+            }
+            if !item.note.isEmpty {
+                Divider()
+                foodNotes
+            }
+            FoodSource(item: item)
+            if !item.restaurant.isEmpty {
+                Label(item.restaurant, systemImage: "mappin").font(.caption).foregroundStyle(theme.muted)
+                    .padding(.vertical, 8)
+            }
+            if !draft.original.name.isEmpty {
+                Divider()
+                if renaming {
+                    foodName.onAppear { editingName = true }
                 } else {
-                    DisclosureGroup("Food notes") {
-                        Text(verbatim: item.note).font(.footnote).foregroundStyle(theme.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-                    }.font(.subheadline)
+                    HStack {
+                        Button { renaming = true } label: {
+                            Label("Rename", systemImage: "pencil")
+                                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                        }.accessibilityIdentifier("food.rename")
+                        Spacer()
+                        foodActions
+                    }.foregroundStyle(theme.accent)
                 }
+            }
+        }
+        .onAppear {
+            if draft.portionNutritionText(for: .kcal, editing: false).isEmpty || draft.nutrientConflict != nil {
+                showingNutrition = true
             }
         }
     }
@@ -2620,34 +2623,42 @@ private struct FoodEditor<QualityAction: View>: View {
     }
 
     private var portionOptions: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let selected = compact ? draft.compactUnit(choosing: chosenUnit) : draft.unit
+        let count = compact ? draft.compactCountInfo : nil
+        return VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 205 : 108), spacing: 8)], spacing: 8) {
                 ForEach(draft.availableUnits) { unit in
-                    Button { _ = draft.selectUnit(unit) } label: {
-                        Text(unit.title).font(.subheadline.bold())
+                    Button {
+                        if draft.selectUnit(unit), compact { chosenUnit = unit }
+                    } label: {
+                        Text(unit == count?.basis ? count?.label.plural ?? unit.title : unit.title).font(.subheadline.bold())
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, minHeight: 30)
-                    }.ainsiActionStyle(prominent: draft.unit == unit)
+                    }.ainsiActionStyle(prominent: selected == unit)
                         .disabled(draft.consumedMultiplier == nil)
                         .accessibilityIdentifier("food.unit." + unit.rawValue)
-                        .accessibilityAddTraits(draft.unit == unit ? .isSelected : [])
+                        .accessibilityAddTraits(selected == unit ? .isSelected : [])
                 }
             }
+            if !compact {
+                fieldLayout {
+                    Button {
+                        if draft.selectUnit(.serving) { draft.quantity = "0.5" }
+                    } label: { Text("½ serving").font(.caption.bold()).frame(minHeight: 28) }
+                        .disabled(draft.consumedMultiplier == nil)
+                        .accessibilityIdentifier("food.half")
+                    Button { draft.percent = "100" } label: {
+                        Text("Full amount").font(.caption.bold()).frame(minHeight: 28)
+                    }.accessibilityIdentifier("food.full")
+                }.ainsiActionStyle()
+            }
             fieldLayout {
-                Button {
-                    if draft.selectUnit(.serving) { draft.quantity = "0.5" }
-                } label: { Text("½ serving").font(.caption.bold()).frame(minHeight: 28) }
-                    .disabled(draft.consumedMultiplier == nil)
-                    .accessibilityIdentifier("food.half")
-                Button { draft.percent = "100" } label: {
-                    Text("Full amount").font(.caption.bold()).frame(minHeight: 28)
-                }.accessibilityIdentifier("food.full")
-            }.ainsiActionStyle()
-            fieldLayout {
-                Text("1 serving =").fixedSize()
+                let reference = count?.basis == .serving ? count?.label.singular ?? "serving" : "serving"
+                Text("1 \(reference) =").fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("food.referenceSize")
                 if let pieces = draft.original.resolvedPiecesPerServing {
-                    Text(PortionUnit.piece.display(Double(pieces))).fixedSize(horizontal: false, vertical: true)
+                    Text(count?.label.display(Double(pieces)) ?? PortionUnit.piece.display(Double(pieces)))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 servingMeasurement("Weight per serving in grams", "servingGrams", $draft.gramsPerServing, unit: "g")
                 servingMeasurement("Volume per serving in millilitres", "servingMillilitres", $draft.millilitresPerServing, unit: "mL")
@@ -2683,9 +2694,14 @@ private struct FoodEditor<QualityAction: View>: View {
     private var nutritionPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if compact {
+                    Text("Calories").font(.subheadline.weight(.medium))
+                    Spacer(minLength: 0)
+                }
                 portionNutrient("Calories, kilocalories", .kcal)
-                    .font(.system(.title, design: .rounded, weight: .bold))
-                    .frame(maxWidth: calorieWidth)
+                    .font(compact ? .title3.weight(.semibold) : .system(.title, design: .rounded, weight: .bold))
+                    .multilineTextAlignment(compact ? .trailing : .leading)
+                    .frame(maxWidth: compact ? 96 : calorieWidth)
                 Text("kcal").font(.subheadline).foregroundStyle(theme.muted)
             }
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
@@ -2731,14 +2747,16 @@ private struct FoodEditor<QualityAction: View>: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label + ", g").font(.caption2).foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            portionNutrient(label + ", grams", field).font(.caption.bold())
+            portionNutrient(label + ", grams", field)
+                .font(compact ? .subheadline.weight(.semibold) : .caption.bold())
+                .multilineTextAlignment(compact ? .center : .leading)
         }
     }
 
     private func nutritionInput(_ name: String, _ field: FoodDraft.PrimaryNutrient) -> some View {
         let id = field.rawValue
         let input = Binding(
-            get: { draft.portionNutritionText(for: field, editing: editingNutrient == id) },
+            get: { draft.portionNutritionText(for: field, editing: editingNutrient == id, roundMacros: !compact) },
             set: { draft.setPortionNutrition($0, for: field) }
         )
         return numberField(name, id, input)

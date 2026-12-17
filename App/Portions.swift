@@ -97,6 +97,98 @@ enum PortionUnit: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// A label, never a second quantity. A pack's count comes from piecesPerServing;
+/// loose items use servingCount, including a photographed fraction of a whole.
+struct FoodCountUnit: Codable, Hashable {
+    let singular: String
+    let plural: String
+
+    var validated: Self? {
+        for label in [singular, plural] {
+            let words = label.split(separator: " ")
+            guard (1...18).contains(label.count), (1...2).contains(words.count),
+                  label == words.joined(separator: " "), label.contains(where: \.isLetter),
+                  label.allSatisfy({ $0.isLetter || $0 == "-" || $0 == " " }),
+                  !["serving", "servings", "portion", "portions", "item", "items",
+                    "unit", "units", "g", "gram", "grams", "kg", "ml", "oz"].contains(label.lowercased())
+            else { return nil }
+        }
+        return self
+    }
+
+    func noun(for quantity: Double) -> String {
+        quantity <= 1 || Self.compactNumber(quantity) == "1" ? singular : plural
+    }
+
+    func display(_ value: Double) -> String {
+        let whole = value.rounded(.down)
+        let fraction = value - whole
+        let number: String
+        switch fraction {
+        case 0.25, 0.5, 0.75:
+            let symbol = fraction == 0.5 ? "½" : fraction == 0.25 ? "¼" : "¾"
+            number = (whole == 0 ? "" : PortionUnit.format(whole)) + symbol
+        default:
+            number = Self.compactNumber(value)
+        }
+        return number + " " + noun(for: value)
+    }
+
+    static func compactNumber(_ value: Double) -> String {
+        let text = value.formatted(.number.locale(journalLocale).grouping(.never).precision(.fractionLength(0...2)))
+        return text == "0" ? PortionUnit.format(value) : text
+    }
+
+    // Older analyses stored just a description like “1 wrap”. Only reuse an
+    // explicit count that agrees with the numeric data, never guess from a name.
+    static func legacy(_ description: String, count: Double) -> Self? {
+        let parts = description.lowercased().split(whereSeparator: \.isWhitespace)
+        guard parts.count == 2, Double(parts[0]) == count else { return nil }
+        let forms = ["wrap": "wraps", "sandwich": "sandwiches", "cookie": "cookies",
+                     "biscuit": "biscuits", "slice": "slices", "roll": "rolls", "egg": "eggs",
+                     "dumpling": "dumplings", "nugget": "nuggets", "piece": "pieces"]
+        guard let match = forms.first(where: { $0.key == parts[1] || $0.value == parts[1] }) else { return nil }
+        return Self(singular: match.key, plural: match.value)
+    }
+}
+
+extension Food {
+    var compactCountInfo: (label: FoodCountUnit, basis: PortionUnit, baseline: Double)? {
+        let pieces = resolvedPiecesPerServing
+        let basis: PortionUnit = pieces == nil ? .serving : .piece
+        guard let baseline = basis.baselineQuantity(servingCount: servingCount, grams: nil,
+                                                     millilitres: nil, pieces: pieces) else { return nil }
+        if let label = countUnit?.validated ?? FoodCountUnit.legacy(portion, count: baseline) {
+            return (label, basis, baseline)
+        }
+        if pieces != nil { return (FoodCountUnit(singular: "piece", plural: "pieces"), basis, baseline) }
+        return nil
+    }
+
+    var compactPortion: String {
+        var parts = [String]()
+        if let info = compactCountInfo {
+            let selected = info.baseline * multiplier
+            if selected.isFinite, selected > 0 { parts.append(info.label.display(selected)) }
+        }
+        for unit in [PortionUnit.grams, .millilitres] {
+            guard let base = unit.baselineQuantity(servingCount: servingCount, grams: gramsPerServing,
+                                                   millilitres: millilitresPerServing) else { continue }
+            let value = base * multiplier
+            guard value.isFinite, value > 0 else { continue }
+            let prefix = portionWeightEstimated == true ? "≈" : ""
+            parts.append(prefix + FoodCountUnit.compactNumber(value) + " " + unit.title)
+            break
+        }
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        let description = portion.trimmingCharacters(in: .whitespacesAndNewlines)
+        if multiplier == 1, !description.isEmpty,
+           !["1 serving", "1 portion"].contains(description.lowercased()) { return description }
+        if let count = servingCount, count > 1 { return PortionUnit.serving.display(count * multiplier) }
+        return multiplier == 1 ? "Full amount" : PortionUnit.percent.display(multiplier * 100)
+    }
+}
+
 struct IngredientBreakdown: View {
     @Environment(\.ainsiTheme) private var theme
     let ingredients: [FoodIngredient]

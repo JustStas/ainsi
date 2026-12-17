@@ -44,6 +44,7 @@ enum SharedFood {
         let publishedQuality: [String: Double]?
         let plantFoods: [String]?
         let productIngredients, icon: String?
+        let countUnit: FoodCountUnit?
 
         init(_ item: Food) {
             name = item.name
@@ -76,6 +77,7 @@ enum SharedFood {
             plantFoods = item.plantFoods
             productIngredients = item.productIngredients
             icon = item.icon
+            countUnit = item.countUnit
         }
 
         func makeFood() -> Food {
@@ -88,13 +90,14 @@ enum SharedFood {
                  verifiedPackName: verifiedPackName, ingredients: ingredients.isEmpty ? nil : ingredients,
                  piecesPerServing: piecesPerServing, quality: quality, rejectedQuality: rejectedQuality,
                  publishedQuality: publishedQuality, plantFoods: plantFoods,
-                 productIngredients: productIngredients, icon: icon)
+                 productIngredients: productIngredients, icon: icon, countUnit: countUnit)
         }
 
         // Validate the file before any portion arithmetic, formatting or diary previews.
         // FoodDraft also checks cross-field conflicts such as saturated fat exceeding fat.
         func validate(_ food: Food) throws {
             guard sourceType != "apple_health", sourceURL == nil || food.sourceLink != nil,
+                  countUnit == countUnit?.validated,
                   name.utf8.count <= 4096, ingredients.count <= 512, (plantFoods?.count ?? 0) <= 512,
                   (estimatedFields?.count ?? 0) <= Food.primaryFields.count,
                   (rejectedQuality?.count ?? 0) <= MealSchema.QualityKey.allCases.count else { throw Problem.invalid }

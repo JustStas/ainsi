@@ -30,6 +30,14 @@ final class AinsiUITests: XCTestCase {
         XCTAssertEqual(element.value as? String, value)
     }
 
+    private func replaceNutrient(_ value: String, in element: XCUIElement) {
+        tap(element)
+        // Select the entire value regardless of text alignment or initial caret position.
+        element.typeKey("a", modifierFlags: .command)
+        element.typeText(value)
+        XCTAssertEqual(element.value as? String, value)
+    }
+
     private func returnToTop(_ app: XCUIApplication) {
         for _ in 0..<8 where !app.collectionViews["date.days"].isHittable { app.swipeDown() }
     }
@@ -802,7 +810,7 @@ final class AinsiUITests: XCTestCase {
         tap(wrap)
         let save = app.buttons["food.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 8))
-        XCTAssertEqual(app.textFields["food.name"].value as? String, "Ham and cheese wrap")
+        XCTAssertTrue(app.buttons["food.summaryButton"].label.contains("Ham and cheese wrap"))
         XCTAssertTrue(save.label.contains("730 kcal"), save.label)
         tap(save)
 
@@ -914,6 +922,7 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["recent.food"].firstMatch)
         tap(app.buttons["recent.review"])
         XCTAssertEqual(app.buttons["food.day"].label, yesterday)
+        tap(app.buttons["food.details"])
         tap(app.buttons["food.half"])
         tap(app.buttons["food.day"])
         tap(app.buttons["scan.picker.today"])
@@ -936,6 +945,9 @@ final class AinsiUITests: XCTestCase {
             let row = rows.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
             tap(row)
             let field = app.textFields["food.protein"]
+            XCTAssertFalse(field.exists)
+            tap(app.buttons["food.details"])
+            openNutrition(in: app)
             XCTAssertTrue(field.waitForExistence(timeout: 6))
             XCTAssertEqual(field.value as? String, protein)
             for id in ["kcal", "fat", "carbs", "fiber"] {
@@ -1076,6 +1088,7 @@ final class AinsiUITests: XCTestCase {
         app.launch()
         tab("Today", in: app)
         tap(row)
+        tap(app.buttons["food.details"])
         tap(app.buttons["food.half"])
         tap(app.buttons["food.save"])
         XCTAssertTrue(row.waitForExistence(timeout: 8))
@@ -1330,8 +1343,9 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(meal.waitForExistence(timeout: 5))
         XCTAssertTrue(meal.label.contains("128 g"), meal.label)
         tap(meal)
-        XCTAssertTrue(app.textFields["food.name"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.textFields["food.name"].value as? String, "Yesterday’s meals")
+        let summary = app.buttons["food.summaryButton"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        XCTAssertTrue(summary.label.contains("Yesterday’s meals"), summary.label)
     }
 
     func testQualityContributionsByDate() {
@@ -1642,6 +1656,7 @@ final class AinsiUITests: XCTestCase {
         selectDay(-1, in: app)
         tab("Today", in: app)
         tap(app.buttons["diary.food"])
+        tap(app.buttons["food.details"])
         tap(app.buttons["food.half"])
         tap(app.buttons["food.save"])
         tab("Today", in: app)
@@ -3230,6 +3245,7 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["recent.favourite"].firstMatch)
         tap(app.buttons["recent.food"].firstMatch)
         tap(app.buttons["recent.review"])
+        tap(app.buttons["food.details"])
         tap(app.buttons["food.half"])
         tap(app.buttons["food.save"])
         let entries = app.buttons.matching(identifier: "diary.food")
@@ -3268,6 +3284,7 @@ final class AinsiUITests: XCTestCase {
         continueAfterFailure = false
         let app = layoutApp(["testCorrection"])
         openDraft(in: app)
+        tap(app.buttons["food.details"])
         let heart = app.buttons["editor.favorite"]
         reveal(heart, in: app)
         tap(heart)
@@ -3298,8 +3315,8 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("Ham and cheese wrap"), row.label)
         XCTAssertTrue(row.label.contains("730 kcal"), row.label)
         tap(row)
-        XCTAssertTrue(app.textFields["food.name"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.textFields["food.name"].value as? String, "Ham and cheese wrap")
+        tap(app.buttons["food.details"])
+        XCTAssertTrue(app.buttons["food.summaryButton"].label.contains("Ham and cheese wrap"))
         tap(app.buttons["food.half"])
         tap(app.buttons["food.save"])
         XCTAssertTrue(row.waitForExistence(timeout: 8))
@@ -3351,6 +3368,7 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["diary.food"])
         tap(app.buttons["scan.day"])
         tap(app.buttons["scan.picker.today"])
+        tap(app.buttons["food.details"])
         tap(app.buttons["food.half"])
         XCTAssertTrue(app.buttons["food.save"].label.contains("Move to"))
         tap(app.buttons["food.save"])
@@ -3420,14 +3438,110 @@ final class AinsiUITests: XCTestCase {
 }
 
 extension AinsiUITests {
+    private func openNutrition(in app: XCUIApplication) {
+        let nutrition = app.buttons["food.nutritionDetails"]
+        reveal(nutrition, in: app)
+        tap(nutrition)
+    }
+
+    func testCompactFoodReviewShowsCountWeightAndFourMacros() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCorrection"])
+        openDraft(in: app)
+        let summary = app.buttons["food.summaryButton"]
+        let details = app.buttons["food.details"]
+        let correct = app.buttons["food.correct"]
+        let quantity = app.textFields["food.quantity"]
+        let weight = app.textFields["food.selectedWeight"]
+        let nutrition = app.buttons["food.nutritionDetails"]
+        let calories = app.textFields["food.kcal"]
+        func checkSummary(_ parts: [String]) {
+            XCTAssertTrue(summary.waitForExistence(timeout: 6))
+            let label = summary.label
+            for part in parts { XCTAssertTrue(label.contains(part), label) }
+            XCTAssertFalse(label.contains("1 serving"), label)
+            XCTAssertFalse(quantity.exists)
+            XCTAssertFalse(nutrition.exists)
+            XCTAssertFalse(calories.exists)
+            XCTAssertTrue(correct.wait(for: \.isHittable, toEqual: true, timeout: 4))
+            XCTAssertTrue(details.isHittable)
+            XCTAssertFalse(details.frame.intersects(correct.frame))
+        }
+
+        checkSummary(["Ham and cheese wrap", "1 wrap", "≈280 g", "730 kcal",
+                      "Protein 44 g", "Fat 32 g", "Carbs 64 g", "Fibre 4 g"])
+        snapshot(app, "Compact review")
+        tap(correct)
+        XCTAssertTrue(app.descendants(matching: .any)["correction.comment"].waitForExistence(timeout: 4))
+        tap(app.buttons["Cancel"])
+        XCTAssertTrue(summary.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(quantity.exists)
+
+        tap(summary)
+        XCTAssertTrue(quantity.waitForExistence(timeout: 5))
+        XCTAssertEqual(quantity.value as? String, "1")
+        XCTAssertEqual(weight.value as? String, "280")
+        XCTAssertFalse(calories.exists)
+        XCTAssertFalse(nutrition.label.contains("Fibre"), nutrition.label)
+        XCTAssertFalse(app.textFields["food.servingGrams"].exists)
+        snapshot(app, "Expanded review")
+        tap(app.buttons["food.half"])
+        XCTAssertEqual(quantity.value as? String, "0.5")
+        XCTAssertEqual(weight.value as? String, "140")
+        tap(details)
+        XCTAssertTrue(quantity.waitForNonExistence(timeout: 5))
+        checkSummary(["½ wrap", "≈140 g", "365 kcal",
+                      "Protein 22 g", "Fat 16 g", "Carbs 32 g", "Fibre 2 g"])
+        snapshot(app, "Compact half portion")
+
+        tap(details)
+        openNutrition(in: app)
+        let fibre = app.textFields["food.fiber"]
+        reveal(fibre, in: app)
+        XCTAssertEqual(fibre.value as? String, "2")
+        XCTAssertEqual(calories.value as? String, "365")
+        snapshot(app, "Nutrition for half a wrap")
+        tap(app.buttons["food.save"])
+        tap(app.buttons["diary.food"])
+        checkSummary(["½ wrap", "≈140 g", "365 kcal", "Fibre 2 g"])
+        snapshot(app, "Compact saved food")
+    }
+
+    func testCompactWeightEditRecalculatesCountAndRestoresFullAmount() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCorrection"])
+        openDraft(in: app)
+        tap(app.buttons["food.details"])
+        let quantity = app.textFields["food.quantity"]
+        let weight = app.textFields["food.selectedWeight"]
+        let summary = app.buttons["food.summaryButton"]
+        let save = app.buttons["food.save"]
+        tap(weight)
+        tap(app.buttons["food.selectedWeight.clear"])
+        XCTAssertFalse(save.isEnabled)
+        weight.typeText("70")
+        if app.buttons["Done"].isHittable { tap(app.buttons["Done"]) }
+        XCTAssertEqual(quantity.value as? String, "0.25")
+        XCTAssertTrue(summary.label.contains("¼ wrap"), summary.label)
+        XCTAssertTrue(summary.label.contains("183 kcal"), summary.label)
+        XCTAssertTrue(save.label.contains("183 kcal"), save.label)
+        tap(app.buttons["food.full"])
+        XCTAssertEqual(quantity.value as? String, "1")
+        XCTAssertEqual(weight.value as? String, "280")
+        XCTAssertTrue(summary.label.contains("1 wrap"), summary.label)
+        XCTAssertTrue(save.label.contains("730 kcal"), save.label)
+    }
+
     func testEditNutritionForSelectedPortionFromReviewCard() {
         continueAfterFailure = false
         let app = layoutApp(["testCorrection"])
         openDraft(in: app)
+        tap(app.buttons["food.details"])
         let half = app.buttons["food.half"]
         reveal(half, in: app)
         tap(half)
 
+        openNutrition(in: app)
         let calories = app.textFields["food.kcal"]
         XCTAssertTrue(calories.waitForExistence(timeout: 5))
         XCTAssertEqual(calories.value as? String, "365")
@@ -3440,12 +3554,12 @@ extension AinsiUITests {
         XCTAssertTrue(ingredients.exists)
         XCTAssertFalse(app.descendants(matching: .any)["food.removeIngredients"].exists)
         reveal(calories, in: app)
-        replace("300", in: calories)
+        replaceNutrient("300", in: calories)
         XCTAssertTrue(ingredients.waitForNonExistence(timeout: 5))
 
         let protein = app.textFields["food.protein"]
         reveal(protein, in: app)
-        replace("12", in: protein)
+        replaceNutrient("12", in: protein)
         let save = app.buttons["food.save"]
         XCTAssertTrue(save.label.contains("300 kcal"), save.label)
         snapshot(app, "Editing nutrition for a half portion")
@@ -3455,6 +3569,8 @@ extension AinsiUITests {
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         XCTAssertTrue(entry.label.contains("300 kcal"), entry.label)
         tap(entry)
+        tap(app.buttons["food.details"])
+        openNutrition(in: app)
         XCTAssertTrue(calories.waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["food.quantity"].value as? String, "0.5")
         XCTAssertEqual(calories.value as? String, "300")
@@ -3590,6 +3706,7 @@ extension AinsiUITests {
         func checkIngredient(_ name: String, kcal: Int) {
             if !ingredient.exists {
                 let disclosure = app.buttons["food.ingredients"]
+                if !disclosure.exists { tap(app.buttons["food.details"]) }
                 reveal(disclosure, in: app)
                 tap(disclosure)
             }
@@ -3600,9 +3717,10 @@ extension AinsiUITests {
 
         openDraft(in: app)
         XCTAssertTrue(save.waitForExistence(timeout: 8))
-        XCTAssertEqual(app.textFields["food.name"].value as? String, "Ham and cheese wrap")
+        XCTAssertTrue(app.buttons["food.summaryButton"].label.contains("Ham and cheese wrap"))
         XCTAssertTrue(save.label.contains("730 kcal"), save.label)
         XCTAssertFalse(save.label.contains("≈"))
+        tap(app.buttons["food.details"])
         tap(app.buttons["food.half"])
         XCTAssertTrue(save.label.contains("365 kcal"), save.label)
         checkIngredient("Flour tortilla", kcal: 180)
@@ -3630,6 +3748,7 @@ extension AinsiUITests {
     func testTapOutsideQuantityDismissesKeyboardWithoutChangingPortion() {
         let app = layoutApp(["testCorrection"])
         openDraft(in: app)
+        tap(app.buttons["food.details"])
         let quantity = app.textFields["food.quantity"]
         reveal(quantity, in: app)
         tap(quantity)
@@ -3659,6 +3778,9 @@ extension AinsiUITests {
         tap(app.buttons["food.selectAll"])
         tap(app.buttons.matching(identifier: "food.include").firstMatch)
         tap(app.buttons.matching(identifier: "food.details").firstMatch)
+        let options = app.buttons["food.portionOptions"]
+        reveal(options, in: app)
+        tap(options)
         let pieces = app.buttons["food.unit.piece"]
         reveal(pieces, in: app)
         tap(pieces)
@@ -3774,6 +3896,8 @@ extension AinsiUITests {
         tap(app.buttons["Done"])
         tab("Today", in: app)
         tap(app.buttons.matching(identifier: "diary.food").firstMatch)
+        tap(app.buttons["food.details"])
+        openNutrition(in: app)
         let editor = app.buttons["food.moreEditor"]
         reveal(editor, in: app)
         tap(editor)
@@ -4046,7 +4170,7 @@ extension AinsiUITests {
         let meal = layoutApp(["testCorrection"], large: large)
         openDraft(in: meal)
         snapshot(meal,"meal")
-        meal.swipeUp()
+        tap(meal.buttons["food.details"])
         snapshot(meal,"portion")
         reveal(meal.buttons["food.correct"], in: meal)
         tap(meal.buttons["food.correct"])
@@ -4117,6 +4241,10 @@ extension AinsiUITests {
         snapshot(app, "long-entry")
         let point = max(app.frame.height * 0.2, entry.frame.minY + 24)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: point / app.frame.height)).tap()
+        tap(app.buttons["food.details"])
+        let rename = app.buttons["food.rename"]
+        reveal(rename, in: app)
+        tap(rename)
         let name = app.textFields["food.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 6))
         snapshot(app, "long-editor")
@@ -4365,6 +4493,7 @@ extension AinsiUITests {
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testCorrection", "YES"]
         app.launch()
         openDraft(in: app)
+        tap(app.buttons["food.details"])
         let half = app.buttons["food.half"]
         reveal(half,in:app)
         tap(half)
@@ -4395,8 +4524,9 @@ extension AinsiUITests {
         tab("Score", in: app)
         snapshot(app, "missing")
         tap(app.buttons["quality.review"])
-        XCTAssertTrue(app.textFields["food.name"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.textFields["food.name"].value as? String, "Toast")
+        let summary = app.buttons["food.summaryButton"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 8))
+        XCTAssertTrue(summary.label.contains("Toast"), summary.label)
     }
 
     func testQualityScopeAndSources() {
@@ -4444,6 +4574,7 @@ extension AinsiUITests {
         tap(app.buttons["Copy to…"].firstMatch)
         snapshot(app, "copy-destination")
         tap(app.buttons["copy.next"])
+        tap(app.buttons["food.details"])
         let half = app.buttons["food.half"]
         reveal(half, in: app)
         tap(half)
@@ -4728,6 +4859,7 @@ extension AinsiUITests {
         continueAfterFailure = false
         let app = layoutApp(["testCorrection"])
         openDraft(in: app)
+        tap(app.buttons["food.details"])
         let quantity = app.textFields["food.quantity"]
         reveal(quantity, in: app)
         let label = app.staticTexts["Quantity"]
@@ -4948,6 +5080,10 @@ extension AinsiUITests {
         XCTAssertLessThan(glass.frame.midY, yogurt.frame.midY)
         snapshot(app, "Diary-long")
         tap(russian)
+        tap(app.buttons["food.details"])
+        let rename = app.buttons["food.rename"]
+        reveal(rename, in: app)
+        tap(rename)
         let name = app.textFields["food.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertTrue((name.value as? String)?.hasSuffix("соусом из кунжута") == true)
@@ -5015,7 +5151,10 @@ extension AinsiUITests {
         let details = app.buttons.matching(identifier: "food.details")
         XCTAssertTrue(details.firstMatch.waitForExistence(timeout: 6))
         XCTAssertEqual(details.count, 3)
-        for row in details.allElementsBoundByIndex { XCTAssertLessThanOrEqual(row.frame.height, 96) }
+        let summaries = app.buttons.matching(identifier: "food.summaryButton")
+        XCTAssertEqual(summaries.count, 3)
+        for row in summaries.allElementsBoundByIndex { XCTAssertLessThanOrEqual(row.frame.height, 140) }
+        XCTAssertFalse(app.textFields["food.quantity"].exists)
         let save = app.buttons["food.save"]
         XCTAssertTrue(save.label.contains("895 kcal"), save.label)
         snapshot(app, "Review-long")
@@ -5023,7 +5162,11 @@ extension AinsiUITests {
         XCTAssertTrue(save.label.contains("555 kcal"), save.label)
         tap(save)
         XCTAssertTrue(app.buttons["diary.food"].firstMatch.waitForExistence(timeout: 6))
-        XCTAssertEqual(app.buttons.matching(identifier: "diary.food").count, 7)
+        // The list only exposes visible rows on Duo. Its header counts all
+        // five original foods, the water entry and the two selected additions.
+        let count = app.staticTexts["diary.count"]
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "8 entries", timeout: 5), count.label)
+        snapshot(app, "Saved selected foods")
     }
 
     func testMealShortcutsChangePortionAndManualEntry() {
@@ -5032,6 +5175,7 @@ extension AinsiUITests {
         tab("Add", in: app)
         let banana = app.buttons.matching(identifier: "shortcut.food").matching(NSPredicate(format: "label CONTAINS 'Banana'")).firstMatch
         tap(banana)
+        tap(app.buttons["food.details"])
         tap(app.buttons["food.half"])
         XCTAssertTrue(app.buttons["food.save"].label.contains("53 kcal"), app.buttons["food.save"].label)
         tap(app.buttons["food.save"])
