@@ -215,6 +215,18 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(add.isSelected)
     }
 
+    func testTodayWaterSheetStaysOpenForCustomVolumeWithFoodInDiary() {
+        continueAfterFailure = false
+        let app = layoutApp(["testSummary"])
+        let summary = app.buttons["hydration.summary"]
+        tap(summary)
+        replace("325", in: app.textFields["water.amount"])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        tap(app.buttons["water.save"])
+        XCTAssertTrue(summary.waitForExistence(timeout: 4))
+        XCTAssertTrue(summary.label.contains("Water 325 mL"), summary.label)
+    }
+
     func testIndividualWaterEntriesAreEditableAndDeletable() {
         let app = layoutApp([])
         tab("Today", in: app)

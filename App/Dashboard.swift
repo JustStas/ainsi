@@ -1138,6 +1138,7 @@ struct Home: View {
                         onEdit: editFood,
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) },
                         onOpenDraft: openMeal, onAdd: { startMeal() },
+                        onLogWater: { screen = .water($0) },
                         onLogWeight: { screen = .weight($0) }, onMinimize: minimizeCorrection)
                 .safeAreaInset(edge: .top, spacing: 0) { healthSourceBanner }
                 .navigationTitle("Today")
@@ -1846,6 +1847,7 @@ struct DiaryScreen: View {
     let onCopy: (Food) -> Void
     var onOpenDraft: (CaptureDraftStore) -> Void = { _ in }
     var onAdd: () -> Void = {}
+    var onLogWater: (String) -> Void = { _ in }
     var onLogWeight: (String) -> Void = { _ in }
     var onMinimize: MinimizeFoodCorrection? = nil
 
@@ -2012,7 +2014,7 @@ struct DiaryScreen: View {
                                        fluids: FluidProgress(water: drinks.water, fluids: drinks.fluids, goal: fluidGoal),
                                        target: goals?.calories, macroTargets: targets, isToday: isToday,
                                        compact: compact, onToggle: { setSummary(compact: !compact, for: key) },
-                                       onMinimize: onMinimize, onWaterLogged: { date = Day.date($0) },
+                                       onMinimize: onMinimize, onLogWater: { onLogWater(key) },
                                        onLogWeight: isToday && store.weights[key] == nil ? { onLogWeight(key) } : nil)
         let empty = journal.isEmpty && unfinished.isEmpty && nutrition.status == .unresolved
         let log = List {

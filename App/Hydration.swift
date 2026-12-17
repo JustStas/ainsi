@@ -104,12 +104,10 @@ struct FluidProgress {
 }
 
 struct HydrationRow: View {
-    let day: String
     let progress: FluidProgress
     let simple: Bool
-    var onLoggedDay: ((String) -> Void)? = nil
+    let onLogWater: () -> Void
     @Environment(\.ainsiTheme) private var theme
-    @State private var openedDay: String?
 
     private var waterColor: Color {
         theme.heroAppearance == .dark
@@ -127,7 +125,7 @@ struct HydrationRow: View {
     var body: some View {
         let total = volume(progress.fluids)
         let amount = progress.goal > 0 ? "\(total) of \(volume(Double(progress.goal)))" : total
-        Button { openedDay = day } label: {
+        Button(action: onLogWater) {
             HStack(spacing: 9) {
                 Image(systemName: "drop.fill").foregroundStyle(waterColor)
                 if simple {
@@ -160,9 +158,6 @@ struct HydrationRow: View {
         .accessibilityLabel("Fluids \(amount), Water \(volume(progress.water)), Other drinks \(volume(progress.other))")
         .accessibilityValue(progress.goal > 0 ? "\(volume(progress.remaining)) left" : "")
         .accessibilityHint("Log water or change your daily fluid goal.")
-        .sheet(isPresented: Binding(get: { openedDay != nil }, set: { if !$0 { openedDay = nil } })) {
-            if let openedDay { WaterSheet(day: openedDay, onLoggedDay: onLoggedDay) }
-        }
     }
 
     private var value: some View {

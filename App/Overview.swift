@@ -355,7 +355,7 @@ struct DayNutritionCard: View {
     let compact: Bool
     var onToggle: () -> Void
     var onMinimize: MinimizeFoodCorrection? = nil
-    var onWaterLogged: ((String) -> Void)? = nil
+    var onLogWater: () -> Void = {}
     var onLogWeight: (() -> Void)? = nil
 
     @State private var review: ReviewDay?
@@ -619,7 +619,7 @@ struct DayNutritionCard: View {
     }
 
     private var hydration: some View {
-        HydrationRow(day: nutrition.id, progress: fluids, simple: emptyWithoutGoals, onLoggedDay: onWaterLogged)
+        HydrationRow(progress: fluids, simple: emptyWithoutGoals, onLogWater: onLogWater)
     }
 
     private var macroGrid: some View {
