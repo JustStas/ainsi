@@ -118,6 +118,61 @@ final class CaptureDraftTests: XCTestCase {
         XCTAssertEqual(try local.cloudEntries(), try remote.cloudEntries())
     }
 
+    func testMealRemovalAndUndoThroughTwoPathsToTheSameDiaryFolder() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let real = root.appendingPathComponent("Documents", isDirectory: true)
+        let alias = root.appendingPathComponent("Alias", isDirectory: true)
+        try files.createDirectory(at: real, withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: alias, withDestinationURL: real)
+        let store = CaptureDraftStore(diaryURL: alias.appendingPathComponent("diary"))
+        let meal = CaptureDraftStore(diaryURL: real.appendingPathComponent("diary")).newMeal()
+        try meal.save(CaptureDraft(day: "2026-12-17", note: "Breakfast"), photos: [])
+
+        XCTAssertFalse(store.ownsMealDirectory(root.appendingPathComponent(meal.directory.lastPathComponent)))
+        let removal = try XCTUnwrap(store.stageMealRemoval(meal))
+        XCTAssertFalse(try meal.hasDraftManifest())
+        try store.undoMealRemoval(removal)
+        XCTAssertEqual(try meal.load()?.note, "Breakfast")
+    }
+
+    func testStaleDraftDeletionRefreshesTodayWithoutReplacingUndo() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let diary = Diary(url: root.appendingPathComponent("diary"))
+        let store = diary.captureDraftStore
+        let first = store.newMeal(), stale = store.newMeal()
+        try first.save(CaptureDraft(day: "2026-12-17", note: "Keep Undo"), photos: [])
+        try stale.save(CaptureDraft(day: "2026-12-17", note: "Discarded"), photos: [])
+        diary.deleteDraft(first)
+        let undo = try XCTUnwrap(diary.deletionNotice?.id)
+        try stale.clear()
+        let removed = expectation(forNotification: .ainsiMealDraftRemoved, object: nil) { note in
+            note.object as? URL == stale.directory
+        }
+        diary.deleteDraft(stale)
+        wait(for: [removed], timeout: 1)
+        XCTAssertNil(diary.error)
+        XCTAssertEqual(diary.deletionNotice?.id, undo)
+        XCTAssertTrue(try store.mealSummaries().isEmpty)
+        diary.undoDeletion()
+        XCTAssertEqual(try store.mealSummaries().map(\.id), [first.directory])
+    }
+
+    func testExplicitDiscardNotifiesEvenIfAlreadyGoneButReadingAnEmptyFolderDoesNot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let meal = CaptureDraftStore(diaryURL: root.appendingPathComponent("diary")).newMeal()
+        let removed = expectation(forNotification: .ainsiMealDraftRemoved, object: nil) { note in
+            note.object as? URL == meal.directory
+        }
+        removed.assertForOverFulfill = true
+        XCTAssertNil(try meal.load())
+        try meal.discardMeal()
+        wait(for: [removed], timeout: 1)
+    }
+
     func testUndoRestoresTheSameMealManifestAndLocalPhoto() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -131,7 +186,7 @@ final class CaptureDraftTests: XCTestCase {
         let originalManifest = try Data(contentsOf: manifest)
         let cloud = try store.cloudEntries()
 
-        let removal = try store.stageMealRemoval(meal)
+        let removal = try XCTUnwrap(store.stageMealRemoval(meal))
         XCTAssertFalse(try meal.hasDraftManifest())
         XCTAssertTrue(try store.mealSummaries().isEmpty)
         XCTAssertTrue(try store.cloudEntries().isEmpty)
@@ -153,7 +208,7 @@ final class CaptureDraftTests: XCTestCase {
         // The old, unnumbered active sidecar is also eligible for removal.
         let initial = CaptureDraft(day: "2026-12-01", note: "Breakfast")
         try store.save(initial, photos: [])
-        let removal = try store.stageMealRemoval(store)
+        let removal = try XCTUnwrap(store.stageMealRemoval(store))
         let incoming = CaptureDraft(day: "2026-12-02", note: "Lunch")
         try store.save(incoming, photos: [])
         XCTAssertThrowsError(try store.undoMealRemoval(removal))
@@ -177,8 +232,8 @@ final class CaptureDraftTests: XCTestCase {
         try meal.save(draft, photos: [])
         try otherMeal.save(draft, photos: [])
         XCTAssertThrowsError(try store.stageMealRemoval(otherMeal))
-        let interrupted = try store.stageMealRemoval(meal)
-        let otherRemoval = try otherStore.stageMealRemoval(otherMeal)
+        let interrupted = try XCTUnwrap(store.stageMealRemoval(meal))
+        let otherRemoval = try XCTUnwrap(otherStore.stageMealRemoval(otherMeal))
         try store.clearInterruptedMealRemovals()
         XCTAssertThrowsError(try store.undoMealRemoval(interrupted))
         try otherStore.undoMealRemoval(otherRemoval)

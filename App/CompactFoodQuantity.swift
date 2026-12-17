@@ -51,9 +51,10 @@ struct CompactFoodQuantity: View {
                     .accessibilityIdentifier("food.quantityEquation")
             }
             let choices = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            let presets = draft.compactPresets
             choices {
-                fractionButton(draft.compactHalfLabel, fraction: 0.5, id: "food.half")
-                fractionButton("Full amount", fraction: 1, id: "food.full")
+                fractionButton(presets.smaller, id: "food.half")
+                fractionButton(presets.larger, id: "food.full")
             }
         }
         .onChange(of: focused) { _, field in
@@ -135,7 +136,8 @@ struct CompactFoodQuantity: View {
         .accessibilityIdentifier("food.amountUnit")
     }
 
-    private func fractionButton(_ title: String, fraction: Double, id: String) -> some View {
+    private func fractionButton(_ preset: FoodDraft.PortionPreset, id: String) -> some View {
+        let fraction = preset.multiplier
         let selected = abs((draft.consumedMultiplier ?? 0) - fraction) < 1e-8
         return Button {
             focused = nil
@@ -144,7 +146,7 @@ struct CompactFoodQuantity: View {
         } label: {
             HStack(spacing: 6) {
                 if selected { Image(systemName: "checkmark") }
-                Text(title).fixedSize(horizontal: false, vertical: true)
+                Text(preset.label).fixedSize(horizontal: false, vertical: true)
             }
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 8)

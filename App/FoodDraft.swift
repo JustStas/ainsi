@@ -557,9 +557,34 @@ struct FoodDraft: Identifiable, Codable, Equatable {
         quantity = input
     }
 
-    var compactHalfLabel: String {
-        guard let info = compactCountInfo, info.baseline == 1 else { return "Half amount" }
-        return info.label.display(0.5)
+    struct PortionPreset {
+        let label: String
+        let multiplier: Double
+    }
+
+    var compactPresets: (smaller: PortionPreset, larger: PortionPreset) {
+        if let info = compactCountInfo {
+            let count = info.baseline
+            // A whole is relative to the food, not the quantity in the photo.
+            // Keep both choices within the editor's 10× limit.
+            if count >= 0.1 && count < 1 {
+                return (PortionPreset(label: info.label.display(count), multiplier: 1),
+                        PortionPreset(label: info.label.display(1), multiplier: 1 / count))
+            }
+            return (PortionPreset(label: info.label.display(count / 2), multiplier: 0.5),
+                    PortionPreset(label: info.label.display(count), multiplier: 1))
+        }
+        for unit in [PortionUnit.grams, .millilitres] {
+            if let amount = baselineQuantity(for: unit) {
+                func preset(_ fraction: Double) -> PortionPreset {
+                    let label = FoodCountUnit.compactNumber(amount * fraction) + " " + unit.title
+                    return PortionPreset(label: label, multiplier: fraction)
+                }
+                return (preset(0.5), preset(1))
+            }
+        }
+        return (PortionPreset(label: "Half amount", multiplier: 0.5),
+                PortionPreset(label: "Original amount", multiplier: 1))
     }
 
     mutating func selectCompactFraction(_ fraction: Double) {

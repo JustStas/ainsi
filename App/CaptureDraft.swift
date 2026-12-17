@@ -192,19 +192,29 @@ struct CaptureDraftStore: Equatable {
 
     func ownsMealDirectory(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }
-        let candidate = url.standardizedFileURL
-        let current = directory.standardizedFileURL
-        return candidate.path == current.path ||
-            (candidate.deletingLastPathComponent().path == current.deletingLastPathComponent().path &&
-             isSavedMealName(candidate.lastPathComponent))
+        // Compare the parents, which both exist. On a device /var and
+        // /private/var can resolve differently for an existing meal folder
+        // and the absent legacy draft, or after moving a folder for Undo.
+        let candidate = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let parent = directory.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let name = url.lastPathComponent
+        return candidate.path == parent.path && (name == directory.lastPathComponent || isSavedMealName(name))
     }
 
-    func stageMealRemoval(_ meal: Self) throws -> CaptureDraftRemoval {
+    func stageMealRemoval(_ meal: Self) throws -> CaptureDraftRemoval? {
         let removal = CaptureDraftRemoval(meal: meal)
         let staged = try removalDirectory(removal)
         // A same-directory move preserves the manifest, photographs and file protection.
-        try FileManager.default.moveItem(at: meal.directory, to: staged)
-        NotificationCenter.default.post(name: .ainsiMealDraftRemoved, object: meal.directory)
+        do {
+            try FileManager.default.moveItem(at: meal.directory, to: staged)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            // Today may be showing the old row after a discard or a cloud deletion.
+            // Keep any previous Undo intact and invalidate the stale editor.
+            guard try !meal.hasDraftManifest() else { throw error }
+            meal.notifyRemoval()
+            return nil
+        }
+        meal.notifyRemoval()
         meal.notifyChange()
         return removal
     }
@@ -344,6 +354,10 @@ struct CaptureDraftStore: Equatable {
         notifyChange()
     }
 
+    private func notifyRemoval() {
+        NotificationCenter.default.post(name: .ainsiMealDraftRemoved, object: directory)
+    }
+
     private func notifyChange() {
         NotificationCenter.default.post(name: .init("AinsiSidecarChanged"), object: directory)
     }
@@ -380,6 +394,13 @@ struct CaptureDraftStore: Equatable {
             try FileManager.default.removeItem(at: directory)
             notifyChange()
         } catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+
+    /// Explicit discard also dismisses a stale row if the files are already gone.
+    /// Keep this separate from load(), which cleans up unpublished directories.
+    func discardMeal() throws {
+        try clear()
+        notifyRemoval()
     }
 
     // Build 49 requires an array, even when there are no attachments.
@@ -477,7 +498,9 @@ struct CaptureDraftStore: Equatable {
             }
         }
         for key in existing.keys where entries[key] == nil {
-            try FileManager.default.removeItem(at: destination(key).directory)
+            let target = try destination(key)
+            try FileManager.default.removeItem(at: target.directory)
+            if ownsMealDirectory(target.directory) { target.notifyRemoval() }
         }
         NotificationCenter.default.post(name: .init("AinsiDraftsImported"), object: directory)
     }

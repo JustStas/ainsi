@@ -3323,6 +3323,95 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("365 kcal"), row.label)
     }
 
+    private func addSamplePhoto(in app: XCUIApplication) {
+        tab("Add", in: app)
+        let sample = app.buttons["scan.sample"]
+        reveal(sample, in: app)
+        tap(sample)
+        XCTAssertTrue(app.buttons["scan.previewPhoto"].waitForExistence(timeout: 5))
+    }
+
+    func testDeleteAndUndoSinglePhotoDraftFromToday() throws {
+        let app = launch()
+        addSamplePhoto(in: app)
+
+        func previewImage() throws -> Data {
+            let photo = app.buttons["scan.previewPhoto"]
+            reveal(photo, in: app)
+            tap(photo)
+            let preview = app.images["scan.preview"]
+            XCTAssertTrue(preview.waitForExistence(timeout: 8))
+            let image = try XCTUnwrap(preview.screenshot().image.pngData())
+            tap(app.buttons["scan.previewClose"])
+            XCTAssertTrue(preview.waitForNonExistence(timeout: 5))
+            return image
+        }
+        let original = try previewImage()
+        tab("Today", in: app)
+        let draft = app.buttons["diary.draft"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        XCTAssertTrue(draft.label.contains("Photo draft"), draft.label)
+        snapshot(app, "Delete photo draft")
+        tap(app.buttons["diary.deleteDraft"])
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 4))
+        tap(app.buttons["diary.undo"])
+
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        tap(draft)
+        XCTAssertEqual(try previewImage(), original)
+        tab("Today", in: app)
+        reveal(draft, in: app)
+        draft.swipeLeft()
+        let swipeDelete = app.buttons.matching(NSPredicate(
+            format: "label == 'Delete' AND identifier != 'diary.deleteDraft'"
+        )).firstMatch
+        tap(swipeDelete)
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 4))
+
+        tab("Add", in: app)
+        XCTAssertTrue(app.textViews["scan.note"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["scan.previewPhoto"].exists)
+        tab("Today", in: app)
+        XCTAssertTrue(app.buttons["overview.food"].waitForExistence(timeout: 5))
+        XCTAssertFalse(draft.exists)
+    }
+
+    #if targetEnvironment(simulator)
+    func testDiscardPhotoDraftFromReviewRemovesItFromToday() {
+        continueAfterFailure = false
+        let app = layoutApp(["ainsiStreamFixture"])
+        addSamplePhoto(in: app)
+
+        // Show the photo-only row before analysis so Today has already displayed the draft.
+        tab("Today", in: app)
+        let drafts = app.buttons.matching(identifier: "diary.draft")
+        let draft = drafts.firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        XCTAssertTrue(draft.label.contains("Photo draft"), draft.label)
+        tap(draft)
+        tap(app.buttons["scan.analyze"])
+        let save = app.buttons["food.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 15))
+        XCTAssertTrue(save.label.contains("540 kcal"), save.label)
+
+        tap(app.buttons["scan.options"])
+        tap(app.buttons["scan.clear"])
+        tap(app.buttons["Discard draft"])
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+
+        func assertEmptyToday() {
+            tab("Today", in: app)
+            XCTAssertTrue(app.buttons["overview.food"].waitForExistence(timeout: 5))
+            XCTAssertEqual(drafts.count, 0)
+            XCTAssertFalse(app.buttons["diary.food"].exists)
+        }
+        assertEmptyToday()
+        app.terminate()
+        app.launch()
+        assertEmptyToday()
+    }
+    #endif
+
     func testResumePhotoDraftForOriginalDayAndChangeDateBeforeLogging() {
         let app = launch()
         selectDay(-1, in: app)
@@ -3442,6 +3531,63 @@ extension AinsiUITests {
         let nutrition = app.buttons["food.nutritionDetails"]
         reveal(nutrition, in: app)
         tap(nutrition)
+    }
+
+    func testHalfCrumbleDefaultsToVisiblePortionAndCanDiscardFromBack() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCrumble"])
+        openDraft(in: app)
+        let summary = app.buttons["food.summaryButton"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        XCTAssertTrue(summary.label.contains("½ crumble · ≈160 g, 339 kcal"), summary.label)
+        tap(app.buttons["food.details"])
+        XCTAssertEqual(app.textFields["food.quantity"].value as? String, "0.5")
+        XCTAssertEqual(app.textFields["food.selectedWeight"].value as? String, "160")
+        let half = app.buttons["food.half"], whole = app.buttons["food.full"]
+        XCTAssertTrue(half.label.contains("½ crumble"), half.label)
+        XCTAssertTrue(half.isSelected)
+        XCTAssertTrue(whole.label.contains("1 crumble"), whole.label)
+        XCTAssertFalse(whole.isSelected)
+        snapshot(app, "Half crumble")
+        tap(whole)
+        XCTAssertTrue(summary.label.contains("1 crumble · ≈320 g, 678 kcal"), summary.label)
+        XCTAssertTrue(whole.isSelected)
+        tap(half)
+        XCTAssertTrue(summary.label.contains("½ crumble · ≈160 g, 339 kcal"), summary.label)
+        tap(app.buttons["scan.back"])
+        tap(app.buttons["scan.discardEntire"].firstMatch)
+        XCTAssertTrue(summary.waitForNonExistence(timeout: 5))
+        tab("Today", in: app)
+        XCTAssertTrue(app.buttons["diary.water.entry"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["diary.draft"].exists)
+    }
+
+    func testKeepPhotoThenSwipeDraftBesideWater() {
+        continueAfterFailure = false
+        let app = layoutApp(["testCrumble"])
+        openDraft(in: app)
+        tap(app.buttons["scan.back"])
+        tap(app.buttons["scan.keepInput"].firstMatch)
+        XCTAssertTrue(app.buttons["scan.previewPhoto"].waitForExistence(timeout: 6))
+        tap(app.buttons["scan.close"])
+        let draft = app.buttons["diary.draft"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 6))
+        XCTAssertTrue(draft.label.contains("Photo draft"), draft.label)
+        snapshot(app, "Photo draft and water")
+        draft.swipeLeft()
+        tap(app.buttons["Delete"].firstMatch)
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["diary.undo"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        let water = app.buttons["diary.water.entry"]
+        XCTAssertTrue(water.label.contains("1000 mL"), water.label)
+        snapshot(app, "Water after deleting photo draft")
+        tab("Add", in: app)
+        XCTAssertTrue(app.textViews["scan.note"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["scan.previewPhoto"].exists)
+        tab("Today", in: app)
+        XCTAssertTrue(water.waitForExistence(timeout: 5))
+        XCTAssertFalse(draft.exists)
     }
 
     func testCompactFoodReviewShowsCountWeightAndFourMacros() {

@@ -394,6 +394,21 @@ struct QuantityEditingArea: UIViewRepresentable {
                                          foods: FoodDraft.recognized([CorrectionFixture.wrap(corrected: false)]))
                 try? diary.captureDraftStore.save(draft, photos: [])
             }
+            if UserDefaults.standard.bool(forKey: "testCrumble"), !FileManager.default.fileExists(atPath: url.path),
+               !FileManager.default.fileExists(atPath: diary.captureDraftStore.directory.path) {
+                let item = Food(name: "Red fruit crumble", portion: "½ crumble", kcal: 339,
+                                protein: 3.8, fat: 12, carbs: 53, fiber: 3, sourceType: "estimate",
+                                servingCount: 0.5, gramsPerServing: 320, portionWeightEstimated: true,
+                                icon: "apple_pie", countUnit: FoodCountUnit(singular: "crumble", plural: "crumbles"))
+                let day = Day.key(.now)
+                let photo = CapturePhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 120, height: 120)).image { context in
+                    UIColor.systemPink.setFill()
+                    context.cgContext.fillEllipse(in: CGRect(x: 10, y: 10, width: 100, height: 100))
+                })
+                let draft = CaptureDraft(day: day, foods: FoodDraft.recognized([item]), photoIDs: [photo.id])
+                _ = diary.saveWater(ml: 1000, day: day)
+                try? diary.captureDraftStore.newMeal().save(draft, photos: [photo])
+            }
             let multipleSources = UserDefaults.standard.bool(forKey: "testHealthSources")
             if multipleSources || UserDefaults.standard.bool(forKey: "testImportedTotal"),
                !FileManager.default.fileExists(atPath: url.path) {
@@ -1134,7 +1149,7 @@ struct Home: View {
 
     private var diaryPage: some View {
         NavigationStack {
-            DiaryScreen(date: $date, today: today,
+            DiaryScreen(date: $date, today: today, isCurrentTab: tab == .today,
                         onEdit: editFood,
                         onRepeat: { screen = .repeatFood($0, day: Day.key(today)) }, onCopy: { screen = .copy($0) },
                         onOpenDraft: openMeal, onAdd: { startMeal() },
@@ -1749,20 +1764,37 @@ private struct DiaryDraftRow: View {
     @Environment(\.ainsiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
+    let open: () -> Void
+    let delete: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Draft").font(.caption.bold()).foregroundStyle(theme.muted)
-                Text(verbatim: title).font(.headline).foregroundStyle(theme.ink)
-                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 2).truncationMode(.tail)
+        HStack(spacing: 6) {
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Draft").font(.caption.bold()).foregroundStyle(theme.muted)
+                        Text(verbatim: title).font(.headline).foregroundStyle(theme.ink)
+                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 2).truncationMode(.tail)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
+                }
+                .padding(.leading, 16).padding(.vertical, 10)
+                .padding(.trailing, 6).contentShape(Rectangle())
             }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(theme.muted)
-                .accessibilityHidden(true)
+            .accessibilityLabel("Draft, " + title)
+            .accessibilityIdentifier("diary.draft")
+            Divider().frame(height: 22)
+            Button(action: delete) {
+                Image(systemName: "trash").font(.body).foregroundStyle(theme.muted)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Delete draft, " + title)
+            .accessibilityIdentifier("diary.deleteDraft")
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .buttonStyle(.plain)
+        .padding(.trailing, 6)
         .frame(minHeight: 44)
         .background(Theme.panelShape.fill(theme.panel))
         .overlay {
@@ -1846,6 +1878,8 @@ struct DiaryScreen: View {
     @AppStorage("foodLogSort") private var foodLogSort = FoodLogSort.newest
     @Binding var date: Date
     let today: Date
+    var isCurrentTab = true
+    @Environment(\.scenePhase) private var scenePhase
     let onEdit: (Food) -> Void
     let onRepeat: (Food) -> Void
     let onCopy: (Food) -> Void
@@ -1949,6 +1983,13 @@ struct DiaryScreen: View {
             compactDay = nil
         }
         .onAppear(perform: refreshDrafts)
+        .onChange(of: isCurrentTab && scenePhase == .active) { _, visible in
+            if visible { refreshDrafts() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .ainsiMealDraftRemoved)) { notification in
+            guard let directory = notification.object as? URL else { return }
+            drafts.removeAll { $0.id.standardizedFileURL.path == directory.standardizedFileURL.path }
+        }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { notification in
             guard let directory = notification.object as? URL,
                   store.captureDraftStore.ownsMealDirectory(directory) else { return }
@@ -2060,14 +2101,15 @@ struct DiaryScreen: View {
             if !unfinished.isEmpty {
                 Section {
                     ForEach(unfinished) { draft in
-                        Button { if !suppressRowTap { onOpenDraft(draft.store) } } label: {
-                            DiaryDraftRow(title: draft.title)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Draft, " + draft.title)
-                        .accessibilityIdentifier("diary.draft")
+                        DiaryDraftRow(title: draft.title, open: {
+                            if !suppressRowTap { onOpenDraft(draft.store) }
+                        }, delete: {
+                            if !suppressRowTap { store.deleteDraft(draft.store) }
+                        })
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button("Delete", systemImage: "trash", role: .destructive) {
+                            // The disk change drives removal. UIKit's automatic destructive
+                            // swipe can otherwise delete the last row a second time.
+                            Button("Delete", systemImage: "trash") {
                                 store.deleteDraft(draft.store)
                             }.tint(.red)
                         }

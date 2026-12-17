@@ -995,7 +995,7 @@ enum FoodLogSort: String, CaseIterable {
 
     func deleteDraft(_ draft: CaptureDraftStore) {
         do {
-            let removal = try captureDraftStore.stageMealRemoval(draft)
+            guard let removal = try captureDraftStore.stageMealRemoval(draft) else { return }
             forgetDeletion()
             deletion = .draft(removal)
         } catch {

@@ -370,14 +370,17 @@ struct Capture: View {
             .confirmationDialog("Discard the entire draft?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
                 Button("Discard draft", role: .destructive, action: resetDraft)
             }
-            .confirmationDialog("Discard these results and edits? Your description and photos will stay.",
-                                isPresented: $confirmingBack, titleVisibility: .visible) {
-                Button("Discard results", role: .destructive) {
+            .confirmationDialog("Leave this review?", isPresented: $confirmingBack, titleVisibility: .visible) {
+                Button("Edit description and photos") {
                     session.drafts.removeAll()
                     expandedFood = nil
                     session.summary = ""
                     checkpoint()
-                }
+                }.accessibilityIdentifier("scan.keepInput")
+                Button("Discard entire draft", role: .destructive, action: resetDraft)
+                    .accessibilityIdentifier("scan.discardEntire")
+            } message: {
+                Text("Going back clears the analysis and your edits. You can keep your description and photos or discard the entire draft.")
             }
             .sheet(item: $pendingConsent) { request in
                 AnalysisConsentSheet {
@@ -772,7 +775,7 @@ struct Capture: View {
             Button("How analysis uses your data", systemImage: "info.circle") { showingPrivacy = true }
                 .font(.footnote).foregroundStyle(theme.muted).accessibilityIdentifier("scan.privacy")
         }
-        #if DEBUG && targetEnvironment(simulator)
+        #if DEBUG
         if isTestDiary && !UserDefaults.standard.bool(forKey: "testFoodLayout") {
             Button("Sample photo") {
                 let preview = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 120)).image { _ in
@@ -1609,9 +1612,16 @@ struct Capture: View {
     }
 
     private func resetDraft() {
-        clearEditor()
         do {
-            try draftStore?.clear()
+            let source = draftStore
+            if embedded {
+                try source?.discardMeal()
+                // The removal notification may already have reset this editor.
+                if let source, mealStore == source { invalidateRemovedMeal(at: source.directory) }
+            } else {
+                try source?.clear()
+                clearEditor()
+            }
             lastStored = nil
             recovery = .ready
             draftWriteFailed = false

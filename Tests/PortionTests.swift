@@ -887,7 +887,7 @@ final class CompactPortionTests: XCTestCase {
                         servingCount: 1, gramsPerServing: 180, portionWeightEstimated: true, countUnit: sandwich)
         var draft = FoodDraft(item)
         XCTAssertEqual(item.compactPortion, "1 sandwich · ≈180 g")
-        XCTAssertEqual(draft.compactHalfLabel, "½ sandwich")
+        XCTAssertEqual(draft.compactPresets.smaller.label, "½ sandwich")
         XCTAssertEqual(sandwich.display(1.001), "1 sandwich")
         draft.selectCompactFraction(0.5)
         XCTAssertEqual(draft.compactCount, "0.5")
@@ -928,7 +928,7 @@ final class CompactPortionTests: XCTestCase {
             XCTAssertEqual(item.portionDisplay, "5 cookies")
             XCTAssertTrue(draft.selectUnit(.grams))
             XCTAssertEqual(draft.food?.portionDisplay, "75 g")
-            XCTAssertEqual(draft.compactHalfLabel, "Half amount")
+            XCTAssertEqual(draft.compactPresets.smaller.label, "2½ cookies")
             draft.selectCompactFraction(0.5)
             XCTAssertEqual(draft.compactCount, "2.5")
             XCTAssertEqual(draft.compactWeight, "37.5")
@@ -1025,7 +1025,7 @@ final class CompactPortionTests: XCTestCase {
         var draft = FoodDraft(Food(name: "Lunch", portion: "1 wrap", kcal: 180, gramsPerServing: 120))
         draft.portion = "1 sandwich"
         XCTAssertEqual(draft.compactCountUnit, "sandwich")
-        XCTAssertEqual(draft.compactHalfLabel, "½ sandwich")
+        XCTAssertEqual(draft.compactPresets.smaller.label, "½ sandwich")
         XCTAssertEqual(draft.food?.compactPortion, "1 sandwich · 120 g")
     }
 }

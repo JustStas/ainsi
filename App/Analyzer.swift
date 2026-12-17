@@ -252,6 +252,7 @@ enum Analyzer {
         Follow the supplied schema. Country is a search preference. Set market to the ISO country of the product or menu used, even when it differs from the user’s location. Set recipeChanged to false unless a correction changes the recipe. Set quantityChanged to true only when the latest correction explicitly changes the original serving count, portion size or pieces per serving. Otherwise set it to false and copy the original counts and portion measurements exactly for corrections. A change to an ingredient alone does not change the portion. Keep countUnit unchanged when correcting only ingredients.
         Count clearly visible or stated items instead of defaulting to "1 serving". Use the shortest natural English countUnit (singular and plural nouns, each at most two words and 18 characters, no numbers or sizes). Give a concise portion, e.g. "5 cookies" or "½ sandwich". Use null for countUnit if no reliable count or meaningful unit exists, e.g. rice by weight. Never guess hidden items. Give servingGrams as well as a count whenever possible.
         For loose items quantity is the count, piecesPerServing is null, and measurements are per WHOLE item. Five loose cookies weighing 75 g together: quantity 5, countUnit {"singular":"cookie","plural":"cookies"}, servingGrams 15. One visible half of a sandwich weighing 90 g: quantity 0.5, countUnit {"singular":"sandwich","plural":"sandwiches"}, servingGrams 180, nutrition for the visible half only. Two halves of one sandwich count as one sandwich. A fractional quantity requires an identifiable part of a whole, a non-null countUnit and null piecesPerServing. Otherwise quantity is a positive integer.
+        A crumble, tart, pizza or other food made as one whole also counts, even in its baking dish. When the original outline and cut edges show a clear fraction remaining, use that visible fraction. A missing quarter leaves 0.75. For half a crumble left, use quantity 0.5, portion "½ crumble", countUnit {"singular":"crumble","plural":"crumbles"} and piecesPerServing null. Estimate the visible weight first, then divide by quantity for servingGrams of the whole. Report calories, nutrients and ingredients only for the part shown. Unless the user specifies otherwise, exclude the missing part and food on neighbouring plates. Do not infer what was eaten or deduce a fraction from empty space in a container alone.
         For a box or defined serving containing equal pieces, quantity counts boxes or servings, piecesPerServing counts the pieces in ONE box or serving, countUnit names one piece, and servingGrams covers ONE box or serving. Never multiply a loose item's count twice. Otherwise piecesPerServing is null.
         Nutrients are numbers (kcal & grams) for the TOTAL listed quantity of each line, or null for unavailable.
         Keep notes and summaries brief. Only mention specific assumptions, source conflicts or choices that affect what the user logs. Omit generic disclaimers, approximation symbols and repetitions of displayed values. Leave them empty when there is nothing actionable.
@@ -836,6 +837,19 @@ enum Analyzer {
         guard let value, value.isFinite, value > 0, value <= 100_000 else { return nil }
         return value
     }
+    // A missing label should not turn an explicit half into a whole. Only
+    // recover the noun when both the number and the portion identify a half.
+    private static func halfUnit(_ line: Line) -> FoodCountUnit? {
+        guard line.quantity == 0.5, line.piecesPerServing == nil, let portion = line.portion else { return nil }
+        let words = portion.lowercased().split(whereSeparator: \.isWhitespace)
+        guard let noun = words.last,
+              ["½", "0.5", "1/2", "half", "half a", "half an"].contains(words.dropLast().joined(separator: " ")),
+              noun.allSatisfy(\.isLetter) else { return nil }
+        if let known = FoodCountUnit.legacy("1 \(noun)", count: 1) { return known }
+        guard line.name.lowercased().split(whereSeparator: { !$0.isLetter }).contains(noun) else { return nil }
+        return FoodCountUnit(singular: String(noun), plural: String(noun) + "s").validated
+    }
+
     static func review(_ responseLine: Line, restaurant: String, country: String, stream: ResponseStream,
                        website: String = "", hasImages: Bool = true, isCorrection: Bool = false) async -> Food {
         var line = responseLine
@@ -856,7 +870,7 @@ enum Analyzer {
         item.restaurant = restaurant.isEmpty ? line.restaurant ?? "" : restaurant
         item.note = line.note ?? ""
         item.sourceType = "unknown"
-        item.countUnit = line.countUnit?.validated
+        item.countUnit = line.countUnit?.validated ?? halfUnit(line)
         item.servingCount = line.quantity ?? 1
         item.gramsPerServing = servingMeasurement(line.servingGrams)
         item.millilitresPerServing = servingMeasurement(line.servingMillilitres)

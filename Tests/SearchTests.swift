@@ -1049,6 +1049,54 @@ extension SearchTests {
         XCTAssertEqual(official.sugars ?? -1, 5.4, accuracy: 0.0001)
     }
 
+    func testRemainingHalfOfBakedWholeUsesVisibleTotalsAndScalesToWhole() async throws {
+        let json = #"""
+        {"name":"Apple and berry crumble","portion":"½ crumble","countUnit":{"singular":"crumble","plural":"crumbles"},
+         "sourceType":"estimate","quantity":0.5,"piecesPerServing":null,"servingGrams":320,"servingWeightEstimated":true,
+         "kcal":339,"protein":4,"fat":15,"carbs":47,"fiber":4,
+         "ingredients":[{"name":"Fruit filling","grams":100,"kcal":65,"protein":0.5,"fat":0.2,"carbs":15,"fiber":2},
+                        {"name":"Crumble topping","grams":60,"kcal":274,"protein":3.5,"fat":14.8,"carbs":32,"fiber":2}]}
+        """#
+        let line = try JSONDecoder().decode(Analyzer.Line.self, from: Data(json.utf8))
+        let item = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+        XCTAssertEqual(item.compactPortion, "½ crumble · ≈160 g")
+        XCTAssertEqual(item.multiplier, 1)
+        XCTAssertEqual(item.kcal, 339)
+        XCTAssertEqual(item.ingredients?.compactMap(\.grams).reduce(0, +), 160)
+        var draft = FoodDraft(item)
+        XCTAssertEqual(draft.compactCount, "0.5")
+        XCTAssertEqual(draft.compactWeight, "160")
+        let presets = draft.compactPresets
+        XCTAssertEqual(presets.smaller.label, "½ crumble")
+        XCTAssertEqual(presets.smaller.multiplier, draft.consumedMultiplier)
+        XCTAssertEqual(presets.larger.label, "1 crumble")
+        draft.selectCompactFraction(presets.larger.multiplier)
+        let whole = try XCTUnwrap(draft.food)
+        XCTAssertEqual(whole.compactPortion, "1 crumble · ≈320 g")
+        XCTAssertEqual([whole].total(\.kcal).value, 678)
+        XCTAssertEqual([whole].total(\.fiber).value, 8)
+        draft.selectCompactFraction(presets.smaller.multiplier)
+        XCTAssertEqual(draft.food?.compactPortion, "½ crumble · ≈160 g")
+        XCTAssertEqual(draft.portionNutritionText(for: .kcal, editing: false), "339")
+    }
+
+    func testMissingCountUnitRequiresAnExplicitMatchingHalf() async {
+        var line = Analyzer.Line(name: "Apple crumble", portion: "½ crumble", sourceType: "estimate",
+                                 quantity: 0.5, kcal: 339, servingGrams: 320)
+        for portion in ["½ crumble", "half a crumble", "1/2 crumble"] {
+            line.portion = portion
+            let item = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+            XCTAssertEqual(item.compactPortion, "½ crumble · ≈160 g")
+            XCTAssertEqual(item.kcal, 339)
+        }
+        for portion in ["1 crumble", "½ serving", "½ dish", "½ crumble with custard"] {
+            line.portion = portion
+            let item = await Analyzer.review(line, restaurant: "", country: "GB", stream: ResponseStream())
+            XCTAssertNil(item.countUnit)
+            XCTAssertNil(item.kcal)
+        }
+    }
+
     func testCountLabelsRejectMeasurementsAndFractionsRequireACountableItem() async {
         let bad = FoodCountUnit(singular: "1 serving", plural: "servings")
         var line = Analyzer.Line(name: "Rice", sourceType: "estimate", quantity: 1, kcal: 180,
