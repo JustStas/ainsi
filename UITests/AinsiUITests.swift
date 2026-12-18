@@ -1864,6 +1864,31 @@ final class AinsiUITests: XCTestCase {
         XCTAssertTrue(app.textViews["scan.note"].waitForExistence(timeout: 6))
     }
 
+    func testQuickTourInLightAndDark() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for mode in ["light", "dark"] {
+            app.launchArguments = ["-testDiary", UUID().uuidString,
+                                   "-testThemeDefaults", UUID().uuidString,
+                                   "-appearancePreferences", "{ mode = \(mode); background = neutral; }"]
+            app.launch()
+            tap(app.buttons["settings.open"])
+            showAndTap(app.buttons["settings.tour"], in: app)
+            for index in 1...3 {
+                XCTAssertTrue(app.staticTexts["tour.tip.\(index)"].waitForExistence(timeout: 8))
+                XCTAssertTrue(app.buttons["tour.end"].isHittable)
+                XCTAssertTrue(app.buttons[index < 3 ? "tour.next" : "tour.addFood"].isHittable)
+                snapshot(app, "quick-tour-\(mode)-\(index)")
+                if index < 3 { tap(app.buttons["tour.next"]) }
+            }
+            tap(app.buttons["tour.end"])
+            XCTAssertTrue(app.buttons["tour.end"].waitForNonExistence(timeout: 4))
+            XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["settings.open"].isHittable)
+            app.terminate()
+        }
+    }
+
     func testFirstLaunchManualPlanAndReplay() {
         let app = firstLaunchApp()
         acceptNotices(app)

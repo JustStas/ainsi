@@ -1,11 +1,21 @@
 import SwiftUI
 
-// Measurements cross a List, NavigationStack and TabView. Keep them local to
-// one tour, and only measure the actual visible diary while the tour is open.
+// Today may already be mounted when the tour starts. Give both tabs a stable
+// reference, but only measure visible views while a tour is active.
 @Observable final class QuickTourTargets {
     var summary: CGRect = .zero
     var goal: CGRect = .zero
     var food: CGRect = .zero
+    private(set) var isActive = false
+
+    func start() {
+        summary = .zero
+        goal = .zero
+        food = .zero
+        isActive = true
+    }
+
+    func end() { isActive = false }
 }
 
 extension EnvironmentValues {
@@ -24,19 +34,24 @@ struct QuickTourAnchor: View {
     }
 
     var body: some View {
-        if isToday, let targets {
-            Color.clear
-                .allowsHitTesting(false)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                    switch target {
-                    case .summary: targets.summary = frame
-                    case .food: targets.food = frame
-                    case .goal: targets.goal = frame
+        if isToday, let targets, targets.isActive {
+            // TabView can reuse the same frame when returning from Progress.
+            // Publish it again on appearance, even if its size hasn't changed.
+            GeometryReader { proxy in
+                let frame = proxy.frame(in: .global)
+                Color.clear
+                    .onChange(of: frame, initial: true) { _, frame in
+                        switch target {
+                        case .summary: targets.summary = frame
+                        case .food: targets.food = frame
+                        case .goal: targets.goal = frame
+                        }
                     }
-                }
-                .onDisappear {
-                    if target == .food { targets.food = .zero }
-                }
+                    .onDisappear {
+                        if target == .food { targets.food = .zero }
+                    }
+            }
+            .allowsHitTesting(false)
         }
     }
 }
@@ -44,6 +59,8 @@ struct QuickTourAnchor: View {
 struct QuickTour: View {
     private enum Step: Int { case day = 1, progress, food }
     @State private var step = Step.day
+    @State private var visibleStep: Step?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
     @Binding var tab: HomeTab
@@ -51,6 +68,13 @@ struct QuickTour: View {
     let today: String
     let end: () -> Void
     let addFood: () -> Void
+
+    // The tour floats above either appearance, using the inverse text/surface
+    // pair and the corresponding high-contrast accent from the selected icon.
+    private var accent: Color {
+        ThemeBackground.neutral.palette(for: theme.heroAppearance == .light ? .dark : .light,
+                                        accent: .current).accent
+    }
 
     private var hasTarget: Bool { store.targets(on: today)?.calories != nil }
     private var manual: Bool { hasTarget && store.settings.manualTargets == true }
@@ -69,36 +93,56 @@ struct QuickTour: View {
             let showButton = !food.isEmpty && safe.contains(food) && food.maxY <= safe.maxY - 64
             let focus = focusRect(safe: safe, summary: summary, food: showButton ? food : nil)
             let below = safe.maxY - focus.maxY > focus.minY - safe.minY
+            // Keep a visible gap on compact screens. The card can scroll when
+            // its intrinsic height exceeds the space beside the highlighted row.
+            let gap: CGFloat = focus.isEmpty ? 0 : 20
             let space = below ? safe.maxY - focus.maxY : focus.minY - safe.minY
-            let height = max(0, min(safe.height - 16, max(218, space - 26)))
-            let y = below ? min(focus.maxY + 18, safe.maxY - height - 8)
-                          : max(safe.minY + 8, focus.minY - height - 18)
+            let height = max(0, min(safe.height - 16, max(156, space - gap - 8)))
+            let y = below ? min(focus.maxY + gap, safe.maxY - height - 8)
+                          : max(safe.minY + 8, focus.minY - gap - height)
 
             ZStack(alignment: .topLeading) {
-                Color.black.opacity(0.47).ignoresSafeArea()
-                    .overlay { outline(focus).blendMode(.destinationOut) }
+                Color.black.opacity(0.54).ignoresSafeArea()
+                    .overlay {
+                        if visibleStep == step { outline(focus).blendMode(.destinationOut) }
+                    }
                     .compositingGroup()
-                outline(focus, border: true)
-                    .allowsHitTesting(false)
-                if step == .food && !focus.isEmpty {
-                    Button(action: addFood) { Color.clear.contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
-                        .frame(width: focus.width, height: focus.height)
-                        .position(x: focus.midX, y: focus.midY)
-                        .accessibilityHidden(true)
+                if visibleStep == step {
+                    outline(focus, border: true)
+                        .allowsHitTesting(false)
+                    if step == .food && !focus.isEmpty {
+                        Button(action: addFood) { Color.clear.contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .frame(width: focus.width, height: focus.height)
+                            .position(x: focus.midX, y: focus.midY)
+                            .accessibilityHidden(true)
+                    }
+                    ViewThatFits(in: .vertical) {
+                        card(showButton: showButton)
+                        ScrollView { card(showButton: showButton) }
+                    }
+                    .clipShape(Theme.panelShape)
+                    .background {
+                        Theme.panelShape.fill(theme.ink)
+                            .shadow(color: .black.opacity(0.34), radius: 16, y: 10)
+                            .shadow(color: .black.opacity(0.20), radius: 3, y: 2)
+                    }
+                    .overlay { TourBorder(accent: accent) }
+                    .frame(width: max(0, min(safe.width - 32, 420)), height: height, alignment: below ? .top : .bottom)
+                    .position(x: safe.midX, y: y + height / 2)
                 }
-                ViewThatFits(in: .vertical) {
-                    card(showButton: showButton)
-                    ScrollView { card(showButton: showButton) }
-                }
-                .background(theme.panel, in: Theme.panelShape)
-                .frame(width: max(0, min(safe.width - 32, 420)), height: height, alignment: below ? .top : .bottom)
-                .position(x: safe.midX, y: y + height / 2)
             }
             .contentShape(Rectangle())
             .accessibilityAction(.escape, end)
-            .onChange(of: step) { _, page in
-                tab = page == .progress ? .progress : .today
+            .task(id: step) {
+                tab = step == .progress ? .progress : .today
+                // Leave only the dimmer during the native tab crossfade. The
+                // next tip appears at its measured destination with fresh controls.
+                do { try await Task.sleep(for: .milliseconds(300)) }
+                catch { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    visibleStep = step
+                }
             }
         }
     }
@@ -115,7 +159,8 @@ struct QuickTour: View {
     private func focusRect(safe: CGRect, summary: CGRect, food: CGRect?) -> CGRect {
         if step == .day || step == .progress {
             guard !summary.isEmpty, summary.intersects(safe) else {
-                return CGRect(x: safe.midX, y: safe.minY, width: 0, height: 0)
+                // While the tab lays out, keep the top of Today visible.
+                return CGRect(x: safe.midX, y: step == .day ? safe.maxY : safe.minY, width: 0, height: 0)
             }
             return summary.insetBy(dx: step == .progress ? -6 : 0, dy: 0).intersection(safe)
         }
@@ -128,8 +173,12 @@ struct QuickTour: View {
     private func outline(_ rect: CGRect, border: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24)
         return Group {
-            if border { shape.stroke(.white, lineWidth: 2) }
-            else { shape.fill(.black) }
+            if border {
+                shape.stroke(.white.opacity(theme.heroAppearance == .dark ? 0.65 : 1), lineWidth: 2)
+                    .shadow(color: .black.opacity(0.35), radius: 3)
+            } else {
+                shape.fill(.black)
+            }
         }
         .frame(width: rect.width, height: rect.height)
         .position(x: rect.midX, y: rect.midY)
@@ -137,9 +186,16 @@ struct QuickTour: View {
     }
 
     private func card(showButton: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("TIP  \(step.rawValue) / 3").font(.footnote.bold()).foregroundStyle(theme.positive)
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles").accessibilityHidden(true)
+                    Text("TIP \(step.rawValue) OF 3").font(.caption.bold()).tracking(0.5)
+                }
+                .font(.footnote)
+                .foregroundStyle(accent)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(accent.opacity(0.13), in: Capsule())
                 Spacer()
                 Button(action: end) {
                     Text("End tour").font(.subheadline.weight(.medium))
@@ -147,10 +203,10 @@ struct QuickTour: View {
                 }
                 .accessibilityIdentifier("tour.end")
             }
-            Text(title(showButton: showButton)).font(.title3.bold()).foregroundStyle(theme.ink)
+            Text(title(showButton: showButton)).font(.title3.bold()).foregroundStyle(theme.panel)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("tour.tip.\(step.rawValue)")
-            Text(note(showButton: showButton)).font(.subheadline).foregroundStyle(theme.muted)
+            Text(note(showButton: showButton)).font(.subheadline).foregroundStyle(theme.panel.opacity(0.89))
             HStack {
                 if step != .day {
                     Button { step = step == .progress ? .day : .progress } label: {
@@ -166,16 +222,20 @@ struct QuickTour: View {
                     case .food: addFood()
                     }
                 } label: {
-                    Text(step == .food ? "Add food" : "Next")
-                        .padding(.horizontal, 16).frame(minWidth: 120, minHeight: 44)
-                        .foregroundStyle(theme.bg).background(theme.positive, in: Capsule())
+                    HStack(spacing: 8) {
+                        Text(step == .food ? "Add food" : "Next")
+                        Image(systemName: step == .food ? "plus" : "arrow.forward")
+                            .font(.subheadline.bold()).accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 16).frame(minWidth: 112, minHeight: 44)
+                    .foregroundStyle(theme.ink).background(accent, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(step == .food ? "tour.addFood" : "tour.next")
             }
-            .font(.headline).padding(.top, 6)
+            .font(.headline).padding(.top, 4)
         }
-        .tint(theme.accent)
+        .tint(theme.panel)
         .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 14)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -208,5 +268,31 @@ struct QuickTour: View {
             if showButton { return "Tap Add food for a photo, barcode or manual entry. The + menu also has water and weight." }
             return "Open the + menu to add food, water or weight. Start a meal with a photo, barcode or manual entry."
         }
+    }
+}
+
+/// Only the thin rim moves. Keeping the animation in its own view leaves
+/// layout, text, the cutout and all touch targets stationary.
+private struct TourBorder: View {
+    let accent: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Theme.panelShape.strokeBorder(accent.opacity(0.60), lineWidth: 1)
+            .overlay {
+                if !reduceMotion && scenePhase == .active {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                        let time = context.date.timeIntervalSinceReferenceDate
+                        let angle = Angle.degrees(time.truncatingRemainder(dividingBy: 5) * 72)
+                        let sheen = AngularGradient(colors: [.clear, accent, .white, accent, .clear],
+                                                    center: .center, startAngle: angle, endAngle: angle + .degrees(64))
+                        Theme.panelShape.strokeBorder(sheen, lineWidth: 2)
+                            .shadow(color: accent.opacity(0.65), radius: 4)
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

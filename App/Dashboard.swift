@@ -770,7 +770,7 @@ private struct ThemePresentation: ViewModifier {
 struct Home: View {
     @EnvironmentObject private var store: Diary
     @AppStorage("showQuickTour", store: Ainsi.testSetupDefaults) private var showQuickTour = false
-    @State private var quickTour: QuickTourTargets?
+    @State private var quickTour = QuickTourTargets()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var health: HealthService
@@ -909,12 +909,12 @@ struct Home: View {
             }
         }
         .environment(\.quickTourTargets, quickTour)
-        .allowsHitTesting(quickTour == nil)
-        .accessibilityHidden(quickTour != nil)
+        .allowsHitTesting(!quickTour.isActive)
+        .accessibilityHidden(quickTour.isActive)
         .overlay {
-            if let quickTour {
-                QuickTour(tab: $tab, targets: quickTour, today: Day.key(today), end: { self.quickTour = nil }) {
-                    self.quickTour = nil
+            if quickTour.isActive {
+                QuickTour(tab: $tab, targets: quickTour, today: Day.key(today), end: quickTour.end) {
+                    quickTour.end()
                     startMeal()
                 }
             }
@@ -927,7 +927,7 @@ struct Home: View {
             date = today
             tab = .today
             showingAdd = false
-            quickTour = QuickTourTargets()
+            quickTour.start()
         }
         .onChange(of: tab) { _, _ in showingAdd = false }
         .onChange(of: screen?.id) { _, _ in showingAdd = false }
@@ -1007,7 +1007,7 @@ struct Home: View {
 
     private func openIncomingURL() async {
         guard let url = pendingURL else { return }
-        quickTour = nil
+        quickTour.end()
         dayLogReview = nil
         let file: Result<Food, Error>?
         if SharedFood.accepts(url) {
@@ -1060,7 +1060,7 @@ struct Home: View {
     }
 
     private func checkDayLogReview() {
-        guard incomingURL == nil, !showQuickTour, quickTour == nil else { return }
+        guard incomingURL == nil, !showQuickTour, !quickTour.isActive else { return }
         #if DEBUG
         let defaults = UserDefaults.standard
         if defaults.string(forKey: "testDayLogReview") == nil,
