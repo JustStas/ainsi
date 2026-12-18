@@ -4608,9 +4608,9 @@ extension AinsiUITests {
         XCTAssertTrue(save.waitForExistence(timeout: 8))
         XCTAssertTrue(save.label.contains("3 of 3") && save.label.contains("989 kcal"), save.label)
         tap(save)
-        let entries = app.buttons.matching(identifier:"diary.food")
-        XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 8))
-        XCTAssertEqual(entries.count, 6)
+        // The compact diary only exposes the rows currently on screen.
+        let count = app.staticTexts["diary.count"]
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "6 entries", timeout: 8))
 
         let yesterday = dayButton(-1, in: app)
         tap(yesterday)
@@ -4630,13 +4630,13 @@ extension AinsiUITests {
         XCTAssertTrue(add.label.contains("Add 2 foods"), add.label)
         XCTAssertTrue(add.label.contains("120 kcal"), add.label)
         tap(add)
-        XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 8))
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "2 entries", timeout: 8))
         XCTAssertTrue(yesterday.wait(for: \.isSelected, toEqual: true, timeout: 3))
-        XCTAssertEqual(entries.count, 2)
+        let entries = app.buttons.matching(identifier: "diary.food")
         XCTAssertTrue(entries.allElementsBoundByIndex.contains { $0.label.contains("BBQ Dip") })
         XCTAssertTrue(entries.allElementsBoundByIndex.contains { $0.label.contains("Hot Honey Dip") })
         selectDay(0, in: app)
-        XCTAssertEqual(entries.count, 6)
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "6 entries", timeout: 5))
     }
 
     func testUndoCorrectionWithoutChangingThePortion() {
