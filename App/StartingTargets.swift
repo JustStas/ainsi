@@ -265,12 +265,12 @@ struct StartingTargetsScreen: View {
 
             heading("How do you want to start?", detail: "Track meals, water and weight with or without a goal. No account needed.")
             VStack(spacing: 12) {
-                choice("Calculate my targets", detail: "Estimate calories for my goal.", icon: "scope",
-                       color: theme.positive, id: "calculate") { path = [.profile] }
-                choice("I know my targets", detail: "Enter my own numbers.", icon: "square.and.pencil",
-                       color: theme.accent, id: "manual") { path = [.manual] }
-                choice("Just log food", detail: "Start without a target.", icon: "book",
-                       color: theme.protein, id: "logOnly") { commit(.logOnly, showSetup: false) }
+                OnboardingChoice("Calculate my targets", detail: "Estimate calories for my goal.", icon: "scope",
+                                 color: theme.positive, id: "calculate") { path = [.profile] }
+                OnboardingChoice("I know my targets", detail: "Enter my own numbers.", icon: "square.and.pencil",
+                                 color: theme.accent, id: "manual") { path = [.manual] }
+                OnboardingChoice("Just log food", detail: "Start without a target.", icon: "book",
+                                 color: theme.protein, id: "logOnly") { commit(.logOnly, showSetup: false) }
                 Button("Set up connections or take a tour") { commit(.logOnly) }
                     .font(.footnote.weight(.semibold)).foregroundStyle(theme.accent)
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -288,26 +288,18 @@ struct StartingTargetsScreen: View {
         }
     }
 
-    private func choice(_ title: String, detail: String, icon: String, color: Color, id: String,
-                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.title2.weight(.semibold)).foregroundStyle(color)
-                    .frame(width: 44, height: 44).background(color.opacity(0.12), in: Circle())
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.headline)
-                    Text(detail).font(.subheadline).foregroundStyle(theme.muted)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(theme.muted)
+    private func note(_ title: String, detail: String, icon: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            OnboardingIcon(icon: icon, color: color, size: 36)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(theme.muted)
             }
-            .multilineTextAlignment(.leading)
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.panel, in: Theme.panelShape)
-            .contentShape(Theme.panelShape)
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("onboarding." + id)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(theme.panel, in: Theme.panelShape)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var profile: some View {
@@ -320,7 +312,7 @@ struct StartingTargetsScreen: View {
             number("Current weight", field: .weight, text: $draft.weight, unit: "kg")
             Divider()
             CardPair(alignment: .center) {
-                Text("Sex for the formula")
+                OnboardingLabel(title: "Sex for the formula", icon: "person", color: theme.fibre)
             } trailing: {
                 Picker("Sex for the formula", selection: $draft.sex) {
                     Text("Choose").tag(StartingMaintenance.Sex?.none)
@@ -335,7 +327,7 @@ struct StartingTargetsScreen: View {
 
         VStack(alignment: .leading, spacing: 4) {
             CardPair(alignment: .center) {
-                Text("Usual activity")
+                OnboardingLabel(title: "Usual activity", icon: "figure.walk", color: theme.positive)
             } trailing: {
                 Picker("Usual activity", selection: $draft.activity) {
                     Text("Choose").tag(StartingMaintenance.Activity?.none)
@@ -371,7 +363,7 @@ struct StartingTargetsScreen: View {
 
             if draft.direction == .maintain {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Stay around").foregroundStyle(theme.muted)
+                    OnboardingLabel(title: "Stay around", icon: "scope", color: theme.positive)
                     CardPair {
                         Text(kg(profile.weight)).font(.system(.largeTitle, design: .rounded, weight: .bold))
                     } trailing: {
@@ -380,15 +372,15 @@ struct StartingTargetsScreen: View {
                     Divider()
                     fact("Target range", kg(profile.weight - 0.5) + " to " + kg(profile.weight + 0.5))
                 }.panel()
-                Text("Unsure what weight to aim for?").font(.headline)
-                Text("You can start at your current weight. We’ll use your 7-day average to track the range. Change your goal anytime in Progress.")
-                    .foregroundStyle(theme.muted)
+                note("Unsure what weight to aim for?",
+                     detail: "You can start at your current weight. We’ll use your 7-day average to track the range. Change your goal anytime in Progress.",
+                     icon: "lightbulb", color: theme.accent)
             } else {
                 VStack(spacing: 10) {
                     number("Goal weight", field: .goalWeight, text: $draft.goalWeight, unit: "kg")
                     Divider()
                     CardPair(alignment: .center) {
-                        Text("Weekly pace")
+                        OnboardingLabel(title: "Weekly pace", icon: "calendar", color: theme.accent)
                     } trailing: {
                         Picker("Weekly pace", selection: $draft.gramsPerWeek) {
                             ForEach(Array(stride(from: 100, through: 400, by: 25)), id: \.self) { grams in
@@ -403,11 +395,14 @@ struct StartingTargetsScreen: View {
                     warning(issue)
                 } else if let timeline = GoalTimeline(weight: profile.weight, goal: draft.goal,
                                                        direction: draft.direction, pace: draft.pace) {
-                    Text(duration(timeline.days)).font(.title3.bold())
+                    note(duration(timeline.days),
+                         detail: "This is a rough timeline. You can adjust your goal weight and pace later.",
+                         icon: "clock", color: theme.positive)
                         .accessibilityIdentifier("onboarding.timeline")
+                } else {
+                    Text("Choose a weight and pace to see an estimated timeline. You can adjust both later.")
+                        .font(.subheadline).foregroundStyle(theme.muted)
                 }
-                Text("You choose the weight and pace. This is a rough timeline. You can adjust both later.")
-                    .foregroundStyle(theme.muted)
                 Button("Not sure? Start with maintenance") { draft.direction = .maintain }
                     .foregroundStyle(theme.positive).font(.subheadline.weight(.semibold)).frame(minHeight: 44)
                     .accessibilityIdentifier("onboarding.maintain")
@@ -422,7 +417,7 @@ struct StartingTargetsScreen: View {
     @ViewBuilder private var manual: some View {
         heading("Your own targets", detail: "Use numbers you already have. You can leave the nutrient targets blank.")
         number("Calories", field: .calories, text: $draft.manual.calories, unit: "kcal/day").panel()
-        Text("Optional").font(.headline)
+        Text("Nutrient targets · Optional").font(.headline)
         VStack(spacing: 0) {
             number("Protein", field: .protein, text: $draft.manual.protein, unit: "g")
             Divider()
@@ -449,8 +444,20 @@ struct StartingTargetsScreen: View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(spacing: 8))
+        let style: (icon: String, color: Color) = switch field {
+        case .age: ("calendar", theme.accent)
+        case .height: ("ruler", theme.positive)
+        case .weight: ("scalemass", theme.protein)
+        case .goalWeight: ("scope", theme.positive)
+        case .calories: ("flame", theme.accent)
+        case .protein: ("figure.strengthtraining.traditional", theme.protein)
+        case .fat: ("drop", theme.fat)
+        case .carbs: ("bolt", theme.carbs)
+        case .fibre: ("leaf", theme.fibre)
+        }
         return layout {
-            Text(label).accessibilityHidden(true)
+            OnboardingLabel(title: label, icon: style.icon, color: style.color)
+                .layoutPriority(1).accessibilityHidden(true)
             HStack(spacing: 6) {
                 TextField(label, text: text, prompt: Text("Set"))
                     .keyboardType(field == .age || field == .calories ? .numberPad : .decimalPad)
@@ -491,7 +498,7 @@ struct StartingTargetsScreen: View {
                     if plan.baseline != nil {
                         Button { path.append(.explanation) } label: {
                             HStack {
-                                Text("Daily target")
+                                OnboardingLabel(title: "Daily target", icon: "scope", color: theme.positive)
                                 Image(systemName: "info.circle")
                             }
                             .frame(minHeight: 44)
@@ -499,7 +506,7 @@ struct StartingTargetsScreen: View {
                         .accessibilityLabel("How we estimated your daily target")
                         .accessibilityIdentifier("onboarding.why")
                     } else {
-                        Text("Daily target")
+                        OnboardingLabel(title: "Daily target", icon: "scope", color: theme.positive)
                     }
                     Spacer()
                     Button("Edit") { path.removeLast() }
@@ -543,11 +550,10 @@ struct StartingTargetsScreen: View {
                 }
             }.panel()
 
-            Label("Weekly review", systemImage: "calendar").font(.headline)
-            Text(plan.baseline == nil
+            note("Weekly review", detail: plan.baseline == nil
                  ? "You can review progress each week. These targets stay fixed until you edit them."
-                 : "Log meals and weigh in regularly. After at least two weeks of consistent data, we may suggest a change. You decide.")
-                .font(.subheadline).foregroundStyle(theme.muted)
+                 : "Log meals and weigh in regularly. After at least two weeks of consistent data, we may suggest a change. You decide.",
+                 icon: "calendar", color: theme.accent)
             actions("Start plan", id: "start", enabled: true, action: { commit(plan) },
                     alternative: "Continue without a target") { commit(.logOnly, showSetup: false) }
         }
@@ -557,7 +563,7 @@ struct StartingTargetsScreen: View {
         if let profile = draft.profile, let baseline = profile.kcal,
            let target = draft.calculatedPlan?.targets.calories {
             heading("How we estimated it", detail: "We used the Mifflin–St Jeor equation to estimate the energy your body uses at rest.")
-            VStack(spacing: 14) {
+            VStack(spacing: 10) {
                 fact("At rest", energy(Int(profile.resting.rounded())))
                 fact(profile.activity.title, "× " + PortionUnit.format(profile.activity.rawValue))
                 Divider()
@@ -565,17 +571,23 @@ struct StartingTargetsScreen: View {
                 let delta = target - baseline
                 fact("Change for your goal", (delta > 0 ? "+" : delta < 0 ? "−" : "") + energy(abs(delta)))
                 Divider()
-                fact("Daily target", energy(target))
+                CardPair(alignment: .center) {
+                    OnboardingLabel(title: "Daily target", icon: "scope", color: theme.positive)
+                } trailing: {
+                    Text(energy(target)).font(.headline).monospacedDigit().foregroundStyle(theme.positive)
+                }
+                .accessibilityElement(children: .combine)
             }.panel()
-            Text("Your activity is already included. We multiply your unrounded resting estimate by the activity factor, round maintenance to a whole calorie and round your final target to the nearest 10 kcal.")
-                .foregroundStyle(theme.muted)
+            Text("We multiply your unrounded resting estimate by your activity factor. We round maintenance to the nearest calorie and your target to the nearest 10 kcal.")
+                .font(.subheadline).foregroundStyle(theme.muted)
             if draft.direction != .maintain {
                 let change = PortionUnit.format(draft.pace * 7_700 / 7)
                 Text("Your chosen pace of \(draft.gramsPerWeek) g/week changes your daily target by \(change) kcal before rounding.")
-                    .foregroundStyle(theme.muted)
+                    .font(.subheadline).foregroundStyle(theme.muted)
             }
-            Text("With at least six weigh-ins spanning 14–28 days, gaps of no more than a week and calories logged on at least 80% of days, your diary can help refine the estimate.")
-                .font(.subheadline).foregroundStyle(theme.muted)
+            note("Refining the estimate",
+                 detail: "With at least six weigh-ins spanning 14–28 days, gaps of no more than a week and calories logged on at least 80% of days, your diary can help refine the estimate.",
+                 icon: "chart.xyaxis.line", color: theme.accent)
             Link(destination: .ainsiCalculations) {
                 Label("How Ainsi calculates targets", systemImage: "arrow.up.right.square").frame(minHeight: 44)
             }.foregroundStyle(theme.accent).accessibilityIdentifier("onboarding.calculations")

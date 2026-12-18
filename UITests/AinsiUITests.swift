@@ -1747,11 +1747,11 @@ final class AinsiUITests: XCTestCase {
         XCTAssertEqual(energy.label, "3,338 kcal")
     }
 
-    private func firstLaunchApp() -> XCUIApplication {
+    private func firstLaunchApp(_ options: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-testDiary", UUID().uuidString, "-testOnboarding", "YES",
-                               "-testThemeDefaults", UUID().uuidString]
+                               "-testThemeDefaults", UUID().uuidString] + options
         app.launch()
         XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 8))
         return app
@@ -1913,13 +1913,42 @@ final class AinsiUITests: XCTestCase {
         let app = firstLaunchApp()
         acceptNotices(app)
         showAndTap(app.buttons["onboarding.setup"], in: app)
-        tap(app.buttons["onboarding.chatgpt"])
+        let chat = app.buttons["onboarding.chatgpt"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["mac-login"].exists)
+        XCTAssertFalse(app.navigationBars["Account"].exists)
         let policy = app.descendants(matching: .any)["chatgpt.privacyPolicy"].firstMatch
         XCTAssertTrue(policy.waitForExistence(timeout: 5))
         for _ in 0..<3 where !policy.isHittable { app.swipeUp() }
         XCTAssertTrue(policy.isHittable)
         XCTAssertTrue(policy.label.contains("Privacy Policy"))
         snapshot(app, "ChatGPT privacy notice before sign-in")
+        tap(policy)
+        XCTAssertTrue(app.staticTexts["Where is my diary?"].waitForExistence(timeout: 6))
+        tap(app.buttons["onboarding.closeDocument"])
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+    }
+
+    func testOnboardingCloudStatusTracksSuccessfulRetry() {
+        let app = firstLaunchApp(["-testCloudRetry", "YES"])
+        acceptNotices(app)
+        showAndTap(app.buttons["onboarding.setup"], in: app)
+        let cloud = app.buttons["onboarding.icloud"]
+        XCTAssertTrue(cloud.waitForExistence(timeout: 6))
+        showAndTap(cloud, in: app)
+        let sync = app.buttons["settings.icloud.sync"]
+        XCTAssertTrue(sync.waitForExistence(timeout: 6))
+        tap(sync)
+        let ready = NSPredicate(format: "label IN %@", ["Diary up to date", "Ready to sync"])
+        XCTAssertTrue(app.staticTexts.matching(ready).firstMatch.waitForExistence(timeout: 6))
+        snapshot(app, "onboarding-icloud-details")
+        tap(app.buttons["onboarding.closeCloud"])
+        XCTAssertTrue(cloud.waitForExistence(timeout: 5))
+        XCTAssertTrue(cloud.label.contains("Diary up to date") || cloud.label.contains("Ready to sync"), cloud.label)
+        XCTAssertTrue(cloud.isSelected)
+        snapshot(app, "onboarding-icloud-ready")
+        tap(app.buttons["onboarding.finish"])
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 5))
     }
 
     func testFirstLaunchSetupIsOptionalAndStaysDismissed() {
@@ -1929,9 +1958,9 @@ final class AinsiUITests: XCTestCase {
         showAndTap(app.buttons["onboarding.setup"], in: app)
         XCTAssertTrue(app.buttons["onboarding.finish"].waitForExistence(timeout: 8))
         snapshot(app, "onboarding-connections")
-        tap(app.buttons["onboarding.chatgpt"])
-        tap(app.navigationBars["Account"].buttons["Done"])
-        tap(app.buttons["onboarding.health"])
+        XCTAssertTrue(app.buttons["onboarding.chatgpt"].isHittable)
+        XCTAssertTrue(app.buttons["onboarding.icloud"].exists)
+        showAndTap(app.buttons["onboarding.health"], in: app)
         XCTAssertTrue(app.switches["health.readWeight"].waitForExistence(timeout: 8))
         tap(app.buttons["health.close"])
 
@@ -2053,7 +2082,7 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(timestamp.isEmpty)
         XCTAssertNotEqual(timestamp, "No sync recorded")
         snapshot(app, "settings-icloud")
-        backToSettings(from: "iCloud", in: app)
+        backToSettings(from: "Sync via iCloud", in: app)
         XCTAssertTrue(cloud.label.contains("Synced just now") || cloud.value as? String == "Synced just now")
         snapshot(app, "settings-synced")
     }

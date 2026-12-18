@@ -1,12 +1,12 @@
 import SwiftUI
 
-private extension CloudSync.Status {
+extension CloudSync.Status {
     var description: (title: String, message: String) {
         switch self {
         case .checking:
             ("Checking iCloud…", "Waiting for the first check on this iPhone.")
         case .synced:
-            ("Diary up to date", "Changes sync automatically between your devices.")
+            ("Diary up to date", "Your diary syncs automatically via iCloud.")
         case .empty:
             ("Ready to sync", "There are no entries to sync yet.")
         case .signedOut:
@@ -32,7 +32,7 @@ struct CloudSettingsLink: View {
             CloudSettings()
         } label: {
             TimelineView(.periodic(from: .now, by: 60)) { context in
-                SettingsRow("iCloud", "icloud", .blue, summary(at: context.date),
+                SettingsRow("Sync via iCloud", "icloud", .blue, summary(at: context.date),
                             warning: !cloud.isSyncing && cloud.status.needsAttention)
             }
         }
@@ -56,7 +56,7 @@ struct CloudSettingsLink: View {
     }
 }
 
-private struct CloudSettings: View {
+struct CloudSettings: View {
     @EnvironmentObject private var cloud: CloudSync
     @EnvironmentObject private var diary: Diary
     @Environment(\.ainsiTheme) private var theme
@@ -67,12 +67,10 @@ private struct CloudSettings: View {
         Form {
             Section {
                 VStack(spacing: 7) {
-                    Image(systemName: cloud.status.needsAttention ? "exclamationmark.icloud" : "icloud")
-                        .font(.largeTitle)
-                        .foregroundStyle(cloud.status.needsAttention ? theme.warning : Color.blue)
-                        .accessibilityHidden(true)
+                    OnboardingIcon(icon: cloud.status.needsAttention ? "exclamationmark.icloud.fill" : "icloud.fill",
+                                   color: cloud.status.needsAttention ? theme.warning : .blue, size: 54)
                     Text(cloud.isSyncing ? "Syncing…" : description.title).font(.title2.bold())
-                    Text(cloud.isSyncing ? "Checking for changes on your devices." : description.message)
+                    Text(cloud.isSyncing ? "Checking iCloud for changes." : description.message)
                         .font(.subheadline).foregroundStyle(theme.muted)
                 }
                 .multilineTextAlignment(.center)
@@ -113,19 +111,23 @@ private struct CloudSettings: View {
                     Text("iCloud has asked Ainsi to wait. Try again after \(cloud.retryAfter.formatted(date: .omitted, time: .standard)).")
                 }
             }
-            Section("Synced with iCloud") {
-                Text("Meals, weight, goals, favourites, saved products, draft text, analysis results and preferred country.")
-                    .listRowBackground(theme.panel)
-            }
             Section {
-                Text("Meal photos, Apple Health imports and sign-in details aren’t synced by Ainsi.")
+                Text("Meals, drinks, manual weigh-ins, goals, weekly reviews, day labels, favourites, saved products, draft text, analysis results and preferred country.")
                     .listRowBackground(theme.panel)
             } header: {
-                Text("On this iPhone")
+                Text("Synced via iCloud")
+            } footer: {
+                Text("Weekly reviews can include dated weights and nutrition summaries from Apple Health.")
+            }
+            Section {
+                Text("Meal photos and sign-in details.")
+                    .listRowBackground(theme.panel)
+            } header: {
+                Text("Excluded from diary sync")
             } footer: {
                 Text("Set up Apple Health separately on each iPhone.")
             }
         }
-        .settingsPage("iCloud", theme: theme)
+        .settingsPage("Sync via iCloud", theme: theme)
     }
 }

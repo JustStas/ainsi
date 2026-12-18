@@ -221,7 +221,7 @@ struct LoginScreen: View {
                 .disabled(auth.busy)
             }
             #if targetEnvironment(simulator)
-            macSignIn.listRowBackground(theme.panel)
+            if embedded { macSignIn.listRowBackground(theme.panel) }
             #endif
             Link("ChatGPT usage and settings", destination: URL(string: "https://chatgpt.com/#settings/Usage")!)
                 .listRowBackground(theme.panel)

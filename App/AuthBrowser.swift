@@ -73,8 +73,12 @@ final class AuthBrowser: NSObject, ASWebAuthenticationPresentationContextProvidi
             return
         }
         #endif
-        let session = ASWebAuthenticationSession(url: attempt.url, callbackURLScheme: nil) { [weak self] _, _ in
-            Task { @MainActor in self?.finish(.failure(AuthFailure("Sign-in cancelled."))) }
+        let session = ASWebAuthenticationSession(url: attempt.url, callbackURLScheme: nil) { [weak self] _, error in
+            let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+            Task { @MainActor in
+                if cancelled { self?.finish(.failure(CancellationError())) }
+                else { self?.finish(.failure(AuthFailure("Could not finish sign-in. Try again."))) }
+            }
         }
         self.session = session
         session.presentationContextProvider = self

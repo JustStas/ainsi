@@ -15,6 +15,26 @@ import XCTest
         try test(Diary(url: url), url)
     }
 
+    func testSetupChecklistOnlyChecksConfirmedConnections() {
+        typealias Status = OnboardingChoice.State
+        XCTAssertEqual(Status.chatGPT(connected: false, signingIn: false), .pending)
+        XCTAssertEqual(Status.chatGPT(connected: false, signingIn: true), .working)
+        XCTAssertEqual(Status.chatGPT(connected: true, signingIn: false), .done)
+        XCTAssertEqual(Status.appleHealth(.disconnected), .pending)
+        XCTAssertEqual(Status.appleHealth(.connected), .done)
+        XCTAssertEqual(Status.appleHealth(.syncing), .working)
+        for state in [HealthConnectionStatus.chooseSource, .checkAccess, .checkSync] {
+            XCTAssertEqual(Status.appleHealth(state), .attention)
+        }
+        XCTAssertEqual(Status.iCloud(.checking, syncing: false), .working)
+        XCTAssertEqual(Status.iCloud(.synced, syncing: true), .working)
+        XCTAssertEqual(Status.iCloud(.synced, syncing: false), .done)
+        XCTAssertEqual(Status.iCloud(.empty, syncing: false), .done)
+        for state in [CloudSync.Status.accountChanged, .signedOut, .retrying] {
+            XCTAssertEqual(Status.iCloud(state, syncing: false), .attention)
+        }
+    }
+
     func testEstimateRequiresExplicitProfileAndAdultInputs() {
         var value = StartingTargetsDraft(age: "30", height: "180", weight: "77")
         XCTAssertNil(value.calculatedPlan)

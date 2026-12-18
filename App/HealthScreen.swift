@@ -47,6 +47,31 @@ struct HealthSharingDraft {
     }
 }
 
+enum HealthConnectionStatus: String {
+    case unavailable = "Unavailable"
+    case disconnected = "Not connected"
+    case chooseSource = "Choose source"
+    case checkAccess = "Check access"
+    case syncing = "Syncing…"
+    case checkSync = "Check sync"
+    case connected = "Connected"
+
+    var title: String { rawValue }
+    var needsAttention: Bool { self == .chooseSource || self == .checkAccess || self == .checkSync }
+}
+
+extension HealthService {
+    func connectionStatus(for diary: Diary) -> HealthConnectionStatus {
+        if !available { return .unavailable }
+        if !diary.healthSettings.enabled { return .disconnected }
+        if diary.needsHealthNutritionSource { return .chooseSource }
+        if needsWriteAccess { return .checkAccess }
+        if isSyncing { return .syncing }
+        if error != nil { return .checkSync }
+        return .connected
+    }
+}
+
 struct HealthScreen: View {
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var store: Diary
@@ -62,6 +87,7 @@ struct HealthScreen: View {
     @State private var saveError: String?
 
     var embedded = false
+    var closeAfterSetup = false
 
     private var changed: Bool { loaded && draft != store.healthSettings }
     private var connected: Bool { store.healthSettings.enabled }
@@ -158,7 +184,7 @@ struct HealthScreen: View {
 
     private func summary(_ title: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            SettingsIcon(symbol: "heart.fill", color: .pink)
+            OnboardingIcon(icon: "heart.fill", color: theme.protein)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
                 Text(detail).font(.subheadline).foregroundStyle(theme.muted)
@@ -285,12 +311,12 @@ struct HealthScreen: View {
                         .accessibilityIdentifier("health.shareDayLabels")
                 }
             } label: {
-                LabeledContent("Sharing across iPhones", value: draft.syncAinsi ? "On" : "Off")
+                LabeledContent("Health sync via iCloud", value: draft.syncAinsi ? "Sharing on" : "Sharing off")
                     .accessibilityIdentifier("health.sharingOptions")
             }
         } footer: {
             if showSharing {
-                Text("Enables all four options. Use the same Apple Account and turn on Health in iCloud on both phones. Grant Health access on each iPhone.")
+                Text("Share via Health turns on all four options above. To sync Health data, use the same Apple Account on each iPhone, turn on Health in iCloud and grant Ainsi access. Diary sync is separate.")
                 if draft.syncAinsi { sharingDetails }
             }
         }
@@ -406,7 +432,7 @@ struct HealthScreen: View {
                 return
             }
             sharing = HealthSharingDraft()
-            if embedded { dismiss() }
+            if embedded || closeAfterSetup { dismiss() }
             return
         }
         let managingAccess = connected && !changed
@@ -421,7 +447,7 @@ struct HealthScreen: View {
             if store.healthSettings == proposed {
                 draft = store.healthSettings
                 sharing = HealthSharingDraft()
-                if embedded && !managingAccess && !missingSource && !health.needsWriteAccess && health.error == nil {
+                if (embedded || closeAfterSetup) && !managingAccess && !missingSource && !health.needsWriteAccess && health.error == nil {
                     dismiss()
                 }
             }

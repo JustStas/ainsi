@@ -15,15 +15,7 @@ struct SettingsScreen: View {
     @AppStorage("progressChangesFirst") private var changesFirst = false
     @AppStorage("barcodeAutoFill") private var autoFill: Bool?
 
-    private var healthStatus: (text: String, warning: Bool) {
-        if !health.available { return ("Unavailable", false) }
-        if !store.healthSettings.enabled { return ("Not connected", false) }
-        if store.needsHealthNutritionSource { return ("Choose source", true) }
-        if health.needsWriteAccess { return ("Check access", true) }
-        if health.isSyncing { return ("Syncing…", false) }
-        if health.error != nil { return ("Check sync", true) }
-        return ("Connected", false)
-    }
+    private var healthStatus: HealthConnectionStatus { health.connectionStatus(for: store) }
 
     private var barcodeStatus: String {
         guard autoFill == true else { return "Labels only" }
@@ -37,7 +29,7 @@ struct SettingsScreen: View {
                 NavigationLink {
                     HealthScreen(embedded: true)
                 } label: {
-                    SettingsRow("Apple Health", "heart.fill", .pink, healthStatus.text, warning: healthStatus.warning)
+                    SettingsRow("Apple Health", "heart.fill", .pink, healthStatus.title, warning: healthStatus.needsAttention)
                 }
                 .accessibilityIdentifier("settings.health")
             }

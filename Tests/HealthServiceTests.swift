@@ -272,12 +272,14 @@ extension HealthServiceTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let backend = TestHealthBackend()
         let service = HealthService(backend: backend)
+        XCTAssertEqual(service.connectionStatus(for: diary), .disconnected)
         var proposed = diary.healthSettings
         proposed.readNutrition = false
         proposed.writeWeight = false
         backend.authorizationError = TestHealthError.unavailable
         await service.requestPermissions(diary, applying: proposed)
         XCTAssertEqual(diary.healthSettings, HealthSettings())
+        XCTAssertEqual(service.connectionStatus(for: diary), .disconnected)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         backend.authorizationError = nil
         backend.permissions[.weight] = .denied
@@ -285,13 +287,16 @@ extension HealthServiceTests {
         XCTAssertTrue(diary.healthSettings.enabled)
         XCTAssertFalse(diary.healthSettings.readNutrition)
         XCTAssertFalse(service.needsWriteAccess)
+        XCTAssertEqual(service.connectionStatus(for: diary), .connected)
         backend.permissions[.protein] = .denied
         await service.synchronize(diary)
         XCTAssertTrue(service.needsWriteAccess)
+        XCTAssertEqual(service.connectionStatus(for: diary), .checkAccess)
         XCTAssertNil(service.error)
         backend.permissions[.protein] = .authorized
         await service.synchronize(diary)
         XCTAssertFalse(service.needsWriteAccess)
+        XCTAssertEqual(service.connectionStatus(for: diary), .connected)
     }
 
     func testRemoteLabelCannotRecreateADeletedMeal() async throws {

@@ -12,7 +12,7 @@ struct BeforeYouStart: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Image(AppIconChoice.current.previewName)
                         .resizable().frame(width: 40, height: 40)
@@ -23,29 +23,33 @@ struct BeforeYouStart: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Your data").font(.headline).foregroundStyle(theme.ink)
-                    Text("Your diary is saved on your iPhone and syncs with your private iCloud when available. The developer has no server that receives your diary or photos.")
+                    OnboardingLabel(title: "Your data", icon: "lock.shield", color: theme.positive)
+                    Text("Your diary is saved on this iPhone and syncs via your private iCloud when available. The developer has no server that receives your diary or photos.")
                     Text("AI analysis is optional. Sending meal details or photos to OpenAI requires separate permission.")
                     open(.privacy)
                     Divider()
                     acknowledgment("I’ve read the Ainsi Privacy Policy.", checked: $readPolicy, id: "privacy")
                 }
-                .panel()
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.panel, in: Theme.panelShape)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Using your numbers").font(.headline).foregroundStyle(theme.ink)
+                    OnboardingLabel(title: "Using your numbers", icon: "chart.bar", color: theme.accent)
                     Text("Targets, food estimates, scores and forecasts can be wrong. AI can also misidentify foods or portions. Check results before saving.")
                     open(.calculations)
                     Divider()
                     acknowledgment("I understand that all calculations in Ainsi are estimates. Nothing in the app replaces medical advice.", checked: $understandsEstimates, id: "estimates")
                 }
-                .panel()
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.panel, in: Theme.panelShape)
                 Text("Consult a healthcare professional before making medical decisions.")
                     .font(.footnote)
             }
             .font(.subheadline)
             .foregroundStyle(theme.muted)
             .frame(maxWidth: 520, alignment: .leading)
-            .padding(.horizontal, 18).padding(.vertical, 14)
+            .padding(.horizontal, 20).padding(.vertical, 12)
             .frame(maxWidth: .infinity)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -76,8 +80,8 @@ struct BeforeYouStart: View {
         Button { checked.wrappedValue.toggle() } label: {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: checked.wrappedValue ? "checkmark.square.fill" : "square")
-                    .font(.title2).foregroundStyle(theme.accent).accessibilityHidden(true)
-                Text(text).font(.body.weight(.medium)).foregroundStyle(theme.ink)
+                    .font(.title2).foregroundStyle(checked.wrappedValue ? theme.positive : theme.muted).accessibilityHidden(true)
+                Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(theme.ink)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -90,7 +94,7 @@ struct BeforeYouStart: View {
     }
 }
 
-private enum Notice: String, Identifiable {
+enum Notice: String, Identifiable {
     case privacy = "privacyPolicy", calculations
     var id: Self { self }
     var title: String { self == .privacy ? "Privacy Policy" : "How Ainsi calculates" }
@@ -98,7 +102,7 @@ private enum Notice: String, Identifiable {
 }
 
 /// Both documents are bundled from the same Markdown files published on GitHub.
-private struct NoticeReader: View {
+struct NoticeReader: View {
     let notice: Notice
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ainsiTheme) private var theme

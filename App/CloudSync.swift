@@ -249,7 +249,7 @@ private struct CloudFiles {
                 let weight = (settings.maintenanceWeight ?? settings.goalWeight).map { ", \(PortionUnit.format($0)) kg" } ?? ""
                 return energy + weight
             }
-            message = "This iPhone has \(describe(settings, current)). iCloud has \(describe(saved, past)). The plan you choose, including its review history, will sync across devices. Food and weigh-ins will still merge."
+            message = "This iPhone has \(describe(settings, current)). iCloud has \(describe(saved, past)). The plan you choose, including its review history, will sync via iCloud. Food and weigh-ins will still merge."
         }
     }
 
