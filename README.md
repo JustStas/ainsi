@@ -18,7 +18,9 @@ Open **Progress → Goal progress → Weekly review** to see the proposed change
 
 Tap **Log weight** beside your calories in **Today**. The button stays visible in the expanded summary until you record a weight for today or one arrives from Apple Health. Use **+ → Weight** at any time to log a weight for another day or review a saved measurement.
 
-Tap **+ → Food** to describe a meal, use the camera, choose photos, scan a barcode or enter nutrition manually. Tap the date at the top to choose another day. The **Recent** and **Favorites** lists let you tap a food to change the portion or tap **+** to log its saved portion immediately. Use **Undo** to reverse a quick addition. The search button opens the full list with multiple selection.
+Tap **+ → Food** to describe a meal, use the camera, choose photos, scan a barcode or enter nutrition manually. Tap the date at the top to choose another day. In **Recent** and **Favorites**, scroll through the full list or tap the magnifying glass to search. Tap the checklist next to it to select several foods.
+
+To log one food, tap **+** beside it to use the saved portion or tap the food to change the portion first. Use **Undo** to reverse a quick addition.
 
 After analysis, review each food’s quantity, weight, calories, protein, fat, carbs and fibre. A weight marked **≈** is estimated. Tap the card or **Details** to change the quantity or weight. Both fields describe the same portion. **Nutrition** lets you edit values for that portion, and **Portion options** lets you change the reference weight or volume. Tap **Edit with AI** to describe a correction directly from the card. Check the updated values before saving.
 

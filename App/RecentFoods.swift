@@ -9,7 +9,7 @@ enum RecentFoods {
         var day: String?
     }
 
-    static func entries(in history: [LoggedFood], favourites: [Food] = [], query: String = "", limit: Int? = nil) -> [Entry] {
+    static func entries(in history: [LoggedFood], favourites: [Food] = [], query: String = "") -> [Entry] {
 
         var entries = [Entry]()
         var positions = [Identity: Int]()
@@ -36,10 +36,13 @@ enum RecentFoods {
             $0.element.day == $1.element.day ? $0.offset < $1.offset : $0.element.day > $1.element.day
         }
         for (_, entry) in newestFirst {
-            if let limit, entries.count >= limit, query.isEmpty { break }
             include(entry.food, day: entry.day)
         }
         return matches(entries, query: query)
+    }
+
+    @concurrent static func shortcuts(in history: [LoggedFood]) async -> [Food] {
+        entries(in: history).map(\.food)
     }
 
     static func matches(_ entries: [Entry], query: String) -> [Entry] {
@@ -210,68 +213,57 @@ struct MealShortcuts: View {
     @EnvironmentObject private var store: Diary
     let day: String
     @Binding var isPresenting: Bool
-    let onSearch: (Bool) -> Void
+    @Binding var foodList: RecentFoodsSheet.Request?
+    @Binding var favorites: Bool
     let onLoggedDay: ((String) -> Void)?
     let onSaved: (() -> Void)?
-    @State private var favorites = false
-    @State private var recent: [RecentFoods.Entry] = []
-    @State private var editing: RecentFoods.Entry?
+    @State private var recent: [Food]?
+    @State private var editing: Food?
     @State private var pending: Food?
     @State private var warning: FoodSaveWarning?
     @State private var failure: String?
 
     var body: some View {
-        let entries = favorites ? Array(store.favourites.prefix(6)).map {
-            RecentFoods.Entry(id: $0.id, searchText: "", food: $0)
-        } : recent
-        VStack(spacing: 12) {
-            HStack(spacing: 10) {
-                Picker("Food history", selection: $favorites) {
-                    Text("Recent").tag(false)
-                    Text("Favorites").tag(true)
-                }.pickerStyle(.segmented)
-                    .accessibilityIdentifier("scan.history")
-                Button { onSearch(favorites) } label: {
-                    Image(systemName: "magnifyingglass").font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44).background(theme.panel, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(favorites ? "Search and select favorites" : "Search and select recent foods")
-                .accessibilityIdentifier("scan.search")
-            }
-            if entries.isEmpty {
-                VStack(spacing: 6) {
-                    Text(favorites ? "No favorites yet" : "No recent foods").font(.headline)
-                    Text(favorites ? "Tap the heart in your diary to save a food here." : "Foods you log will appear here for next time.")
-                        .font(.subheadline).foregroundStyle(theme.muted)
-                }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 22)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(entries) { entry in
-                        if entry.id != entries.first?.id { Divider().padding(.leading, 55) }
-                        shortcut(entry)
+        let foods = favorites ? store.favourites : recent ?? []
+        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+            Section {
+                if !favorites && recent == nil {
+                    ProgressView().padding(.vertical, 22)
+                } else if foods.isEmpty {
+                    VStack(spacing: 6) {
+                        Text(favorites ? "No favorites yet" : "No recent foods").font(.headline)
+                        Text(favorites ? "Tap the heart in your diary to save a food here." : "Foods you log will appear here for next time.")
+                            .font(.subheadline).foregroundStyle(theme.muted)
+                    }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 22)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(foods) { food in
+                            shortcut(food)
+                                .overlay(alignment: .top) {
+                                    if food.id != foods.first?.id { Divider().padding(.leading, 55) }
+                                }
+                        }
                     }
-                    Divider()
-                    Button { onSearch(favorites) } label: {
-                        Label("See all and select multiple", systemImage: "checklist")
-                            .font(.subheadline.weight(.medium)).foregroundStyle(theme.positive)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .accessibilityIdentifier("scan.selectMultiple")
+                    .buttonStyle(.plain)
+                    .padding(.leading, 16).padding(.trailing, 10)
+                    .background(theme.panel, in: Theme.panelShape)
                 }
-                .buttonStyle(.plain)
-                .padding(.leading, 16).padding(.trailing, 10)
-                .background(theme.panel, in: Theme.panelShape)
+            } header: {
+                controls(isEmpty: foods.isEmpty)
+                    .padding(.vertical, 8)
+                    .background(theme.bg)
             }
         }
-        .onChange(of: store.mealRevision, initial: true) {
-            recent = RecentFoods.entries(in: store.loggedFoods, limit: 6)
+        .task(id: store.mealRevision) {
+            let foods = await RecentFoods.shortcuts(in: store.loggedFoods)
+            guard !Task.isCancelled else { return }
+            recent = foods
         }
         .onChange(of: editing != nil || warning != nil) { _, presented in
             isPresenting = presented
         }
-        .sheet(item: $editing) { entry in
-            Capture(day: day, manual: false, reusing: entry.food,
+        .sheet(item: $editing) { food in
+            Capture(day: day, manual: false, reusing: food,
                     onLoggedDay: onLoggedDay, onSaved: { editing = nil; onSaved?() })
         }
         .foodSaveConfirmation($warning) { confirmed in
@@ -283,10 +275,34 @@ struct MealShortcuts: View {
         } message: { Text(failure ?? "") }
     }
 
-    private func shortcut(_ entry: RecentFoods.Entry) -> some View {
-        let food = entry.food
-        return HStack(spacing: 8) {
-            Button { editing = entry } label: {
+    private func controls(isEmpty: Bool) -> some View {
+        HStack(spacing: 8) {
+            Picker("Food history", selection: $favorites) {
+                Text("Recent").tag(false)
+                Text("Favorites").tag(true)
+            }.pickerStyle(.segmented)
+                .accessibilityIdentifier("scan.history")
+            Button { foodList = .init(favoritesOnly: favorites, focusSearch: false) } label: {
+                Image(systemName: "checklist").font(.body.weight(.semibold))
+                    .foregroundStyle(theme.positive)
+                    .frame(width: 44, height: 44).background(theme.panel, in: Circle())
+            }
+            .disabled(isEmpty)
+            .accessibilityLabel(favorites ? "Select multiple favorites" : "Select multiple recent foods")
+            .accessibilityIdentifier("scan.selectMultiple")
+            Button { foodList = .init(favoritesOnly: favorites, focusSearch: true) } label: {
+                Image(systemName: "magnifyingglass").font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44).background(theme.panel, in: Circle())
+            }
+            .accessibilityLabel(favorites ? "Search favorites" : "Search recent foods")
+            .accessibilityIdentifier("scan.search")
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func shortcut(_ food: Food) -> some View {
+        HStack(spacing: 8) {
+            Button { editing = food } label: {
                 RepeatFoodSummary(food: food, targets: store.targets(on: day)?.macros)
                     .padding(.vertical, 8).contentShape(Rectangle())
             }
@@ -310,7 +326,7 @@ struct MealShortcuts: View {
         // Compare against a new identity even when repeating a food on its original day.
         let copy = RecentFoods.repeatFood(food)
         guard FoodDraft(copy).food != nil else {
-            editing = RecentFoods.Entry(id: copy.id, searchText: "", food: copy)
+            editing = copy
             return
         }
         if let notice = store.foodSaveWarning(for: [copy], day: day), notice != confirmed {
@@ -333,11 +349,18 @@ struct MealShortcuts: View {
 // MARK: - Recent foods and favorites
 
 struct RecentFoodsSheet: View {
+    struct Request: Identifiable {
+        let id = UUID()
+        let favoritesOnly: Bool
+        let focusSearch: Bool
+    }
+
     @Environment(\.ainsiTheme) private var theme
     let day: String
     let onLoggedDay: ((String) -> Void)?
     let onSaved: () -> Void
-    var favoritesOnly = false
+    let request: Request
+    private var favoritesOnly: Bool { request.favoritesOnly }
     @EnvironmentObject private var store: Diary
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -408,6 +431,7 @@ struct RecentFoodsSheet: View {
                         Image(systemName: "magnifyingglass").foregroundStyle(theme.muted)
                         TextField("Search food or restaurant", text: $query)
                             .autocorrectionDisabled().focused($searching)
+                            .onAppear { searching = request.focusSearch }
                             .accessibilityIdentifier("recent.search")
                         if !query.isEmpty {
                             Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44) }

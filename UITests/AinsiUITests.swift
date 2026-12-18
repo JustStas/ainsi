@@ -3241,7 +3241,8 @@ final class AinsiUITests: XCTestCase {
         tap(app.buttons["food.save"])
         tab("Add", in: app)
         tap(app.buttons["scan.search"])
-        enter("toast", into: app.textFields["recent.search"])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.textFields["recent.search"].typeText("toast")
         tap(app.buttons["recent.favourite"].firstMatch)
         tap(app.buttons["recent.food"].firstMatch)
         tap(app.buttons["recent.review"])
@@ -4587,9 +4588,9 @@ extension AinsiUITests {
         tap(app.buttons["food.save"])
         XCTAssertTrue(app.buttons["diary.food"].firstMatch.waitForExistence(timeout: 8))
         tab("Add", in: app)
-        let recent = app.buttons["scan.search"]
-        reveal(recent, in: app)
-        tap(recent)
+        let selectMultiple = app.buttons["scan.selectMultiple"]
+        reveal(selectMultiple, in: app)
+        tap(selectMultiple)
         let options = app.buttons.matching(identifier: "recent.select")
         let hearts = app.buttons.matching(identifier: "recent.favourite")
         for name in ["BBQ Dip", "Hot Honey Dip"] {
@@ -4617,7 +4618,12 @@ extension AinsiUITests {
         let favorites = app.segmentedControls["scan.history"].buttons["Favorites"]
         reveal(favorites, in: app)
         tap(favorites)
-        tap(app.buttons["scan.search"])
+        snapshot(app, "Favorites-before-selection")
+        XCTAssertEqual(selectMultiple.frame.midY, app.buttons["scan.search"].frame.midY, accuracy: 2)
+        XCTAssertEqual(selectMultiple.frame.midY, favorites.frame.midY, accuracy: 3)
+        tap(selectMultiple)
+        XCTAssertTrue(options.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
         tap(options.element(boundBy: 0))
         tap(options.element(boundBy: 1))
         let add = app.buttons["recent.add"]
@@ -5259,6 +5265,28 @@ extension AinsiUITests {
         XCTAssertTrue(russian.exists)
     }
 
+    func testFavoriteQuickAddBeyondFirstSix() {
+        continueAfterFailure = false
+        let app = layoutApp(["testFoodLayout", "testManyFavorites"])
+        tab("Add", in: app)
+        let favorites = app.segmentedControls["scan.history"].buttons["Favorites"]
+        reveal(favorites, in: app)
+        tap(favorites)
+        let latte = NSPredicate(format: "label CONTAINS 'Oat latte'")
+        let add = app.buttons.matching(identifier: "shortcut.add").matching(latte).firstMatch
+        snapshot(app, "Favorites-start")
+        app.swipeUp()
+        reveal(add, in: app)
+        XCTAssertTrue(app.buttons["scan.selectMultiple"].isHittable)
+        snapshot(app, "Favorites-end")
+        tap(add)
+        XCTAssertTrue(app.buttons["diary.undo"].waitForExistence(timeout: 5))
+        let saved = app.buttons.matching(identifier: "diary.food").matching(latte).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved.label.contains("124 kcal"), saved.label)
+        XCTAssertEqual(app.staticTexts["diary.count"].label, "7 entries")
+    }
+
     func testQuickAddConfirmsAndUndoesReplacementOfImportedTotal() {
         continueAfterFailure = false
         let app = layoutApp(["testImportedTotal"])
@@ -5282,7 +5310,7 @@ extension AinsiUITests {
         continueAfterFailure = false
         let app = layoutApp(["testFoodLayout"])
         tab("Add", in: app)
-        tap(app.buttons["scan.search"])
+        tap(app.buttons["scan.selectMultiple"])
         let options = app.buttons.matching(identifier: "recent.select")
         XCTAssertTrue(options.firstMatch.waitForExistence(timeout: 4))
         for term in ["coriander dressing", "соусом из кунжута", "Banana"] {

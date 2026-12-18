@@ -222,11 +222,8 @@ struct Capture: View {
     @State private var manualEntry: ManualEntry?
     private var showingManual: Bool { manualEntry != nil }
     @State private var saveWarning: FoodSaveWarning?
-    private enum FoodList: String, Identifiable {
-        case recent, favorites
-        var id: String { rawValue }
-    }
-    @State private var foodList: FoodList?
+    @State private var foodList: RecentFoodsSheet.Request?
+    @State private var showingFavorites = false
     @State private var shortcutPresented = false
     @State private var showingPrivacy = false
     @State private var showingRestaurant = false
@@ -467,7 +464,7 @@ struct Capture: View {
                 RecentFoodsSheet(day: loggingDay, onLoggedDay: onLoggedDay, onSaved: {
                     foodList = nil
                     onSaved?()
-                }, favoritesOnly: list == .favorites)
+                }, request: list)
             }
             .sheet(item: $correcting) { draft in
                 CorrectionSheet(draft: draft, summary: session.summary, savedEntry: editing != nil,
@@ -672,6 +669,10 @@ struct Capture: View {
                 if !needsRecovery && scrollReviewActions { footer }
             }
             .id(work.updating ? 2 : (reviewing || task != nil ? 1 : 0))
+            .onChange(of: showingFavorites) {
+                // Reveal the start of the new list only if the old one had scrolled past it.
+                reader.scrollTo("foodShortcutsTop")
+            }
             .onChange(of: session.drafts.count) { previous, count in
                 if !orderReview, previous > 0, count > previous, let id = session.drafts.last?.id {
                     reader.scrollTo(id, anchor: .top)
@@ -765,9 +766,9 @@ struct Capture: View {
                 restaurantOptions
             }
             if snapshot.isEmpty && !noteFocused && !loadingPhotos {
-                MealShortcuts(day: loggingDay, isPresenting: $shortcutPresented, onSearch: { favorites in
-                    foodList = favorites ? .favorites : .recent
-                }, onLoggedDay: onLoggedDay, onSaved: onSaved)
+                MealShortcuts(day: loggingDay, isPresenting: $shortcutPresented, foodList: $foodList,
+                              favorites: $showingFavorites, onLoggedDay: onLoggedDay, onSaved: onSaved)
+                    .background(alignment: .top) { Color.clear.frame(height: 1).id("foodShortcutsTop") }
             }
         } else {
             Button("Enter manually", action: enterBarcodeManually)

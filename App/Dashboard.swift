@@ -525,6 +525,13 @@ struct QuantityEditingArea: UIViewRepresentable {
                 diary.save(Array(foods.prefix(2)), day: day)
                 _ = diary.saveWater(ml: 250, day: day)
                 diary.save(Array(foods.dropFirst(2)), day: day)
+                if UserDefaults.standard.bool(forKey: "testManyFavorites") {
+                    // Favorites are inserted at the front, leaving the latte in eighth place.
+                    diary.toggleFavourite(Food(name: "Oat latte", portion: "300 mL", kcal: 124, protein: 4, fat: 3, carbs: 17))
+                    diary.toggleFavourite(Food(name: "Walnuts", portion: "30 g", kcal: 193, protein: 5, fat: 19, carbs: 4))
+                    diary.toggleFavourite(Food(name: "Apple", portion: "1 medium", kcal: 95, carbs: 25))
+                    for food in [foods[1], foods[3], foods[4]] { diary.toggleFavourite(food) }
+                }
                 diary.toggleFavourite(foods[0])
                 diary.toggleFavourite(foods[2])
                 if let yesterday = previous {
