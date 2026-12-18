@@ -19,6 +19,8 @@ struct CloudVersion: Codable, Equatable, Comparable {
 
 struct CloudIndex: Codable, Equatable {
     var owner: String?
+    // Local only. A first-run plan may have been saved while iCloud was offline.
+    var checkInitialPlan: Bool?
     var versions = [String: CloudVersion]()
     var fileHashes = [String: Data]()
 
@@ -228,6 +230,40 @@ private struct CloudFiles {
         case checking, synced, empty, signedOut, accountChanged, retrying
     }
 
+    struct PlanConflict: Equatable {
+        fileprivate let account: String
+        fileprivate let localVersion: CloudVersion
+        fileprivate let cloudVersion: CloudVersion
+        let message: String
+
+        fileprivate init?(account: String, local: CloudArchive, remote: CloudArchive) {
+            guard let here = local.versions["plan"], let there = remote.versions["plan"],
+                  here != there, local.values["plan"] != remote.values["plan"],
+                  case .plan(let saved, let past) = remote.values["plan"],
+                  case .plan(let settings, let current) = local.values["plan"] else { return nil }
+            self.account = account
+            localVersion = here
+            cloudVersion = there
+            func describe(_ settings: CoachSettings, _ plan: WeeklyPlan?) -> String {
+                let energy = plan?.targets(on: Day.key(.now))?.calories.map { "\($0) kcal/day" } ?? "no calorie target"
+                let weight = (settings.maintenanceWeight ?? settings.goalWeight).map { ", \(PortionUnit.format($0)) kg" } ?? ""
+                return energy + weight
+            }
+            message = "This iPhone has \(describe(settings, current)). iCloud has \(describe(saved, past)). The plan you choose, including its review history, will sync across devices. Food and weigh-ins will still merge."
+        }
+    }
+
+    private struct AwaitingPlanChoice: Error {}
+    @Published private(set) var planConflict: PlanConflict?
+    private var resolution: (conflict: PlanConflict, useCloud: Bool)?
+
+    func resolve(_ conflict: PlanConflict, useCloud: Bool, diary: Diary) {
+        guard conflict == planConflict else { return }
+        resolution = (conflict, useCloud)
+        planConflict = nil
+        schedule(diary)
+    }
+
     @Published private(set) var status: Status = .checking
     @Published private(set) var isSyncing = false
     @Published private(set) var retryAfter = Date.distantPast
@@ -293,7 +329,7 @@ private struct CloudFiles {
         if transport is AppleCloudTransport && (UserDefaults.standard.string(forKey: "testDiary") != nil ||
             ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil) { return }
         #endif
-        guard !diary.readFailed, Date() >= retryAfter, !Task.isCancelled else { return }
+        guard planConflict == nil, !diary.readFailed, Date() >= retryAfter, !Task.isCancelled else { return }
         if isSyncing { requested = true; return }
         isSyncing = true
         defer { isSyncing = false }
@@ -304,6 +340,8 @@ private struct CloudFiles {
                 debounce = nil
                 status = try await exchange(diary)
             } while requested && !Task.isCancelled
+        } catch is AwaitingPlanChoice {
+            status = .checking
         } catch is CancellationError { return }
         catch CloudTransportError.accountChanged {
             status = .accountChanged
@@ -355,7 +393,29 @@ private struct CloudFiles {
             var index = state.cloud ?? CloudIndex()
             var archive = CloudArchive(state)
             files.add(to: &archive, index: index)
+            if index.checkInitialPlan == true, let remote,
+               let conflict = PlanConflict(account: account, local: archive, remote: remote) {
+                // Re-fetch before applying the decision. A changed plan or account
+                // invalidates the choice so a stale prompt can never win a merge.
+                guard let resolution, resolution.conflict == conflict else {
+                    planConflict = conflict
+                    throw AwaitingPlanChoice()
+                }
+                if resolution.useCloud {
+                    archive.versions["plan"] = nil
+                } else if conflict.localVersion < conflict.cloudVersion {
+                    archive.versions["plan"] = .next(conflict.cloudVersion)
+                }
+            }
+            planConflict = nil
             if let remote { try archive.merge(remote) }
+            // Keep the marker across offline saves, cancellation and optimistic
+            // write conflicts. Only a matching fetch or completed save settles it.
+            if index.checkInitialPlan == true, let remote,
+               remote.values["plan"] == archive.values["plan"] {
+                index.checkInitialPlan = nil
+                resolution = nil
+            }
             guard !archive.versions.isEmpty else { return false }
             try archive.apply(to: &state)
             index.owner = account
@@ -380,6 +440,14 @@ private struct CloudFiles {
                 try Task.checkCancellation()
                 guard diaryRevision == diary.cloudRevision, revision == fileRevision else { continue }
                 try await transport.save(data, replacing: snapshot)
+                if index.checkInitialPlan == true {
+                    var latest = diary.cloudState
+                    if latest.cloud?.versions["plan"] == merged.versions["plan"] {
+                        latest.cloud?.checkInitialPlan = nil
+                        try diary.commitCloud(latest)
+                        resolution = nil
+                    }
+                }
                 // An edit can arrive before the debounce has fired. Catch it in
                 // the next pass without spending the CloudKit conflict budget.
                 if diaryRevision != diary.cloudRevision || revision != fileRevision { requested = true }

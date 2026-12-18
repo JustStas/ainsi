@@ -418,11 +418,14 @@ struct StartingMaintenance {
     let sex: Sex
     let activity: Activity
 
+    // Simplified Mifflin–St Jeor resting energy expenditure (PMID 2305711).
+    var resting: Double {
+        10 * weight + 6.25 * height - 5 * Double(age) + (sex == .male ? 5 : -161)
+    }
+
     var kcal: Int? {
         guard (18...120).contains(age), (100...250).contains(height),
               Coach.weightRange.contains(weight) else { return nil }
-        // Simplified Mifflin–St Jeor REE (PMID 2305711) × approximate physical activity level.
-        let resting = 10 * weight + 6.25 * height - 5 * Double(age) + (sex == .male ? 5 : -161)
         let total = Int((resting * activity.rawValue).rounded())
         return Coach.energyRange.contains(total) ? total : nil
     }

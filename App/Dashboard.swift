@@ -312,11 +312,75 @@ struct QuantityEditingArea: UIViewRepresentable {
 
 @main struct Ainsi: App {
     init() {
-        if !Self.isTestRun { PhoneWatchSession.shared.start() }
+        if !Self.isTestRun {
+            if Acknowledgments.isAccepted { PhoneWatchSession.shared.start() }
+            else { Acknowledgments.refreshLockedWidgets() }
+        }
         _ = AnalysisBackground.shared
         AnalysisLive.cleanup()
     }
 
+    @State private var incomingURL: URL?
+    @State private var themeSelection = ThemeSelection(defaults: Ainsi.themeDefaults, icon: .current)
+    @AppStorage(Acknowledgments.key, store: Ainsi.testSetupDefaults ?? Acknowledgments.defaults)
+    private var acceptedVersion = 0
+
+    static var isTestRun: Bool {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "testDiary") != nil ||
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        false
+        #endif
+    }
+
+    static let testSetupDefaults: UserDefaults? = {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "testOnboarding"),
+           let id = UserDefaults.standard.string(forKey: "testDiary"),
+           let uuid = UUID(uuidString: id) {
+            return UserDefaults(suiteName: "AinsiSetupTests.\(uuid.uuidString)")
+        }
+        #endif
+        return nil
+    }()
+
+    static var offersInitialSetup: Bool { !isTestRun || testSetupDefaults != nil }
+
+    static var themeDefaults: UserDefaults {
+        #if DEBUG
+        if let id = UserDefaults.standard.string(forKey: "testThemeDefaults"),
+           let uuid = UUID(uuidString: id),
+           let defaults = UserDefaults(suiteName: "AinsiThemeTests.\(uuid)") {
+            return defaults
+        }
+        #endif
+        return .standard
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if !Self.offersInitialSetup || acceptedVersion == Acknowledgments.currentVersion {
+                    DiarySession(incomingURL: $incomingURL, themeSelection: $themeSelection)
+                } else {
+                    BeforeYouStart {
+                        Acknowledgments.accept(in: Self.testSetupDefaults ?? Acknowledgments.defaults)
+                    }
+                }
+            }
+            .onOpenURL { url in
+                // Hold the request until both the notices and setup have been completed.
+                if SharedFood.accepts(url) || WidgetDestination(url: url) != nil { incomingURL = url }
+            }
+            .modifier(ThemePresentation(selection: themeSelection))
+            .preferredColorScheme(themeSelection.mode.override)
+        }
+    }
+}
+
+// Construct the diary, Health and iCloud services only after acknowledgment.
+private struct DiarySession: View {
     @State private var keyboardTap = KeyboardTap()
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var health = HealthService()
@@ -332,56 +396,24 @@ struct QuantityEditingArea: UIViewRepresentable {
     }()
     @AppStorage("foodRegion") private var foodRegion = "GB"
     @AppStorage("fluidGoalMl") private var fluidGoal = FluidProgress.defaultGoal
-    @State private var incomingURL: URL?
-    @State private var themeSelection = ThemeSelection(defaults: Ainsi.themeDefaults, icon: .current)
+    @Binding var incomingURL: URL?
+    @Binding var themeSelection: ThemeSelection
+    @AppStorage("showQuickTour", store: Ainsi.testSetupDefaults) private var showQuickTour = false
     @AppStorage("initialSetup", store: Ainsi.testSetupDefaults) private var initialSetup = InitialSetupState.undetermined
 
     private enum InitialSetupState: String {
-        case undetermined, theme, completed
+        case undetermined, theme, targets, completed
         // Installations that started the original setup resume at connections.
         case connections = "inProgress"
     }
 
-    private static var isTestRun: Bool {
-        #if DEBUG
-        UserDefaults.standard.string(forKey: "testDiary") != nil ||
-            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        #else
-        false
-        #endif
-    }
-
-    private static let testSetupDefaults: UserDefaults? = {
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "testOnboarding"),
-           let id = UserDefaults.standard.string(forKey: "testDiary"),
-           let uuid = UUID(uuidString: id) {
-            return UserDefaults(suiteName: "AinsiSetupTests.\(uuid.uuidString)")
-        }
-        #endif
-        return nil
-    }()
-
-    private static var offersInitialSetup: Bool { !isTestRun || testSetupDefaults != nil }
-
     private var showsInitialSetup: Bool {
-        guard Self.offersInitialSetup, !store.readFailed else { return false }
+        guard Ainsi.offersInitialSetup, !store.readFailed else { return false }
         switch initialSetup {
         case .undetermined: return !store.loadedExistingDiary
-        case .theme, .connections: return true
+        case .targets, .theme, .connections: return true
         case .completed: return false
         }
-    }
-
-    private static var themeDefaults: UserDefaults {
-        #if DEBUG
-        if let id = UserDefaults.standard.string(forKey: "testThemeDefaults"),
-           let uuid = UUID(uuidString: id),
-           let defaults = UserDefaults(suiteName: "AinsiThemeTests.\(uuid)") {
-            return defaults
-        }
-        #endif
-        return .standard
     }
 
     @StateObject private var store: Diary = {
@@ -632,88 +664,94 @@ struct QuantityEditingArea: UIViewRepresentable {
 
     private var savedTheme: Binding<ThemeSelection> {
         Binding(get: { themeSelection }, set: { selection in
-            selection.save(to: Self.themeDefaults)
+            selection.save(to: Ainsi.themeDefaults)
             themeSelection = selection
         })
     }
 
-    var body: some Scene {
-        WindowGroup {
-            ZStack {
-                if showsInitialSetup {
-                    if initialSetup == .connections {
-                        InitialSetupScreen(onBack: { initialSetup = .theme },
-                                           onFinish: { initialSetup = .completed })
-                    } else {
-                        ThemeGallery(appliedTheme: savedTheme) { initialSetup = .connections }
-                            .disabled(initialSetup == .undetermined)
+    var body: some View {
+        Group {
+            if showsInitialSetup {
+                if initialSetup == .connections {
+                    InitialSetupScreen(themeSelection: savedTheme) { tour in
+                        showQuickTour = tour
+                        initialSetup = .completed
                     }
                 } else {
-                    Home(themeSelection: savedTheme, healthReadyForPlan: healthReadyForPlan,
-                         incomingURL: $incomingURL)
+                    StartingTargetsScreen(onStart: { initialSetup = .connections },
+                                          onSkip: { initialSetup = .completed })
+                        .disabled(initialSetup == .undetermined)
                 }
+            } else {
+                Home(themeSelection: savedTheme, healthReadyForPlan: healthReadyForPlan,
+                     incomingURL: $incomingURL)
             }
-                .onOpenURL { url in
-                    if SharedFood.accepts(url) || WidgetDestination(url: url) != nil { incomingURL = url }
+        }
+        .alert("Which plan would you like to keep?", isPresented: Binding(
+            get: { cloud.planConflict != nil }, set: { _ in }
+        ), presenting: cloud.planConflict) { choice in
+            Button("Keep iCloud plan") { cloud.resolve(choice, useCloud: true, diary: store) }
+            Button("Keep this iPhone’s plan") { cloud.resolve(choice, useCloud: false, diary: store) }
+        } message: { choice in
+            Text(choice.message)
+        }
+        .environmentObject(store).environmentObject(health).environmentObject(cloud)
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
+        .environment(\.locale, journalLocale)
+        .alert("Diary", isPresented: Binding(get:{!store.readFailed && store.error != nil}, set:{if !$0 {store.error = nil}})) {
+            Button("OK") { store.error = nil }
+        } message: { Text(store.error ?? "") }
+        .task(id: store.readFailed) {
+            guard !store.readFailed else { return }
+            if Ainsi.offersInitialSetup, initialSetup == .undetermined {
+                // Setup can write a diary before the user chooses to open it.
+                initialSetup = store.loadedExistingDiary ? .completed : .targets
+            }
+            guard !Ainsi.isTestRun else { return }
+            PhoneWatchSession.shared.start()
+            store.publishWidget()
+            await health.startAutomatically(store)
+            if !Task.isCancelled { healthReadyForPlan = true }
+        }
+        .task(id: scenePhase == .active && !store.readFailed) {
+            guard scenePhase == .active, !store.readFailed else { return }
+            if !Ainsi.isTestRun { store.importWidgetWater() }
+            while !Task.isCancelled {
+                await cloud.refresh(store)
+                do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            }
+        }
+        .onChange(of: themeSelection) { _, _ in store.publishWidget() }
+        .onChange(of: fluidGoal) { _, _ in store.publishWidget() }
+        .onChange(of: store.cloudRevision) { _, _ in cloud.schedule(store) }
+        .onChange(of: foodRegion) { _, _ in cloud.schedule(store, files: true) }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { _ in
+            cloud.schedule(store, files: true)
+        }
+        .task(id: store.healthSettings) {
+            if !Ainsi.isTestRun { await health.observeChanges(store) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                themeSelection.icon = .current
+                guard !Ainsi.isTestRun else { return }
+                Task {
+                    await health.synchronize(store)
+                    healthReadyForPlan = true
                 }
-                .environmentObject(store).environmentObject(health).environmentObject(cloud)
-                .modifier(ThemePresentation(selection: themeSelection))
-                .preferredColorScheme(showsInitialSetup && initialSetup == .theme ? nil : themeSelection.mode.override)
-                .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
-                .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification), perform: keyboardTap.editingBegan)
-                .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
-                .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification), perform: keyboardTap.editingEnded)
-                .environment(\.locale, journalLocale)
-                .alert("Diary", isPresented: Binding(get:{!store.readFailed && store.error != nil}, set:{if !$0 {store.error = nil}})) {
-                    Button("OK") { store.error = nil }
-                } message: { Text(store.error ?? "") }
-                .task(id: store.readFailed) {
-                    guard !store.readFailed else { return }
-                    if Self.offersInitialSetup, initialSetup == .undetermined {
-                        // Setup can write a diary before the user chooses to open it.
-                        initialSetup = store.loadedExistingDiary ? .completed : .theme
-                    }
-                    guard !Self.isTestRun else { return }
-                    await health.startAutomatically(store)
-                    if !Task.isCancelled { healthReadyForPlan = true }
-                }
-                .task(id: scenePhase == .active && !store.readFailed) {
-                    guard scenePhase == .active, !store.readFailed else { return }
-                    if !Self.isTestRun { store.importWidgetWater() }
-                    while !Task.isCancelled {
-                        await cloud.refresh(store)
-                        do { try await Task.sleep(for: .seconds(45)) } catch { return }
-                    }
-                }
-                .onChange(of: themeSelection) { _, _ in store.publishWidget() }
-                .onChange(of: fluidGoal) { _, _ in store.publishWidget() }
-                .onChange(of: store.cloudRevision) { _, _ in cloud.schedule(store) }
-                .onChange(of: foodRegion) { _, _ in cloud.schedule(store, files: true) }
-                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AinsiSidecarChanged"))) { _ in
-                    cloud.schedule(store, files: true)
-                }
-                .task(id: store.healthSettings) {
-                    if !Self.isTestRun { await health.observeChanges(store) }
-                }
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .active {
-                        themeSelection.icon = .current
-                        guard !Self.isTestRun else { return }
-                        Task {
-                            await health.synchronize(store)
-                            healthReadyForPlan = true
-                        }
-                    } else { healthReadyForPlan = false }
-                    if phase == .background { Task { await cloud.refresh(store) } }
-                }
-                .onChange(of: store.localRevision) { _, _ in
-                    guard !Self.isTestRun else { return }
-                    Task { await health.synchronize(store) }
-                }
-                .onChange(of: store.healthSettings) { _, _ in
-                    guard !Self.isTestRun else { return }
-                    Task { await health.synchronize(store) }
-                }
+            } else { healthReadyForPlan = false }
+            if phase == .background { Task { await cloud.refresh(store) } }
+        }
+        .onChange(of: store.localRevision) { _, _ in
+            guard !Ainsi.isTestRun else { return }
+            Task { await health.synchronize(store) }
+        }
+        .onChange(of: store.healthSettings) { _, _ in
+            guard !Ainsi.isTestRun else { return }
+            Task { await health.synchronize(store) }
         }
     }
 }
@@ -731,6 +769,8 @@ private struct ThemePresentation: ViewModifier {
 
 struct Home: View {
     @EnvironmentObject private var store: Diary
+    @AppStorage("showQuickTour", store: Ainsi.testSetupDefaults) private var showQuickTour = false
+    @State private var quickTour: QuickTourTargets?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var health: HealthService
@@ -868,6 +908,27 @@ struct Home: View {
                 }
             }
         }
+        .environment(\.quickTourTargets, quickTour)
+        .allowsHitTesting(quickTour == nil)
+        .accessibilityHidden(quickTour != nil)
+        .overlay {
+            if let quickTour {
+                QuickTour(tab: $tab, targets: quickTour, today: Day.key(today), end: { self.quickTour = nil }) {
+                    self.quickTour = nil
+                    startMeal()
+                }
+            }
+        }
+        .onChange(of: showQuickTour && screen == nil && !store.readFailed, initial: true) { _, requested in
+            guard requested else { return }
+            // Consume once. A deep link takes priority, even on first launch.
+            showQuickTour = false
+            guard incomingURL == nil else { return }
+            date = today
+            tab = .today
+            showingAdd = false
+            quickTour = QuickTourTargets()
+        }
         .onChange(of: tab) { _, _ in showingAdd = false }
         .onChange(of: screen?.id) { _, _ in showingAdd = false }
         .task(id: pendingURL) { await openIncomingURL() }
@@ -918,7 +979,7 @@ struct Home: View {
                 })
             case .settings:
                 NavigationStack {
-                    SettingsScreen(selection: $themeSelection)
+                    SettingsScreen(selection: $themeSelection) { showQuickTour = true }
                 }
                 .preferredColorScheme(themeSelection.mode.override)
             }
@@ -946,6 +1007,7 @@ struct Home: View {
 
     private func openIncomingURL() async {
         guard let url = pendingURL else { return }
+        quickTour = nil
         dayLogReview = nil
         let file: Result<Food, Error>?
         if SharedFood.accepts(url) {
@@ -998,7 +1060,7 @@ struct Home: View {
     }
 
     private func checkDayLogReview() {
-        guard incomingURL == nil else { return }
+        guard incomingURL == nil, !showQuickTour, quickTour == nil else { return }
         #if DEBUG
         let defaults = UserDefaults.standard
         if defaults.string(forKey: "testDayLogReview") == nil,
@@ -1756,6 +1818,7 @@ private struct TodayEmptyLog: View {
                     .background(theme.positive, in: Capsule()).contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .overlay { QuickTourAnchor(.food, isToday: isToday) }
             .padding(.top, 18)
             .accessibilityIdentifier("overview.food")
         }
@@ -1854,6 +1917,7 @@ private struct PinnedDayLog<Log: View>: View {
             .frame(height: height, alignment: .top)
             .clipShape(shape)
             .contentShape(shape)
+            .overlay { QuickTourAnchor(.summary, isToday: summary.isToday) }
         }
     }
 
@@ -2057,6 +2121,7 @@ struct DiaryScreen: View {
             if !pinSummary {
                 Section {
                     summary
+                        .overlay { QuickTourAnchor(.summary, isToday: isToday) }
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
@@ -2176,7 +2241,9 @@ struct DiaryScreen: View {
                 PinnedDayLog(summary: summary, log: log)
             } else {
                 VStack(spacing: MainTabLayout.gap) {
-                    if pinSummary { summary }
+                    if pinSummary {
+                        summary.overlay { QuickTourAnchor(.summary, isToday: isToday) }
+                    }
                     log.contentMargins(.top, 0, for: .scrollContent)
                 }
             }

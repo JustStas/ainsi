@@ -442,3 +442,59 @@ extension CloudSyncTests {
         XCTAssertEqual(a.settings.baseline, 2600)
     }
 }
+
+extension CloudSyncTests {
+    func testOfflineOnboardingAsksBeforeMergingDifferentPlans() async throws {
+        for keepCloud in [true, false] {
+            let a = try diary(), b = try diary(), db = MemoryCloud()
+            let sync = CloudSync(transport: db)
+            XCTAssertTrue(a.setSettings(CoachSettings(baseline: 2400), today: day))
+            try await sync.exchange(a)
+            XCTAssertTrue(b.startInitialPlan(targets: DailyTargets(calories: 2100), today: day,
+                                             configuration: CoachSettings(baseline: 2100)))
+            await sync.refresh(b)
+            let conflict = try XCTUnwrap(sync.planConflict)
+            XCTAssertEqual(db.saves, 1)
+            XCTAssertEqual(b.settings.baseline, 2100)
+            sync.resolve(conflict, useCloud: keepCloud, diary: b)
+            try await sync.exchange(b)
+            XCTAssertNil(sync.planConflict)
+            XCTAssertNil(b.cloudState.cloud?.checkInitialPlan)
+            try await sync.exchange(a)
+            XCTAssertEqual(b.settings.baseline, keepCloud ? 2400 : 2100)
+            XCTAssertEqual(a.settings, b.settings)
+        }
+    }
+
+    func testLateRemotePlanIsProtectedAcrossSaveConflict() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let sync = CloudSync(transport: db)
+        XCTAssertTrue(a.setSettings(CoachSettings(baseline: 2200), today: day))
+        try await sync.exchange(a)
+        let remote = try XCTUnwrap(db.data)
+        db.data = nil
+        db.conflict = { db.data = remote }
+        XCTAssertTrue(b.startInitialPlan(targets: DailyTargets(), today: day, configuration: CoachSettings()))
+        await sync.refresh(b)
+        XCTAssertNotNil(sync.planConflict)
+        XCTAssertEqual(db.data, remote)
+        XCTAssertEqual(b.cloudState.cloud?.checkInitialPlan, true)
+        XCTAssertNil(b.settings.baseline)
+    }
+
+    func testChangedRemotePlanInvalidatesOnboardingChoice() async throws {
+        let a = try diary(), b = try diary(), db = MemoryCloud()
+        let primary = CloudSync(transport: db), second = CloudSync(transport: db)
+        XCTAssertTrue(a.setSettings(CoachSettings(baseline: 2000), today: day))
+        try await primary.exchange(a)
+        XCTAssertTrue(b.startInitialPlan(targets: DailyTargets(), today: day, configuration: CoachSettings()))
+        await second.refresh(b)
+        let first = try XCTUnwrap(second.planConflict)
+        XCTAssertTrue(a.setSettings(CoachSettings(baseline: 2300), today: day))
+        try await primary.exchange(a)
+        second.resolve(first, useCloud: false, diary: b)
+        await second.refresh(b)
+        XCTAssertNotEqual(first, try XCTUnwrap(second.planConflict))
+        XCTAssertEqual(db.saves, 2)
+    }
+}

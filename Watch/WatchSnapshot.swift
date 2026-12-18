@@ -12,8 +12,10 @@ struct WatchSnapshot: Codable, Equatable {
 
     let day: AinsiDaySnapshot
     let sentAt: Date
+    private let acknowledgmentsVersion: Int
 
     init(day: AinsiDaySnapshot, sentAt: Date = .now) {
+        acknowledgmentsVersion = Acknowledgments.currentVersion
         self.day = AinsiDaySnapshot(
             day: day.day, kcal: day.kcal, target: day.target, protein: day.protein, fat: day.fat,
             carbs: day.carbs, partial: day.partial, fiber: day.fiber, proteinGoal: day.proteinGoal,
@@ -27,7 +29,10 @@ struct WatchSnapshot: Codable, Equatable {
     var data: Data? { try? JSONEncoder().encode(self) }
 
     static func decode(_ data: Data) -> WatchSnapshot? {
-        try? JSONDecoder().decode(Self.self, from: data)
+        // Reject pre-update keychain values and queued transfers, even if dated today.
+        guard let snapshot = try? JSONDecoder().decode(Self.self, from: data),
+              snapshot.acknowledgmentsVersion == Acknowledgments.currentVersion else { return nil }
+        return snapshot
     }
 
     func current(at now: Date) -> AinsiDaySnapshot? {

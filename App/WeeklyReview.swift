@@ -129,7 +129,7 @@ struct ProgrammeCard: View {
                         .font(.footnote).foregroundStyle(theme.muted)
                         .accessibilityIdentifier("goal.summary.unavailable")
                 }
-            } else if settings.manualTargets == true {
+            } else if settings.manualTargets == true, summary.calories != nil {
                 Label("Manual targets", systemImage: "lock").font(.subheadline).foregroundStyle(theme.muted)
             } else if let range = settings.weightRange {
                 CardPair(spacing: 4) {
@@ -139,7 +139,7 @@ struct ProgrammeCard: View {
                     Text(proposal.assessment?.status.title ?? "Not enough data")
                         .font(.subheadline).foregroundStyle(theme.muted)
                 }
-            } else if settings.goal != .maintain || summary.balance != 0 {
+            } else if settings.goal != .maintain || (summary.calories != nil && summary.balance != 0) {
                 Text(settings.goal == .maintain ? "Maintain weight" : settings.goal == .lose ? "Lose weight" : "Gain weight")
                     .font(.subheadline).foregroundStyle(theme.muted)
             }

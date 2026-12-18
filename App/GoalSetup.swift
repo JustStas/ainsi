@@ -35,7 +35,7 @@ struct GoalTiming {
     }
 }
 
-private struct ManualValues: Equatable {
+struct ManualValues: Equatable {
     var calories = "", protein = "", fat = "", carbs = "", fibre = ""
 
     init(_ current: DailyTargets = DailyTargets()) {
@@ -700,7 +700,7 @@ struct GoalSetup: View {
         let value = store.weeklyProposal(today: today)
         let config = store.settings
         var fields = GoalDraft()
-        fields.manual = !startMaintaining && config.manualTargets == true
+        fields.manual = !startMaintaining && config.manualTargets == true && value.current.calories != nil
         regularTargets = store.weeklyPlan?.temporaryReturn?.original
         fields.values = ManualValues(regularTargets ?? value.current)
         fields.direction = startMaintaining ? .maintain : config.goal

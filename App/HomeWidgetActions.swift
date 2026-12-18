@@ -122,6 +122,10 @@ struct WidgetButtonsIntent: WidgetConfigurationIntent {
 }
 
 struct AddWidgetWaterIntent: AppIntent {
+    private struct NeedsAcknowledgments: LocalizedError {
+        var errorDescription: String? { "Open Ainsi to review the notices before logging water." }
+    }
+
     static let title: LocalizedStringResource = "Log 250 mL of water"
     static let isDiscoverable = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
@@ -132,6 +136,8 @@ struct AddWidgetWaterIntent: AppIntent {
     #endif
 
     @MainActor func perform() async throws -> some IntentResult {
+        // A tap on a timeline cached before an update can arrive in either process.
+        guard Acknowledgments.isAccepted else { throw NeedsAcknowledgments() }
         #if WIDGET_EXTENSION
         // Before execution targeting, iOS can dispatch the tap in the widget process.
         guard let inbox = WidgetWaterInbox.shared else { throw CocoaError(.fileNoSuchFile) }
@@ -164,7 +170,8 @@ struct WidgetWaterInbox {
     let directory: URL
 
     static var shared: Self? {
-        AinsiWidgetStore.container.map { Self(directory: $0.appendingPathComponent("Water", isDirectory: true)) }
+        guard Acknowledgments.isAccepted else { return nil }
+        return AinsiWidgetStore.container.map { Self(directory: $0.appendingPathComponent("Water", isDirectory: true)) }
     }
 
     private func file(_ tap: WidgetWaterTap) -> URL { directory.appendingPathComponent(tap.id.uuidString) }

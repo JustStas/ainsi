@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct InitialSetupScreen: View {
-    let onBack: () -> Void
-    let onFinish: () -> Void
+    @Binding var themeSelection: ThemeSelection
+    let onFinish: (Bool) -> Void
 
     @Environment(\.ainsiTheme) private var theme
     @EnvironmentObject private var health: HealthService
@@ -11,28 +11,18 @@ struct InitialSetupScreen: View {
     @State private var connection: Connection?
 
     private enum Connection: String, Identifiable {
-        case chatGPT, health
+        case chatGPT, health, appearance
         var id: Self { self }
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    Button(action: onBack) {
-                        Label("Theme", systemImage: "chevron.left")
-                            .frame(minHeight: 44)
-                    }
-                    .foregroundStyle(theme.accent)
-                    .accessibilityIdentifier("onboarding.back")
-                    Spacer()
-                    Text("2 of 2").font(.subheadline).foregroundStyle(theme.muted)
-                }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Set up Ainsi")
+                    Text("Make Ainsi yours")
                         .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
-                    Text("Connections are optional. You can log food manually and connect later in Settings.")
+                    Text("Everything here is optional. You can also find these choices in Settings.")
                         .foregroundStyle(theme.muted)
                 }
 
@@ -47,10 +37,22 @@ struct InitialSetupScreen: View {
                                    action: store.healthSettings.enabled ? "Manage Apple Health" : "Configure Apple Health",
                                    identifier: "onboarding.health", destination: .health)
                 }
-                Link("Privacy Policy", destination: .ainsiPrivacyPolicy)
-                    .foregroundStyle(theme.accent)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .accessibilityIdentifier("onboarding.privacyPolicy")
+                Button { connection = .appearance } label: {
+                    HStack {
+                        Label("Appearance", systemImage: "paintpalette")
+                            .font(.headline)
+                        Spacer()
+                        Text(themeSelection.mode.name).foregroundStyle(theme.muted)
+                        Image(systemName: "chevron.right").font(.subheadline)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .panel()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("onboarding.appearance")
+                Text("Signing in to ChatGPT doesn’t send your meals. You decide separately whether to allow AI analysis.")
+                    .font(.footnote).foregroundStyle(theme.muted)
             }
             .frame(maxWidth: 520, alignment: .leading)
             .padding(.horizontal, 20)
@@ -60,8 +62,15 @@ struct InitialSetupScreen: View {
         }
         .clipped()
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SetupAction(title: "Open diary", action: onFinish)
-                .accessibilityIdentifier("onboarding.finish")
+            VStack(spacing: 0) {
+                SetupAction(title: "Open diary") { onFinish(false) }
+                    .accessibilityIdentifier("onboarding.finish")
+                Button("Show me around · 3 tips") { onFinish(true) }
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(theme.accent).frame(minHeight: 44)
+                    .accessibilityIdentifier("onboarding.tour")
+            }
+            .background(theme.bg)
         }
         .foregroundStyle(theme.ink)
         .background(theme.bg.ignoresSafeArea())
@@ -69,6 +78,19 @@ struct InitialSetupScreen: View {
             switch destination {
             case .chatGPT: LoginScreen()
             case .health: HealthScreen()
+            case .appearance:
+                NavigationStack {
+                    ThemeGallery(appliedTheme: Binding(get: { themeSelection }, set: { newValue in
+                        guard themeSelection != newValue else { return }
+                        themeSelection = newValue
+                        connection = nil
+                    }))
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { connection = nil }
+                        }
+                    }
+                }
             }
         }
     }
@@ -95,19 +117,18 @@ struct InitialSetupScreen: View {
 
 struct SetupAction: View {
     let title: LocalizedStringKey
-    var busy = false
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.ainsiTheme) private var theme
 
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(.headline)
-                .opacity(busy ? 0 : 1)
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .overlay { if busy { ProgressView().tint(theme.bg) } }
-                .foregroundStyle(theme.bg)
-                .background(theme.accent, in: Capsule())
+                .multilineTextAlignment(.center)
+                .foregroundStyle(enabled ? theme.bg : theme.ink)
+                .background(enabled ? theme.accent : theme.muted.opacity(0.14), in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -1,6 +1,7 @@
 import SwiftUI
 
 extension URL {
+    static let ainsiCalculations = URL(string: "https://github.com/JustStas/ainsi/blob/main/CALCULATIONS.md")!
     static let ainsiPrivacyPolicy = URL(string: "https://github.com/JustStas/ainsi/blob/main/PRIVACY.md")!
 }
 
@@ -20,6 +21,8 @@ struct AnalysisConsentSheet: View {
                     .accessibilityAddTraits(.isHeader)
                 Text("I agree to send my meal details to OpenAI for nutrition estimates, including any health information these details reveal.")
                 Text("This can include text, selected photos, food labels, restaurant and region, saved instructions, product details and corrections with earlier comments. Analysis may use web search.")
+                Text("AI can get ingredients or portions wrong. Check results before saving. Requests use your ChatGPT allowance or eligible credits.")
+                    .font(.subheadline.weight(.medium))
                 Toggle("Finish analyses in the background using my ChatGPT plan", isOn: $background)
                     .font(.subheadline.weight(.medium))
                     .frame(minHeight: 44)
@@ -27,7 +30,10 @@ struct AnalysisConsentSheet: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("This also covers future analyses. Withdraw permission anytime in Settings → ChatGPT.")
                         .font(.footnote).foregroundStyle(theme.muted)
-                    Link("Privacy Policy", destination: .ainsiPrivacyPolicy)
+                    Link("OpenAI Privacy Policy", destination: URL(string: "https://openai.com/policies/privacy-policy/")!)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(theme.accent)
+                        .frame(minHeight: 44)
+                    Link("Ainsi Privacy Policy", destination: .ainsiPrivacyPolicy)
                         .font(.subheadline.weight(.medium)).foregroundStyle(theme.accent)
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("consent.privacyPolicy")
@@ -66,7 +72,7 @@ struct AnalysisConsentSheet: View {
         .background(theme.bg)
         .foregroundStyle(theme.ink)
         .tint(theme.accent)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(510), .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(670), .large])
         .presentationDragIndicator(.visible)
     }
 }

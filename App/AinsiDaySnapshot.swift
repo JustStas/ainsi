@@ -75,25 +75,58 @@ extension AinsiDaySnapshot {
     }
 }
 
+enum Acknowledgments {
+    // Bump when the notices require a new confirmation. The watch checks the same version.
+    static let currentVersion = 1
+
+    #if os(iOS)
+    static let key = "acknowledgmentsVersion"
+    static let dateKey = "acknowledgmentsAcceptedAt"
+    static let defaults = UserDefaults(suiteName: AinsiWidgetStore.group) ?? .standard
+
+    static var isAccepted: Bool { isAccepted(in: defaults) }
+
+    static func isAccepted(in store: UserDefaults) -> Bool {
+        store.integer(forKey: key) == currentVersion
+    }
+
+    #if !WIDGET_EXTENSION
+    @MainActor static func accept(in store: UserDefaults = defaults, at date: Date = .now) {
+        store.set(date, forKey: dateKey)
+        store.set(currentVersion, forKey: key)
+        if store === defaults { WidgetCenter.shared.reloadAllTimelines() }
+    }
+
+    @MainActor static func refreshLockedWidgets() {
+        // Ask WidgetKit to replace any timelines rendered before the update.
+        if !isAccepted { WidgetCenter.shared.reloadAllTimelines() }
+    }
+    #endif
+    #endif
+}
+
+#if os(iOS)
 enum AinsiWidgetStore {
+    fileprivate static let group = "group.local.ration.Ritm"
     static let energyKind = "RitmDailyNutrition"
     static let macroKind = "RitmDailyMacros"
 
     static var container: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.local.ration.Ritm")
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
     }
 
     private static var file: URL? {
         container?.appendingPathComponent("today.json")
     }
 
-    static func load() -> AinsiDaySnapshot? {
-        guard let url = file, let data = try? Data(contentsOf: url) else { return nil }
+    static func load(from url: URL? = file, defaults: UserDefaults = Acknowledgments.defaults) -> AinsiDaySnapshot? {
+        guard Acknowledgments.isAccepted(in: defaults), let url,
+              let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(AinsiDaySnapshot.self, from: data)
     }
 
     @MainActor static func publish(_ snapshot: AinsiDaySnapshot) {
-        guard var url = file, load() != snapshot else { return }
+        guard Acknowledgments.isAccepted, var url = file, load() != snapshot else { return }
         do {
             let data = try JSONEncoder().encode(snapshot)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -107,3 +140,4 @@ enum AinsiWidgetStore {
         }
     }
 }
+#endif

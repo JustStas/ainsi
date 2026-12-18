@@ -130,8 +130,8 @@ final class AinsiUITests: XCTestCase {
         let app = firstLaunchApp()
         app.open(URL(string: "ainsi://widget/weight")!)
         XCTAssertFalse(app.textFields["weight.value"].exists)
-        tap(app.buttons["onboarding.continue"])
-        tap(app.buttons["onboarding.finish"])
+        acceptNotices(app)
+        tap(app.buttons["onboarding.logOnly"])
         XCTAssertTrue(app.textFields["weight.value"].waitForExistence(timeout: 5))
     }
 
@@ -1757,9 +1757,137 @@ final class AinsiUITests: XCTestCase {
         return app
     }
 
+    private func showAndTap(_ element: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        // On a short display even a single pixel above the pinned footer can
+        // make a row "hittable" while its centre remains underneath the button.
+        for _ in 0..<3 {
+            let finish = app.buttons["onboarding.finish"]
+            let boundary = finish.exists ? finish.frame.minY : app.frame.maxY
+            if element.isHittable && element.frame.midY < boundary { break }
+            app.swipeUp()
+        }
+        tap(element)
+    }
+
+    private func acceptNotices(_ app: XCUIApplication) {
+        let next = app.buttons["onboarding.continue"]
+        XCTAssertTrue(next.waitForExistence(timeout: 6))
+        XCTAssertFalse(next.isEnabled)
+        showAndTap(app.buttons["onboarding.check.privacy"], in: app)
+        XCTAssertFalse(next.isEnabled)
+        showAndTap(app.buttons["onboarding.check.estimates"], in: app)
+        XCTAssertTrue(next.isEnabled)
+        tap(next)
+    }
+
+    func testFirstLaunchRequiresBothAcknowledgmentsAndOffersOfflineDocuments() {
+        let app = firstLaunchApp()
+        let next = app.buttons["onboarding.continue"]
+        XCTAssertFalse(next.isEnabled)
+        XCTAssertFalse(app.buttons["Today"].exists)
+        XCTAssertFalse(app.buttons["onboarding.logOnly"].exists)
+        snapshot(app, "onboarding-notices")
+        for (id, heading) in [("privacyPolicy", "Where is my diary?"), ("calculations", "Where your data goes")] {
+            showAndTap(app.buttons["onboarding." + id], in: app)
+            XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.descendants(matching: .any)["onboarding.github"].firstMatch.exists)
+            snapshot(app, "onboarding-" + id)
+            tap(app.buttons["onboarding.closeDocument"])
+        }
+        let estimates = app.buttons["onboarding.check.estimates"]
+        XCTAssertTrue(estimates.label.contains("all calculations in Ainsi"))
+        showAndTap(estimates, in: app)
+        XCTAssertFalse(next.isEnabled)
+        showAndTap(app.buttons["onboarding.check.privacy"], in: app)
+        XCTAssertTrue(next.isEnabled)
+        tap(estimates)
+        XCTAssertFalse(next.isEnabled)
+        app.terminate()
+        app.launch()
+        acceptNotices(app)
+        XCTAssertTrue(app.buttons["onboarding.calculate"].waitForExistence(timeout: 5))
+        snapshot(app, "onboarding-welcome")
+        tap(app.buttons["onboarding.logOnly"])
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["tour.next"].exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
+        XCTAssertFalse(next.exists)
+    }
+
+    func testFirstLaunchCalculateExplainAndTour() {
+        let app = firstLaunchApp()
+        acceptNotices(app)
+        tap(app.buttons["onboarding.calculate"])
+        let goal = app.buttons["onboarding.goal"]
+        XCTAssertTrue(goal.waitForExistence(timeout: 5))
+        XCTAssertFalse(goal.isEnabled)
+        for (id, value) in [("age", "30"), ("height", "180"), ("weight", "77")] {
+            enter(value, into: app.textFields["onboarding." + id])
+        }
+        if app.buttons["Done"].firstMatch.isHittable { tap(app.buttons["Done"].firstMatch) }
+        showAndTap(app.buttons["onboarding.sex"], in: app)
+        tap(app.buttons["Male"])
+        showAndTap(app.buttons["onboarding.activity"], in: app)
+        tap(app.buttons["Lightly active"])
+        XCTAssertTrue(goal.isEnabled)
+        snapshot(app, "onboarding-profile")
+        showAndTap(goal, in: app)
+        let directions = app.segmentedControls["onboarding.direction"]
+        XCTAssertTrue(directions.waitForExistence(timeout: 5))
+        XCTAssertTrue(directions.buttons["Maintain"].isSelected)
+        tap(directions.buttons["Lose"])
+        enter("75", into: app.textFields["onboarding.goalWeight"])
+        if app.buttons["Done"].firstMatch.isHittable { tap(app.buttons["Done"].firstMatch) }
+        snapshot(app, "onboarding-weight")
+        showAndTap(app.buttons["onboarding.preview"], in: app)
+        let daily = app.staticTexts["onboarding.daily"]
+        XCTAssertTrue(daily.waitForExistence(timeout: 5))
+        XCTAssertTrue(daily.label.contains("2,580"), daily.label)
+        snapshot(app, "onboarding-plan")
+        tap(app.buttons["onboarding.why"])
+        XCTAssertTrue(app.buttons["onboarding.backToPlan"].waitForExistence(timeout: 5))
+        snapshot(app, "onboarding-explanation")
+        showAndTap(app.buttons["onboarding.backToPlan"], in: app)
+        showAndTap(app.buttons["onboarding.start"], in: app)
+        tap(app.buttons["onboarding.tour"])
+        for index in 1...3 {
+            XCTAssertTrue(app.staticTexts["tour.tip.\(index)"].waitForExistence(timeout: 5))
+            snapshot(app, "onboarding-tour-\(index)")
+            if index < 3 { tap(app.buttons["tour.next"]) }
+        }
+        tap(app.buttons["tour.back"])
+        tap(app.buttons["tour.next"])
+        tap(app.buttons["tour.addFood"])
+        XCTAssertTrue(app.textViews["scan.note"].waitForExistence(timeout: 6))
+    }
+
+    func testFirstLaunchManualPlanAndReplay() {
+        let app = firstLaunchApp()
+        acceptNotices(app)
+        tap(app.buttons["onboarding.manual"])
+        enter("2300", into: app.textFields["onboarding.calories"])
+        if app.buttons["Done"].firstMatch.isHittable { tap(app.buttons["Done"].firstMatch) }
+        snapshot(app, "onboarding-manual")
+        showAndTap(app.buttons["onboarding.preview"], in: app)
+        showAndTap(app.buttons["onboarding.start"], in: app)
+        tap(app.buttons["onboarding.finish"])
+        tap(app.buttons["settings.open"])
+        showAndTap(app.buttons["settings.tour"], in: app)
+        tap(app.buttons["tour.end"])
+        XCTAssertTrue(app.buttons["tour.next"].waitForNonExistence(timeout: 4))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["tour.next"].exists)
+    }
+
     func testPrivacyLinkOnFirstChatGPTConnection() {
         let app = firstLaunchApp()
-        tap(app.buttons["onboarding.continue"])
+        acceptNotices(app)
+        showAndTap(app.buttons["onboarding.setup"], in: app)
         tap(app.buttons["onboarding.chatgpt"])
         let policy = app.descendants(matching: .any)["chatgpt.privacyPolicy"].firstMatch
         XCTAssertTrue(policy.waitForExistence(timeout: 5))
@@ -1772,17 +1900,8 @@ final class AinsiUITests: XCTestCase {
     func testFirstLaunchSetupIsOptionalAndStaysDismissed() {
         let app = firstLaunchApp()
         let next = app.buttons["onboarding.continue"]
-        XCTAssertTrue(next.isHittable)
-        XCTAssertTrue(next.isEnabled)
-        XCTAssertFalse(app.buttons["settings.theme.apply"].exists)
-        XCTAssertFalse(app.buttons["onboarding.chatgpt"].exists)
-        XCTAssertEqual(app.buttons["settings.theme.background.neutral"].value as? String, "Selected")
-        let mode = app.segmentedControls["settings.theme.mode"]
-        XCTAssertTrue(mode.buttons["System"].isSelected)
-        XCTAssertTrue(mode.buttons["Dark"].isHittable)
-        XCTAssertLessThanOrEqual(mode.frame.maxY, next.frame.minY)
-        snapshot(app, "onboarding-theme")
-        tap(next)
+        acceptNotices(app)
+        showAndTap(app.buttons["onboarding.setup"], in: app)
         XCTAssertTrue(app.buttons["onboarding.finish"].waitForExistence(timeout: 8))
         snapshot(app, "onboarding-connections")
         tap(app.buttons["onboarding.chatgpt"])
@@ -1815,14 +1934,18 @@ final class AinsiUITests: XCTestCase {
 
     func testFirstLaunchThemePersistsThroughSetupAndSettings() {
         let app = firstLaunchApp()
-        let next = app.buttons["onboarding.continue"]
+        acceptNotices(app)
+        showAndTap(app.buttons["onboarding.setup"], in: app)
+        showAndTap(app.buttons["onboarding.appearance"], in: app)
+        let next = app.buttons["settings.theme.apply"]
         let blue = app.buttons["settings.theme.background.blue"]
         let dark = app.segmentedControls["settings.theme.mode"].buttons["Dark"]
-        tap(blue)
-        if !dark.isHittable { app.swipeUp() }
+        showAndTap(blue, in: app)
+        if !dark.isHittable { app.swipeDown() }
         tap(dark)
         XCTAssertTrue(dark.isSelected)
         XCTAssertTrue(next.isHittable)
+        if !appIconChoice("classic", in: app).isHittable { app.swipeUp() }
         for (name, _) in Self.appIconChoices {
             XCTAssertTrue(appIconChoice(name, in: app).exists)
         }
@@ -1833,11 +1956,11 @@ final class AinsiUITests: XCTestCase {
 
         app.terminate()
         app.launch()
-        tap(app.buttons["onboarding.back"])
+        showAndTap(app.buttons["onboarding.appearance"], in: app)
         XCTAssertTrue(blue.waitForExistence(timeout: 8))
         XCTAssertEqual(blue.value as? String, "Selected")
         XCTAssertTrue(dark.isSelected)
-        tap(next)
+        tap(app.buttons["Cancel"])
         tap(app.buttons["onboarding.finish"])
         openThemeEditor(in: app)
         XCTAssertEqual(blue.value as? String, "Selected")
@@ -1845,13 +1968,15 @@ final class AinsiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["settings.theme.apply"].isEnabled)
     }
 
-    func testExistingDiaryOpensDirectlyWhenInitialSetupIsIntroduced() {
+    func testExistingDiaryOpensDirectlyAfterNotices() {
         let app = launch()
         XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
 
         app.terminate()
         app.launchArguments += ["-testOnboarding", "YES", "-testThemeDefaults", UUID().uuidString]
         app.launch()
+        XCTAssertFalse(app.buttons["Today"].exists)
+        acceptNotices(app)
 
         XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["onboarding.continue"].exists)
@@ -5401,8 +5526,8 @@ extension AinsiUITests {
         try Data(file.utf8).write(to: url)
         app.open(url)
         XCTAssertFalse(app.textFields["food.name"].exists)
-        tap(app.buttons["onboarding.continue"])
-        tap(app.buttons["onboarding.finish"])
+        acceptNotices(app)
+        tap(app.buttons["onboarding.logOnly"])
         let name = app.textFields["food.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(name.value as? String, "Avocado toast")

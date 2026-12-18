@@ -6,6 +6,7 @@ private typealias LiveContext = ActivityViewContext<AnalysisAttributes>
 
 private extension ActivityViewContext where Attributes == AnalysisAttributes {
     var title: String {
+        guard Acknowledgments.isAccepted else { return "Open Ainsi" }
         if isStale { return "Open Ainsi to check progress" }
         switch state.phase {
         case .preparing: return "Preparing analysis"
@@ -19,6 +20,7 @@ private extension ActivityViewContext where Attributes == AnalysisAttributes {
     }
 
     var symbol: String {
+        guard Acknowledgments.isAccepted else { return "fork.knife" }
         if isStale { return "clock.badge.exclamationmark" }
         switch state.phase {
         case .preparing: return "viewfinder"
@@ -31,7 +33,7 @@ private extension ActivityViewContext where Attributes == AnalysisAttributes {
         }
     }
 
-    var running: Bool { !isStale && state.phase != .ready && state.phase != .stopped }
+    var running: Bool { Acknowledgments.isAccepted && !isStale && state.phase != .ready && state.phase != .stopped }
 }
 
 @main
@@ -188,7 +190,8 @@ private struct HomeScreenEntry: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     private var destination: WidgetDestination {
-        switch kind {
+        guard Acknowledgments.isAccepted else { return .today }
+        return switch kind {
         case .weight: entry.day == nil ? .today : entry.day?.weight == nil ? .weight : .progress
         case .fluids: .water
         default: .today
@@ -205,7 +208,7 @@ private struct HomeScreenEntry: View {
         Group {
             if let day {
                 HomeWidgetContent(kind: kind, day: day, buttons: entry.buttons)
-            } else if kind == .quickLog {
+            } else if kind == .quickLog && Acknowledgments.isAccepted {
                 HomeWidgetContent(kind: kind, day: .init(day: AinsiDaySnapshot.key(entry.date)))
             } else {
                 Label("Open Ainsi", systemImage: "fork.knife").font(.headline)
@@ -304,7 +307,7 @@ struct AnalysisWidget: Widget {
                     Text(context.attributes.startedAt, style: .timer)
                         .monospacedDigit().font(.caption2).multilineTextAlignment(.trailing).frame(width: 36)
                 } else {
-                    Text(context.state.phase == .ready ? "Done" : "Ainsi").font(.caption2)
+                    Text(Acknowledgments.isAccepted && context.state.phase == .ready ? "Done" : "Ainsi").font(.caption2)
                 }
             } minimal: {
                 icon(context)
@@ -328,7 +331,7 @@ struct AnalysisWidget: Widget {
     }
 
     @ViewBuilder private func count(_ context: LiveContext) -> some View {
-        if !context.isStale, context.state.count > 0 {
+        if Acknowledgments.isAccepted, !context.isStale, context.state.count > 0 {
             Text(context.state.count == 1 ? "1 item" : "\(context.state.count) items")
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }

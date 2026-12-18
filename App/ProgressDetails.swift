@@ -148,7 +148,7 @@ struct ProgressGoalSummary: View {
                                 LabeledContent("Remaining", value: kg(abs(reference - goal)) + " kg")
                             }
                         }
-                        if report.settings.manualTargets == true {
+                        if report.settings.manualTargets == true, report.goal.calories != nil {
                             Text("Your calorie and macro targets stay fixed until you edit them.")
                                 .foregroundStyle(theme.muted)
                         } else if let band = report.settings.weightRange, let maintenance = report.maintenance {
@@ -366,7 +366,7 @@ struct ProgressGoalsCard: View {
     }
 
     @ViewBuilder private var status: some View {
-        if report.settings.manualTargets == true {
+        if report.settings.manualTargets == true, report.goal.calories != nil {
             Label("Manual targets", systemImage: "slider.horizontal.3").font(.footnote).foregroundStyle(theme.muted)
         } else if let assessment = report.maintenance {
             badge(assessment.status.title, good: assessment.status == .within,

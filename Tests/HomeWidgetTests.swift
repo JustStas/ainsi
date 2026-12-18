@@ -3,6 +3,25 @@ import XCTest
 @testable import Ainsi
 
 @MainActor final class HomeWidgetTests: XCTestCase {
+    func testOnlyTheCurrentAcknowledgmentsUnlockAnExistingWidgetSnapshot() throws {
+        let suite = "AcknowledgmentTests." + UUID().uuidString
+        let app = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { app.removePersistentDomain(forName: suite) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let saved = AinsiDaySnapshot.example(on: .now)
+        try JSONEncoder().encode(saved).write(to: file)
+        app.set("completed", forKey: "initialSetup")
+        XCTAssertNil(AinsiWidgetStore.load(from: file, defaults: app))
+        let date = Date(timeIntervalSince1970: 1_740_083_789)
+        Acknowledgments.accept(in: app, at: date)
+        let widget = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(AinsiWidgetStore.load(from: file, defaults: widget), saved)
+        XCTAssertEqual(widget.object(forKey: Acknowledgments.dateKey) as? Date, date)
+        widget.set(Acknowledgments.currentVersion + 1, forKey: Acknowledgments.key)
+        XCTAssertNil(AinsiWidgetStore.load(from: file, defaults: widget))
+    }
+
     func testSixUniqueGalleryItemsAndActionURLs() {
         XCTAssertEqual(HomeWidgetKind.allCases.filter(\.isMedium), [.today, .dots])
         XCTAssertEqual(HomeWidgetKind.allCases.filter { !$0.isMedium }, [.left, .fluids, .weight, .quickLog])

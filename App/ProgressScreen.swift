@@ -437,10 +437,11 @@ private struct WeightCard: View {
         .accessibilityLabel("Edit goal")
         .accessibilityValue(title + ", " + goalDetail)
         .accessibilityIdentifier("goal.edit")
+        .overlay { QuickTourAnchor(.goal, isToday: true) }
     }
 
     private var goalTitle: String {
-        if report.settings.manualTargets == true { return "Manual targets" }
+        if report.settings.manualTargets == true, report.goal.calories != nil { return "Manual targets" }
         if report.settings.weightRange != nil { return "Target range" }
         if let goalWeight { return "Goal " + PortionUnit.format(goalWeight) + " kg" }
         return report.goal.calories == nil ? "Set a goal" : report.settings.goal.name + " weight"

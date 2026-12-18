@@ -2,6 +2,16 @@ import XCTest
 @testable import Ainsi
 
 final class WatchSnapshotTests: XCTestCase {
+    func testPreUpdateAndOtherVersionTransfersAreRejectedEvenForToday() throws {
+        let bytes = try XCTUnwrap(WatchSnapshot(day: .example(on: .now)).data)
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertEqual(payload["acknowledgmentsVersion"] as? Int, Acknowledgments.currentVersion)
+        payload.removeValue(forKey: "acknowledgmentsVersion")
+        XCTAssertNil(WatchSnapshot.decode(try JSONSerialization.data(withJSONObject: payload)))
+        payload["acknowledgmentsVersion"] = Acknowledgments.currentVersion + 1
+        XCTAssertNil(WatchSnapshot.decode(try JSONSerialization.data(withJSONObject: payload)))
+    }
+
     func testWatchReceivesOnlyTheVisibleDay() throws {
         let timestamp = Date(timeIntervalSince1970: 1_740_083_789)
         var day = AinsiDaySnapshot.example(on: timestamp)

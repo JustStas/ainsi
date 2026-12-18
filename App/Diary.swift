@@ -1166,10 +1166,18 @@ enum FoodLogSort: String, CaseIterable {
                    action: recordReview ? .review : .edit)
     }
 
+    // Start from the exact preview. Blank targets, including an omitted fibre goal,
+    // must remain blank when the diary later prepares its first dashboard.
+    @discardableResult
+    func startInitialPlan(targets: DailyTargets, today: String, configuration: CoachSettings) -> Bool {
+        commitPlan(.apply, targets: targets, today: today, configuration: configuration,
+                   action: .edit, onboarding: true)
+    }
+
     private enum PlanAction { case review, edit, automatic, monitor, beginReturn, endReturn }
 
     private func commitPlan(_ decision: WeeklyReviewDecision, targets: DailyTargets? = nil, today: String,
-                            configuration: CoachSettings? = nil, action: PlanAction) -> Bool {
+                            configuration: CoachSettings? = nil, action: PlanAction, onboarding: Bool = false) -> Bool {
         guard validPlanDate(today) else { return false }
         var chosen = decision == .apply ? configuration ?? settings : settings
         let proposal = weeklyProposal(today: today)
@@ -1253,7 +1261,13 @@ enum FoodLogSort: String, CaseIterable {
         if action != .edit || weekday != settings.reviewWeekday || resetGoal || startsAutomatic {
             plan.nextReviewDay = WeeklyPlan.nextReviewDay(after: today, weekday: weekday)
         }
+        if onboarding { plan.didSetFibreDefault = true }
         return update { next in
+            if onboarding && next.cloud?.owner == nil {
+                var index = next.cloud ?? CloudIndex()
+                index.checkInitialPlan = true
+                next.cloud = index
+            }
             next.weeklyPlan = plan
             next.settings = chosen
             next.settings.reviewWeekday = weekday

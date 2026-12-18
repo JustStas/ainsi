@@ -7,6 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		90D57944912DA9E791715168 /* PRIVACY.md in Resources */ = {isa = PBXBuildFile; fileRef = 78BAA710A6D5EF0F67CC83E8 /* PRIVACY.md */; };
+		64FA99CE42B25307A555BF2F /* CALCULATIONS.md in Resources */ = {isa = PBXBuildFile; fileRef = 2C260F4416B8D516C1DE9151 /* CALCULATIONS.md */; };
+		D1409B461F303F326D443352 /* StartingTargetsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3361BDBC962AC5567B212D /* StartingTargetsTests.swift */; };
+		02AB06AA1E1AAE5ADCE73E79 /* QuickTour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8097C452DDEBF0E9CE2AE950 /* QuickTour.swift */; };
+		6FDABFEE7152A1599E941E62 /* StartingTargets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DD9191F65E50219B8AB5346 /* StartingTargets.swift */; };
+		19D480DB3FE200ADEC2BD73A /* BeforeYouStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7ABEA624959B6E9D6A0FD9D /* BeforeYouStart.swift */; };
 		0E5323F863E8DF61E87B515D /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8AF713591FA9CAF55921AAF /* Foundation.framework */; };
 		0ED1F82367E299BE865D9BB8 /* RecentFoods.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64166EDCF805C000FC660337 /* RecentFoods.swift */; };
 		125DE9A6A1B068E0A66CC246 /* AnalysisAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EBA87310DE89B72375B1FA /* AnalysisAttributes.swift */; };
@@ -208,6 +214,12 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		78BAA710A6D5EF0F67CC83E8 /* PRIVACY.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = PRIVACY.md; sourceTree = "<group>"; };
+		2C260F4416B8D516C1DE9151 /* CALCULATIONS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CALCULATIONS.md; sourceTree = "<group>"; };
+		AE3361BDBC962AC5567B212D /* StartingTargetsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartingTargetsTests.swift; sourceTree = "<group>"; };
+		8097C452DDEBF0E9CE2AE950 /* QuickTour.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickTour.swift; sourceTree = "<group>"; };
+		7DD9191F65E50219B8AB5346 /* StartingTargets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartingTargets.swift; sourceTree = "<group>"; };
+		D7ABEA624959B6E9D6A0FD9D /* BeforeYouStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeforeYouStart.swift; sourceTree = "<group>"; };
 		0463C6E0AD51016576CBD073 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4CAB7EC01A6CB044B3821A05 /* AppIcon.icon */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		C9312454937148E79E26DFA6 /* IconGarden.icon */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.iconcomposer.icon; path = IconGarden.icon; sourceTree = "<group>"; };
@@ -396,6 +408,7 @@
 				7434D3EC35E649E485F298BD /* CloudSyncTests.swift */,
 				A7B9EEB69CD65981A4B0ED92 /* HealthRoundTripTests.swift */,
 				BCA29A6EF22FB11956096280 /* WeeklyPlanTests.swift */,
+				AE3361BDBC962AC5567B212D /* StartingTargetsTests.swift */,
 				D412960FD1C0AE16066A0C9D /* PlanReviewTests.swift */,
 				6D9AEFC14F484B6A4D3EA470 /* WeightRangeTests.swift */,
 				C22A23E6CE612C71792ECB39 /* RecentFoodsTests.swift */,
@@ -435,6 +448,8 @@
 				4FAD6703924CDE204AC8D90C /* Products */,
 				7C4712EC6DAC59E38D0D695B /* Frameworks */,
 				A2CD81CC238940EDF98235E4 /* App */,
+				78BAA710A6D5EF0F67CC83E8 /* PRIVACY.md */,
+				2C260F4416B8D516C1DE9151 /* CALCULATIONS.md */,
 				1512404CD757282268F42008 /* Tests */,
 				57A6115D1EA94201E75CBC4F /* UITests */,
 				F504F8DC1D6A5EC78646EF01 /* AnalysisWidget */,
@@ -457,6 +472,9 @@
 				BF764ECCFE924DA7863C0F58 /* Settings.swift */,
 				07549711A05C4C30BBAD4DF3 /* CloudSettings.swift */,
 				96D59794F1C94BD790F88939 /* InitialSetup.swift */,
+				8097C452DDEBF0E9CE2AE950 /* QuickTour.swift */,
+				7DD9191F65E50219B8AB5346 /* StartingTargets.swift */,
+				D7ABEA624959B6E9D6A0FD9D /* BeforeYouStart.swift */,
 				836FB8A067978128C6CC4CAC /* Overview.swift */,
 				26121225BB0A451E985BE912 /* DashboardNavigation.swift */,
 				ACD7AC2D88D8485D57DE355E /* WeightHistory.swift */,
@@ -731,6 +749,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				84D7F948BC812671C28675FB /* PrivacyInfo.xcprivacy in Resources */,
+				90D57944912DA9E791715168 /* PRIVACY.md in Resources */,
+				64FA99CE42B25307A555BF2F /* CALCULATIONS.md in Resources */,
 				32A12645765A4C7A9FF1553D /* FoodIconPack-LICENSE.txt in Resources */,
 				D89D5D9EC3FAA3F043DDB65C /* Assets.xcassets in Resources */,
 				A1B76AF4FE009E30FA775382 /* AppIcon.icon in Resources */,
@@ -774,6 +794,9 @@
 				F300F92A2B3541EEA8E425BC /* Settings.swift in Sources */,
 				8E0B1BC4E0354D27A5C41B52 /* CloudSettings.swift in Sources */,
 				22317AC5B79744258D14B5AE /* InitialSetup.swift in Sources */,
+				02AB06AA1E1AAE5ADCE73E79 /* QuickTour.swift in Sources */,
+				6FDABFEE7152A1599E941E62 /* StartingTargets.swift in Sources */,
+				19D480DB3FE200ADEC2BD73A /* BeforeYouStart.swift in Sources */,
 				BACABC6987A73724D1A76F6F /* Overview.swift in Sources */,
 				26121225AA0A451E985BE911 /* DashboardNavigation.swift in Sources */,
 				9273CF955405C7E1D52E649A /* WeightHistory.swift in Sources */,
@@ -874,6 +897,7 @@
 				DC59D3132F5D477DBFE6C42A /* CloudSyncTests.swift in Sources */,
 				E59CEF7A9CC95D585F5A4719 /* HealthRoundTripTests.swift in Sources */,
 				E1F2677612D211D31DAC1430 /* WeeklyPlanTests.swift in Sources */,
+				D1409B461F303F326D443352 /* StartingTargetsTests.swift in Sources */,
 				1424027417E36E879E1502EE /* PlanReviewTests.swift in Sources */,
 				DDC31B390EBDDF86B7480BD3 /* WeightRangeTests.swift in Sources */,
 				FBCC078BE175D37AE49CD7CD /* RecentFoodsTests.swift in Sources */,

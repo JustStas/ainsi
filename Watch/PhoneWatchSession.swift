@@ -9,7 +9,7 @@ import WatchConnectivity
     private var latest: WatchSnapshot?
 
     func start() {
-        guard WCSession.isSupported() else { return }
+        guard Acknowledgments.isAccepted, WCSession.isSupported() else { return }
         let session = WCSession.default
         if session.delegate !== self { session.delegate = self }
         if session.activationState == .activated {
@@ -21,11 +21,13 @@ import WatchConnectivity
     }
 
     func publish(_ day: AinsiDaySnapshot) {
+        guard Acknowledgments.isAccepted else { return }
         latest = WatchSnapshot(day: day)
         start()
     }
 
     private var today: WatchSnapshot? {
+        guard Acknowledgments.isAccepted else { return nil }
         let snapshot = latest ?? AinsiWidgetStore.load().map { WatchSnapshot(day: $0) }
         guard snapshot?.current(at: .now) != nil else { return nil }
         return snapshot
@@ -79,7 +81,7 @@ import WatchConnectivity
                              replyHandler: @escaping (Data) -> Void) {
         DispatchQueue.main.async {
             let session = WCSession.default
-            guard messageData == WatchSnapshot.request, session.activationState == .activated,
+            guard Acknowledgments.isAccepted, messageData == WatchSnapshot.request, session.activationState == .activated,
                   session.isPaired, session.isWatchAppInstalled else { return replyHandler(Data()) }
             // The watch may wake a locked phone. Avoid opening the protected diary until unlocked.
             if UIApplication.shared.isProtectedDataAvailable {

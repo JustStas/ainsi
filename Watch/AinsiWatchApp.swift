@@ -5,6 +5,7 @@ import WatchKit
 @main struct AinsiWatchApp: App {
     @StateObject private var receiver = WatchReceiver()
     @Environment(\.scenePhase) private var phase
+    @AppStorage("complicationRefreshVersion") private var refreshVersion = 0
 
     var body: some Scene {
         WindowGroup {
@@ -23,6 +24,13 @@ import WatchKit
                     }
                 }
                 .navigationTitle("Ainsi")
+            }
+            .onAppear {
+                // Replace cached complications even if the phone has yet to send a new summary.
+                if refreshVersion != Acknowledgments.currentVersion {
+                    WidgetCenter.shared.reloadAllTimelines()
+                    refreshVersion = Acknowledgments.currentVersion
+                }
             }
             .onChange(of: phase, initial: true) { _, next in
                 if next == .active { receiver.start() }
