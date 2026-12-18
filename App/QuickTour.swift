@@ -271,25 +271,27 @@ struct QuickTour: View {
     }
 }
 
-/// Only the thin rim moves. Keeping the animation in its own view leaves
-/// layout, text, the cutout and all touch targets stationary.
+/// The outline stays visible while the whole halo brightens and fades together.
 private struct TourBorder: View {
     let accent: Color
+    @Environment(\.ainsiTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        Theme.panelShape.strokeBorder(accent.opacity(0.60), lineWidth: 1)
+        let glow = theme.heroAppearance == .dark ? theme.accent : accent
+        Theme.panelShape.strokeBorder(accent.opacity(0.50), lineWidth: 1)
             .overlay {
                 if !reduceMotion && scenePhase == .active {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                        let time = context.date.timeIntervalSinceReferenceDate
-                        let angle = Angle.degrees(time.truncatingRemainder(dividingBy: 5) * 72)
-                        let sheen = AngularGradient(colors: [.clear, accent, .white, accent, .clear],
-                                                    center: .center, startAngle: angle, endAngle: angle + .degrees(64))
-                        Theme.panelShape.strokeBorder(sheen, lineWidth: 2)
-                            .shadow(color: accent.opacity(0.65), radius: 4)
-                    }
+                    Theme.panelShape.strokeBorder(glow, lineWidth: 1.5)
+                        .shadow(color: glow.opacity(0.68), radius: 3)
+                        .shadow(color: glow.opacity(0.52), radius: 10)
+                        .compositingGroup()
+                        .phaseAnimator([false, true]) { halo, bright in
+                            halo.opacity(bright ? 0.95 : 0.10)
+                        } animation: { bright in
+                            .easeInOut(duration: bright ? 1.5 : 2.1)
+                        }
                 }
             }
             .allowsHitTesting(false)
