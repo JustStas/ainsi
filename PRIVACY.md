@@ -1,6 +1,6 @@
 # Ainsi Privacy Policy
 
-**17 December 2026** · [Contact Stanislav Nosulenko](mailto:ainsi-support@shtab.uk), the independent developer of Ainsi in the United Kingdom.
+**18 December 2026** · [Contact Stanislav Nosulenko](mailto:ainsi-support@shtab.uk), the independent developer of Ainsi in the United Kingdom.
 
 You can log food, water and weight without signing in. I don’t run a server that receives your diary, photos or ChatGPT requests. I can’t open your private iCloud or Apple Health records. Ainsi has no ads or tracking tools.
 
